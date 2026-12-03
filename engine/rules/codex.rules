@@ -1,0 +1,23 @@
+# How Codex's user-role messages are sorted. Interruptions are `turn_aborted` events.
+
+[skip-block]
+# A text block that starts with one of these is IDE context; the rest of the message stays.
+\# Context from my IDE setup
+\# Files mentioned by the user
+\# AGENTS.md instructions
+
+[request-marker]
+# In a text block holding one of these, only the text after it is the person's.
+\## My request for Codex:
+
+[delegation-markers]
+# A user message that opens with one of these was sent by another agent.
+<codex_delegation>
+
+[script-clients]
+# Originators that mean a script drove the session.
+codex_exec
+
+[script-sources]
+# `source` values that mean a script drove the session.
+exec

@@ -1,0 +1,122 @@
+# Rules shared by every client program.
+
+[assistant-quote]
+# A message that starts with this quotes an assistant message: the person wrote it, so the
+# machine-message rules below are not applied to it.
+\[Assistant quote]
+
+[harness]
+# A user-role message that starts with one of these was written by a harness, not typed.
+# `*` stands for any text. These are fixed templates from the programs that write them.
+\[T3 Code: the agent in T3 thread
+\[T3 Code: scheduled task
+\[T3 Code: this message came through T3 Code's tools
+Update on pull request #* which T3 Code is watching
+Delegated task node:
+Delegated task * reached a terminal state
+Delegated tasks * reached terminal states
+
+[brief-prefix]
+# A message that starts with one of these, and whose first line contains a word from
+# [brief-first-line], is an orchestrator's brief: an agent wrote it.
+Act as the
+
+[brief-first-line]
+agent
+
+[message-tools]
+# Tools through which an agent writes a message another session receives as if typed.
+# Matched against the last part of the name, after any `server__` prefix.
+thread_send
+t3_thread_send
+thread_launch
+t3_thread_launch
+delegate_task
+create_threads
+schedule_task
+send_message
+send_input
+spawn_agent
+subagent_spawn
+subagent_send
+followup_task
+Agent
+Task
+
+[message-tool-words]
+# A tool whose name, lowercased after any `server__` prefix, contains one of these words
+# is read the same way: an agent may pass a message to another session through it.
+thread
+delegate
+spawn
+launch
+send
+message
+queue
+handoff
+schedule
+agent
+task
+
+[start-tools]
+# Tools through which an agent opens, hands off to or messages another top-level session.
+# A session whose first message arrives at most `start-window-seconds` after another
+# session's agent called one of these was started by an agent, even when the text was
+# changed on the way. Matched against the last part of the name, after any `server__` prefix.
+thread_send
+t3_thread_send
+thread_launch
+t3_thread_launch
+create_threads
+delegate_task
+t3_worktree_handoff
+run_scheduled_task_now
+send_message
+send_input
+spawn_agent
+subagent_spawn
+subagent_send
+followup_task
+
+[message-keys]
+# In a message tool's input, a string under one of these keys is a message, however short.
+message
+prompt
+text
+content
+input
+task
+brief
+instructions
+body
+
+[spawn-tools]
+# Tools that start a subagent.
+Agent
+Task
+spawn_agent
+delegate_task
+subagent_spawn
+
+[numbers]
+# A message longer than this is a brief, not something typed.
+long-brief-words = 400
+# A message of at least this many words, sent this many times in one session, is a loop.
+loop-min-words = 8
+loop-repeats = 3
+# A message of at least this many words opening this many sessions, digits aside, is a template.
+template-min-words = 20
+template-sessions = 3
+# A status report opens with an issue or PR number and carries a commit hash, or runs past this many characters.
+status-report-chars = 300
+# A message past this many characters with this many bold markers, backticks or commit hashes is agent formatting.
+agent-format-chars = 600
+agent-format-bold = 4
+agent-format-backticks = 8
+agent-format-hashes = 2
+# A message counts as sent by another agent when an agent sent the same opening at most this many seconds after it arrived (clock skew).
+sent-skew-seconds = 5
+# A message too short to fingerprint counts as sent by another agent only when an agent sent
+# exactly that text at most this many seconds before it arrived.
+sent-short-window-seconds = 120
+start-window-seconds = 10

@@ -1,0 +1,1262 @@
+import "./style.css";
+import type { Recap } from "../../schema/recap";
+import sample from "../../fixtures/recap.sample.json";
+import { Sound } from "./audio";
+import { CHIP, FRAMES, type Shape } from "./beats";
+import { drawerOf, notesFor, slotOf, type AgentInsights, type InsightsSlot } from "./insights";
+import { Renderer, WEBGL_FAILED } from "./gl";
+import { ReadingScreen, type Reading } from "./reading";
+import { createStory, loadFonts, storyWords, type Cue, type Story } from "./story";
+import { canvasName, Narrator, textOf, Transcript, writeText, type Told } from "./access";
+import { LOOK } from "./palette";
+import { audit, measure } from "./type";
+import { recapError } from "./valid";
+import { commandAt } from "./scenes/card";
+
+declare const __SCORE__: string;
+declare global {
+  interface Window {
+    story?: Story & {
+      firstFrameMs: number;
+      buildMs: number;
+      recap: Recap;
+      audit: typeof audit;
+      position: () => number;
+      playing: () => boolean;
+      sound: () => { state: string; error: string; unlocked: boolean; muted: boolean; renderMs: number; score: string };
+    };
+    __recap?: Recap;
+    __recapIdentity?: { generatedAt?: string; hash?: string };
+    __insights?: unknown;
+    reading?: { firstFrameAt: number; probes: number; storyAt: number; state: () => string };
+  }
+}
+
+/**
+ * What the command writes into the `wywo-share` slot. `clip` is "pending" until the clip is made or cannot be; `cards`
+ * is "none" when the cards could not be written, and a slot without it is read as cards made.
+ */
+interface Share {
+  dir?: string;
+  clip?: "pending" | "made" | "none";
+  cards?: "made" | "none";
+  linksEnabled?: boolean;
+  interactive?: boolean;
+  terminalRun?: string;
+  terminalUntil?: number;
+}
+
+const q = new URLSearchParams(location.search);
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const canvas = $<HTMLCanvasElement>("story");
+const stage = $<HTMLDivElement>("stage");
+const progress = $<HTMLDivElement>("progress");
+const hideBox = $<HTMLInputElement>("hide");
+const muteBtn = $<HTMLButtonElement>("mute");
+const playmark = $<HTMLButtonElement>("playmark");
+const playStatus = $<HTMLDivElement>("play-status");
+const replayBtn = $<HTMLButtonElement>("replay");
+const dropEl = $<HTMLDivElement>("drop");
+const hintEl = $<HTMLDivElement>("hint");
+const sampleEl = $<HTMLDivElement>("sample");
+const shareEl = $<HTMLDivElement>("share");
+const statusEl = $<HTMLParagraphElement>("share-status");
+const folderEl = $<HTMLParagraphElement>("folder");
+const linkNote = $<HTMLParagraphElement>("link-note");
+const linkCommand = linkNote.querySelector("code")!;
+const linkKey = document.createElement("kbd");
+linkKey.textContent = "l";
+const cmdBtn = $<HTMLButtonElement>("cmd");
+const cmdState = $<HTMLSpanElement>("cmd-state");
+const notesBtn = $<HTMLButtonElement>("notes-btn");
+const notesSheet = $<HTMLDialogElement>("notes-sheet");
+const notesHide = $<HTMLInputElement>("notes-hide");
+const notesList = $<HTMLDivElement>("notes-list");
+const notesClose = $<HTMLButtonElement>("notes-close");
+const wordsEl = $<HTMLElement>("story-words");
+const liveEl = $<HTMLDivElement>("story-live");
+const readBtn = $<HTMLButtonElement>("read-btn");
+const textView = $<HTMLDialogElement>("text-view");
+const textBody = $<HTMLDivElement>("text-view-body");
+const textClose = $<HTMLButtonElement>("text-view-close");
+
+const motionQuery = matchMedia("(prefers-reduced-motion: reduce)");
+const reduced = () => (q.has("rm") ? q.get("rm") !== "0" : motionQuery.matches);
+const sound = new Sound();
+
+let story: Story | null = null;
+let pos = 0;
+let playing = !q.has("paused");
+let held = false;
+let dirty = true;
+let last = 0;
+/**
+ * The page's poll for its own file (whether the clip is made, or the story has arrived) runs on the main thread between
+ * frames. Where frames are slow, as on a machine drawing in software, that time runs out and the poll is answered late
+ * or never. So after two drawn frames in a row slower than SLOW_FRAME_MS, the story draws no frame that would still be
+ * running when the poll is due, and none while the poll waits for its file, for up to HOLD_MAX_MS. Its position keeps
+ * time, and the next frame drawn is the frame for it. A machine whose frames are fast never holds one.
+ */
+const SLOW_FRAME_MS = 50;
+const HOLD_MAX_MS = 1000;
+let drewAt = 0;
+let frameMs = 0;
+let slowFrames = 0;
+/** When the poll next loads the page's file, and when it loaded it and is waiting for the answer (performance.now(), 0 when not). */
+let pollDue = 0;
+let pollSince = 0;
+
+function holdForPoll(now = performance.now()): boolean {
+  if (slowFrames < 2) return false;
+  if (pollSince) return now - pollSince < HOLD_MAX_MS;
+  return pollDue > 0 && pollDue - now < frameMs;
+}
+
+let fills: HTMLElement[] = [];
+
+/**
+ * The canvas's backing store is the stage's size in device pixels, so points and type are drawn at the screen's real
+ * density, up to twice the frame's own size (a 4K screen's) and the GPU's largest. The device-pixel box a ResizeObserver
+ * gives is exact where it agrees with the CSS size times devicePixelRatio; an emulated ratio, as in headless captures,
+ * leaves it at the CSS size, so then the product is used. With `?frame=`, it stays at the frame's
+ * own size, 1080 × 1920, or 1920 × 1080 with `?frame=wide`, whatever the window: the checks, the determinism script and the
+ * contact sheet compare those frames.
+ */
+const FIXED_FRAME = q.has("frame");
+/** Windows wider than tall get the wide 16:9 stage; phones and narrow windows keep portrait. `?frame=` pins one. */
+const shapeOfWindow = (): Shape => (FIXED_FRAME ? (q.get("frame") === "wide" ? "wide" : "portrait") : innerWidth > innerHeight ? "wide" : "portrait");
+let shape: Shape = shapeOfWindow();
+stage.dataset.shape = shape;
+const MAX_DENSITY = 2;
+let device: [number, number] = [0, 0];
+let readingScreen: ReadingScreen | null = null;
+/** What the reading screen last showed, for a screen built again at a new shape. */
+let lastReading: Reading | null = null;
+/** The GPU's largest backing store, asked before the first canvas is sized. */
+const gpuMax = FIXED_FRAME ? 4096 : Renderer.limit();
+
+function measureStage() {
+  const r = stage.getBoundingClientRect();
+  device = [Math.round(r.width * devicePixelRatio), Math.round(r.height * devicePixelRatio)];
+}
+
+function backingFor(frame: [number, number], max = gpuMax): [number, number] {
+  const [w, h] = device;
+  if (FIXED_FRAME || !w || !h) return [frame[0], frame[1]];
+  const k = Math.min(1, (MAX_DENSITY * frame[0]) / w, (MAX_DENSITY * frame[1]) / h, max / Math.max(w, h));
+  return [Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k))];
+}
+
+/**
+ * Sizes the canvases to the stage and draws at once: a canvas given a new size is cleared until it is drawn again.
+ * While the stage changes shape the old story is left alone, so it never draws at the new shape's aspect.
+ */
+function fit() {
+  if (reshaping) return;
+  if (story) {
+    const [w, h] = backingFor(story.frame, story.maxBacking);
+    if (w !== story.canvas.width || h !== story.canvas.height) {
+      story.resize(w, h);
+      story.renderAt(pos);
+    }
+  }
+  if (readingScreen) readingScreen.resize(...backingFor(FRAMES[readingScreen.shape]));
+}
+
+/**
+ * A window that turns wider than tall, or narrower, gets the other stage. The story is built again at that shape on a
+ * fresh canvas, its clock held meanwhile, so it goes on from the very moment it left, playing or paused as it was; the
+ * old canvas is hidden as the stage changes shape, then gives its place to the new story's canvas and lets its context
+ * go. Before the story, the reading screen is built again the same way.
+ */
+let reshaping = false;
+/** A shape that could not be built (no WebGL2 for a new canvas): not tried again until the window turns back. */
+let unbuildable: Shape | null = null;
+async function reshape() {
+  const want = shapeOfWindow();
+  if (want !== unbuildable) unbuildable = null;
+  if (reshaping || unbuildable || (want === shape && (!story || story.shape === want))) return;
+  reshaping = true;
+  const before = shape;
+  const old = story;
+  const generation = loadGeneration;
+  try {
+    shape = want;
+    stage.dataset.shape = shape;
+    measureStage();
+    if (old) {
+      const fresh = old.canvas.cloneNode(false) as HTMLCanvasElement;
+      old.canvas.style.visibility = "hidden";
+      await load(window.story!.recap, isSample, { at: pos, canvas: fresh, notes: old.notesAt(pos) });
+    } else if (readingScreen && lastReading) {
+      const gone = readingScreen;
+      const next = new ReadingScreen(lastReading, reduced, backingFor(FRAMES[shape]), shape);
+      gone.canvas.replaceWith(next.canvas);
+      readingScreen = next;
+      next.start(checkRatio);
+      gone.dispose();
+    }
+  } catch {
+    if (generation === loadGeneration) {
+      unbuildable = want;
+      shape = before;
+      stage.dataset.shape = before;
+      measureStage();
+      if (old) {
+        story = old;
+        old.canvas.style.visibility = "";
+      }
+    }
+  } finally {
+    reshaping = false;
+  }
+  dirty = true;
+  fit();
+  if (!unbuildable && shapeOfWindow() !== shape) void reshape();
+}
+/**
+ * A window moved to a screen of another density, fractional ones included, or zoomed: no event says so everywhere (a
+ * media query on the exact ratio misses some, and a resize is not always sent), so the ratio is compared every frame.
+ */
+let ratio = devicePixelRatio;
+function checkRatio() {
+  if (FIXED_FRAME || devicePixelRatio === ratio) return;
+  ratio = devicePixelRatio;
+  measureStage();
+  fit();
+}
+if (!FIXED_FRAME) window.addEventListener("resize", () => void reshape());
+
+if (!FIXED_FRAME) {
+  const observer = new ResizeObserver((entries) => {
+    const box = entries[entries.length - 1].devicePixelContentBoxSize?.[0];
+    measureStage();
+    if (box && Math.abs(box.inlineSize - device[0]) <= 2 && Math.abs(box.blockSize - device[1]) <= 2) device = [box.inlineSize, box.blockSize];
+    fit();
+  });
+  try {
+    observer.observe(stage, { box: "device-pixel-content-box" });
+  } catch {
+    observer.observe(stage);
+  }
+}
+
+function readSlot<T>(id: string): T | null {
+  const text = document.getElementById(id)?.textContent?.trim();
+  if (!text) return null;
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    return null;
+  }
+}
+
+const duration = () => story?.durationMs ?? 0;
+const clampTime = (ms: number, end = duration()) => Math.min(end, Math.max(0, Number.isFinite(ms) ? ms : 0));
+
+function sceneIndex(ms: number) {
+  const scenes = story?.scenes ?? [];
+  let k = 0;
+  for (let i = 0; i < scenes.length; i++) if (ms >= scenes[i].startMs) k = i;
+  return k;
+}
+
+function seek(ms: number) {
+  const to = clampTime(ms);
+  if (story && to < pos) {
+    story.setNotes(latestNotes, to - 1);
+    showNotes();
+    retell();
+    speak("");
+  }
+  pos = to;
+  dirty = true;
+}
+
+/**
+ * The smarter mode's notes reach the page in its `wywo-insights` slot, for the recap named in its `wywo-recap` slot,
+ * and again whenever the command rewrites the page: first the notes, then the sampled voices, or a refreshed cache.
+ * New notes reach beats not yet entered. Earlier beats pick them up on replay or a step back. A well-formed `none`
+ * clears notes from every beat immediately. A half-written slot, `pending` or notes for another recap change nothing.
+ * A file rewritten for another recap leaves this tab's notes alone.
+ */
+const initialSlot = slotOf(document.getElementById("wywo-insights")?.textContent ?? "");
+let insightsSlot: InsightsSlot | null = initialSlot !== "ignore" ? initialSlot : ((window.__insights as InsightsSlot | undefined) ?? null);
+let identity = readSlot<{ hash?: string }>("wywo-recap") ?? window.__recapIdentity ?? null;
+let latestNotes: AgentInsights | null = notesFor(insightsSlot, identity?.hash);
+
+function takeInsights(slot: InsightsSlot, id: { hash?: string } | null) {
+  if (id?.hash !== identity?.hash) return;
+  insightsSlot = slot;
+  if (slot.state === "none") latestNotes = null;
+  else if (slot.state === "ready") latestNotes = notesFor(slot, id?.hash) ?? latestNotes;
+  else return;
+  story?.setNotes(latestNotes, pos);
+  fallback?.setNotes(latestNotes);
+  showNotes();
+  retell();
+}
+
+
+/**
+ * The Agent notes drawer on the card scene, from the notes the card beat draws with; personal ones go with Hide. Its
+ * list is built again only when what it lists changes, so a poll never clears a selection or a scroll in it.
+ */
+let notesShown = "";
+function showNotes() {
+  const d = drawerOf(story?.notesAt(story.durationMs) ?? null, hideBox.checked);
+  const any = d.insights.length + d.projects.length > 0;
+  notesBtn.hidden = !any;
+  if (!any) setNotesOpen(false);
+  const key = JSON.stringify(d);
+  if (key === notesShown) return;
+  notesShown = key;
+  const item = (title: string, body: string, badge = "") => {
+    const el = document.createElement("div");
+    el.className = "notes-item";
+    const h = document.createElement("h3");
+    h.textContent = title;
+    if (badge) {
+      const b = document.createElement("span");
+      b.className = "notes-badge";
+      b.textContent = badge;
+      h.append(b);
+    }
+    const p = document.createElement("p");
+    p.textContent = body;
+    el.append(h, p);
+    return el;
+  };
+  notesList.replaceChildren(
+    ...d.insights.map((x) => item(x.title, x.body, x.personal ? "personal" : "")),
+    ...(d.projects.length ? [item("What you built", d.projects.map((p) => `${p.label}: ${p.summary}`).join(" · "), "personal")] : []),
+  );
+}
+
+/**
+ * The drawer is a modal dialog, as the text version is: the page behind it is inert, it takes focus as it opens, keeps
+ * Tab inside it, and closes on Escape or Close, giving focus back to its button. Hide personal text, out of reach behind
+ * it, has a twin in its head. While it is open the story's keys do nothing, so Space scrolls it.
+ */
+const notesOpen = () => notesSheet.open;
+function setNotesOpen(open: boolean) {
+  if (open === notesOpen()) return;
+  if (!open) return notesSheet.close();
+  notesHide.checked = hideBox.checked;
+  placeNotes();
+  notesSheet.showModal();
+  notesBtn.setAttribute("aria-expanded", "true");
+  notesSheet.focus();
+}
+notesSheet.addEventListener("close", () => {
+  notesBtn.setAttribute("aria-expanded", "false");
+  if (!notesBtn.hidden) notesBtn.focus();
+});
+/** The top layer sits on the window, so the drawer is set on the stage: a sheet at its foot, or on the wide stage its right half. */
+function placeNotes() {
+  const r = stage.getBoundingClientRect();
+  const [vw, vh] = [document.documentElement.clientWidth, document.documentElement.clientHeight];
+  const px = (v: number) => `${Math.round(v)}px`;
+  const wide = stage.dataset.shape === "wide";
+  Object.assign(notesSheet.style, wide
+    ? { top: px(r.top + r.height * 0.11), bottom: "auto", left: px(r.left + r.width * 0.52), right: px(vw - r.right + r.width * 0.04), maxHeight: px(r.height * 0.63) }
+    : { top: "auto", bottom: px(vh - r.bottom + r.height * 0.045), left: px(r.left + r.width * 0.055), right: px(vw - r.right + r.width * 0.055), maxHeight: px(r.height * 0.62) });
+}
+window.addEventListener("resize", () => notesOpen() && placeNotes());
+/** A dialog's keys: Escape closes it, and Tab and Shift+Tab go round its own controls. */
+function trapKeys(sheet: HTMLElement, close: () => void) {
+  sheet.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+    } else if (e.key === "Tab") {
+      e.preventDefault();
+      e.stopPropagation();
+      const stops = [...sheet.querySelectorAll<HTMLElement>('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')].filter((el) => !el.hidden && !(el as HTMLButtonElement).disabled);
+      if (!stops.length) return sheet.focus();
+      const k = stops.indexOf(document.activeElement as HTMLElement);
+      const to = e.shiftKey ? (k <= 0 ? stops.length - 1 : k - 1) : k < 0 || k === stops.length - 1 ? 0 : k + 1;
+      stops[to].focus();
+    }
+  });
+}
+trapKeys(notesSheet, () => setNotesOpen(false));
+
+/**
+ * The story as text: every scene's settled words, in order, in a modal dialog that opens from the page's first Tab
+ * stop. The page behind it is inert; it pauses the story, puts focus on its body, which the keyboard scrolls, keeps
+ * Tab inside, and closes on Escape or Close, giving focus back. Where the story cannot be drawn, the same words come
+ * from scenes planned without WebGL. It is written again whenever personal text is shown or hidden or notes arrive.
+ */
+let fallback: (Told & { setNotes(n: AgentInsights | null): void }) | null = null;
+const told = (): Told | null => story ?? fallback;
+const textOpen = () => textView.open;
+function showText() {
+  const t = told();
+  if (t) writeText(textBody, textOf(t), 3);
+}
+function setTextOpen(open: boolean) {
+  if (open === textOpen()) return;
+  if (!open) return textView.close();
+  if (!told()) return;
+  showText();
+  if (story) {
+    playing = false;
+    dirty = true;
+  }
+  textView.showModal();
+  readBtn.setAttribute("aria-expanded", "true");
+  textBody.scrollTop = 0;
+  textBody.focus();
+}
+textView.addEventListener("close", () => {
+  readBtn.setAttribute("aria-expanded", "false");
+  readBtn.focus();
+});
+trapKeys(textView, () => setTextOpen(false));
+/** ↑ and ↓ scroll the body a line, as Page Up, Page Down and Space scroll it a page: WebKit leaves the arrows to the page. */
+textBody.addEventListener("keydown", (e) => {
+  if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+  e.preventDefault();
+  textBody.scrollBy({ top: e.key === "ArrowDown" ? 40 : -40 });
+});
+readBtn.addEventListener("click", () => setTextOpen(true));
+textClose.addEventListener("click", () => setTextOpen(false));
+
+/**
+ * The words for a screen reader. The canvas is named for its scene; a hidden region holds the story so far as text,
+ * scene by scene, up to the beat on screen, whose words are always all there, paused or stepped to; and while it plays,
+ * each beat is said once, politely, as its words settle, so counts are heard at their final values. Framed in another
+ * page (the home page's sample) or with `?quiet`, nothing is said aloud; the region and the text version stay.
+ */
+const QUIET = q.has("quiet") || window.parent !== window;
+let narrator: Narrator | null = null;
+const transcript = new Transcript(wordsEl);
+/** Bumped when the words change for the same beat: personal text shown or hidden, reduced motion, notes, a new story. */
+let toldVersion = 0;
+let namedBeat = -1;
+let namedVersion = -1;
+
+const idle = (f: (d?: IdleDeadline) => void) => ("requestIdleCallback" in window ? requestIdleCallback(f, { timeout: 1000 }) : setTimeout(f, 50));
+/** Works out, in idle time, when each beat's words settle, so no frame waits for it; again whenever the words change. */
+function prepareNarration(s: Told) {
+  const version = toldVersion;
+  let bi = 0;
+  const step = (deadline?: IdleDeadline) => {
+    const current = () => told() === s && toldVersion === version;
+    do s.settleMs(bi++);
+    while (current() && bi < s.beats.length && deadline && deadline.timeRemaining() > 2);
+    if (current() && bi < s.beats.length) idle(step);
+  };
+  idle(step);
+}
+
+/**
+ * The words changed (personal text shown or hidden, reduced motion, notes, a step back, a new story): every view of
+ * them follows, and a line already said that no longer holds, a project's name after Hide or a note turned off, is
+ * taken back at once, with anything still waiting to be said.
+ */
+function retell() {
+  toldVersion++;
+  dirty = true;
+  if (narrator?.stale()) speak("");
+  const t = told();
+  if (!t) return;
+  prepareNarration(t);
+  if (textOpen()) showText();
+  if (story) name();
+  else transcript.show(t, t.beats.length - 1, toldVersion);
+}
+
+let saying = 0;
+function speak(text: string) {
+  cancelAnimationFrame(saying);
+  liveEl.textContent = "";
+  if (text) saying = requestAnimationFrame(() => (liveEl.textContent = text));
+}
+
+/** The canvas's name and the region, for the beat at `pos` and the words as they are now. */
+function name() {
+  if (!story) return;
+  const bi = story.beatAt(pos);
+  if (bi === namedBeat && toldVersion === namedVersion) return;
+  namedBeat = bi;
+  namedVersion = toldVersion;
+  story.canvas.setAttribute("aria-label", canvasName(story, pos));
+  transcript.show(story, bi, toldVersion);
+}
+
+function tell(live: boolean) {
+  if (!story) return;
+  name();
+  const words = narrator?.tick(pos, live && !QUIET);
+  if (words) speak(words);
+}
+
+function next() {
+  const scenes = story?.scenes ?? [];
+  const k = sceneIndex(pos);
+  seek(k + 1 < scenes.length ? scenes[k + 1].startMs : duration());
+  playing = true;
+}
+
+function prev() {
+  const scenes = story?.scenes ?? [];
+  if (!scenes.length) return;
+  const k = sceneIndex(pos);
+  seek(pos - scenes[k].startMs > 900 || k === 0 ? scenes[k].startMs : scenes[k - 1].startMs);
+  playing = true;
+}
+
+function replay() {
+  seek(0);
+  playing = true;
+}
+
+function togglePlay() {
+  if (pos >= duration()) replay();
+  else playing = !playing;
+  dirty = true;
+}
+
+function buildProgress() {
+  progress.replaceChildren();
+  fills = (story?.scenes ?? []).map(() => {
+    const span = document.createElement("span");
+    const i = document.createElement("i");
+    span.append(i);
+    progress.append(span);
+    return i;
+  });
+}
+
+function updateChrome() {
+  const scenes = story?.scenes ?? [];
+  scenes.forEach((s, i) => {
+    fills[i].style.transform = `scaleX(${Math.min(1, Math.max(0, (pos - s.startMs) / (s.endMs - s.startMs)))})`;
+  });
+  const paused = held || !playing;
+  const state = paused ? "paused" : "playing";
+  if (playmark.dataset.state !== state) {
+    const announce = !!playmark.dataset.state;
+    playmark.dataset.state = state;
+    playmark.setAttribute("aria-pressed", String(paused));
+    if (announce) playStatus.textContent = paused ? "Paused" : "Playing";
+  }
+  playmark.hidden = pos >= duration();
+  replayBtn.hidden = pos < duration();
+  const card = scenes.length && scenes[scenes.length - 1].id === "card" ? scenes[scenes.length - 1] : null;
+  // With reduced motion the card's words are all there from commandAt(true), so the share actions come with them.
+  const showShare = !!card && pos >= card.startMs + (reduced() ? commandAt(true) : 1200);
+  if (shareEl.hidden === showShare) shareEl.hidden = !showShare;
+  if (!showShare && notesOpen()) setNotesOpen(false);
+  const showCmd = !!card && pos > card.startMs + commandAt(reduced());
+  if (cmdBtn.hidden === showCmd) cmdBtn.hidden = !showCmd;
+}
+
+function frame(now: number) {
+  const dt = last ? Math.min(100, now - last) : 0;
+  last = now;
+  const live = !!story && playing && !held && !reshaping && pos < duration();
+  if (live) {
+    pos = clampTime(pos + dt);
+    dirty = true;
+  }
+  if (drewAt) {
+    frameMs = now - drewAt;
+    slowFrames = frameMs > SLOW_FRAME_MS ? slowFrames + 1 : 0;
+    drewAt = 0;
+  }
+  if (story && dirty && !reshaping && !holdForPoll()) {
+    story.renderAt(pos);
+    updateChrome();
+    dirty = false;
+    drewAt = now;
+  }
+  tell(live);
+  showSound();
+  sound.sync(pos, live);
+  checkRatio();
+  requestAnimationFrame(frame);
+}
+
+/** The page's one animation loop, started once, by the first story to play. */
+let framing = false;
+function startFrames() {
+  if (framing) return;
+  framing = true;
+  requestAnimationFrame(frame);
+}
+
+let isSample = false;
+let loadGeneration = 0;
+let dropRequest = 0;
+/**
+ * Builds and draws the next story before replacing the current one. A shape change keeps its place and score.
+ */
+async function load(recap: Recap, fromSample: boolean, again?: { at: number; canvas: HTMLCanvasElement; notes: AgentInsights | null; drop?: number }) {
+  const invalid = recapError(recap);
+  if (invalid) throw new Error(invalid);
+  const t0 = performance.now();
+  const generation = loadGeneration;
+  const drop = again?.drop;
+  if (!device[0]) measureStage();
+  const built = await createStory(again?.canvas ?? story?.canvas ?? canvas, recap, { hidePersonal: hideBox.checked, reducedMotion: reduced(), shape, backing: backingFor(FRAMES[shape]) });
+  if (drop === undefined ? generation !== loadGeneration : drop !== dropRequest) {
+    built.dispose();
+    return false;
+  }
+  const startAt = clampTime(again?.at ?? Number(q.get("t") ?? 0), built.durationMs);
+  try {
+    built.setNotes(again ? again.notes : latestNotes, -1);
+    if (again && drop === undefined) built.setNotes(latestNotes, startAt);
+    built.renderAt(startAt);
+  } catch (error) {
+    built.dispose();
+    throw error;
+  }
+  if (drop !== undefined) {
+    loadGeneration++;
+    q.delete("t");
+    stopFollow?.();
+    stopFollow = null;
+    stopReading?.();
+    stopReading = null;
+    readingScreen?.dispose();
+    readingScreen = null;
+    insightsSlot = identity = latestNotes = share = null;
+    clearShareFeedback();
+    playing = true;
+  }
+  if (again) {
+    (story?.canvas ?? canvas).replaceWith(built.canvas);
+    story?.dispose();
+  }
+  story = built;
+  if (again && drop === undefined && narrator) narrator.rebind(built, startAt);
+  else {
+    narrator = new Narrator(built);
+    speak("");
+  }
+  readBtn.hidden = false;
+  isSample = fromSample;
+  sampleEl.hidden = !fromSample;
+  placeCommand();
+  buildProgress();
+  pos = startAt;
+  const firstFrameMs = performance.now();
+  document.documentElement.dataset.storyFrameAt = String(Date.now());
+  window.story = Object.assign(story, {
+    audit,
+    firstFrameMs,
+    buildMs: firstFrameMs - t0,
+    recap,
+    position: () => pos,
+    playing: () => playing && !held,
+    sound: () => ({ state: sound.state, error: sound.error, unlocked: sound.unlocked, muted: sound.muted, renderMs: sound.renderMs, score: __SCORE__ }),
+  });
+  updateChrome();
+  showNotes();
+  retell();
+  dirty = false;
+  if (!reshaping && story.shape !== shapeOfWindow()) void reshape();
+  if (again && drop === undefined) return true;
+  if (!q.has("nosound")) {
+    const cues: Cue[] = story.cues();
+    const scoreGeneration = loadGeneration;
+    const start = () => { if (scoreGeneration === loadGeneration) sound.render(recap, cues); };
+    if ("requestIdleCallback" in window) requestIdleCallback(start, { timeout: 1500 });
+    else setTimeout(start, 300);
+  }
+  showHint();
+  return true;
+}
+
+/** How to steer the story, once, as it starts; it fades after a few seconds, or at the first tap or key. */
+const HINT_MS = 4500;
+let hintShown = false;
+function showHint() {
+  if (hintShown) return;
+  hintShown = true;
+  hintEl.hidden = false;
+  window.setTimeout(fadeHint, HINT_MS);
+}
+function fadeHint() {
+  if (hintEl.hidden || hintEl.classList.contains("gone")) return;
+  hintEl.classList.add("gone");
+  window.setTimeout(() => (hintEl.hidden = true), reduced() ? 250 : 850);
+}
+
+function startSound() {
+  if (sound.unlocked) return false;
+  sound.unlock();
+  dirty = true;
+  return true;
+}
+
+function setMuted(m: boolean) {
+  sound.setMuted(m);
+  showSound();
+}
+
+/**
+ * The Sound button says what is true: "Tap for sound" until a gesture lets the page play sound, then "Sound on" only once
+ * the score is ready and not muted. Its first tap turns sound on; only later taps turn it off.
+ */
+let soundShown = "";
+function showSound() {
+  const key = !sound.unlocked ? "Tap for sound" : sound.state === "failed" || (sound.state === "idle" && q.has("nosound")) ? "No sound" : sound.muted ? "Sound off" : sound.state === "ready" ? "Sound on" : "Sound loading";
+  if (key === soundShown) return;
+  soundShown = key;
+  muteBtn.setAttribute("aria-pressed", String(key === "Sound on"));
+  muteBtn.lastChild!.textContent = key;
+}
+
+hideBox.checked = q.get("hide") === "1";
+hideBox.addEventListener("change", () => {
+  story?.setOptions({ hidePersonal: hideBox.checked });
+  showNotes();
+  retell();
+});
+notesBtn.addEventListener("click", () => setNotesOpen(!notesOpen()));
+notesClose.addEventListener("click", () => setNotesOpen(false));
+notesHide.addEventListener("change", () => {
+  hideBox.checked = notesHide.checked;
+  hideBox.dispatchEvent(new Event("change"));
+});
+motionQuery.addEventListener("change", () => {
+  story?.setOptions({ reducedMotion: reduced() });
+  retell();
+});
+muteBtn.addEventListener("click", () => {
+  if (!startSound()) setMuted(!sound.muted);
+  showSound();
+});
+playmark.addEventListener("click", () => {
+  startSound();
+  fadeHint();
+  togglePlay();
+});
+
+/**
+ * One press at a time, of the primary button, that starts on the story itself: the stage captures it, so its release
+ * is heard wherever it happens, over a control or outside the window. Holding pauses while held; a release always lets
+ * go. A short press is a tap, judged by where it went down.
+ */
+const interactive = (e: Event) => !!(e.target as HTMLElement).closest(".chrome, .replay, .share, .cmd, .playmark, .notes-sheet, .read-skip, .text-view");
+let press: { id: number; x: number } | null = null;
+let holdTimer = 0;
+stage.addEventListener("pointerdown", (e) => {
+  if (press || e.button !== 0 || !e.isPrimary || interactive(e)) return;
+  window.clearTimeout(holdTimer);
+  press = { id: e.pointerId, x: e.clientX };
+  try {
+    stage.setPointerCapture(e.pointerId);
+  } catch {
+    /* a pointer the browser no longer tracks; its release still reaches the stage */
+  }
+  holdTimer = window.setTimeout(() => {
+    held = true;
+    dirty = true;
+  }, 220);
+});
+const release = (e: PointerEvent, tap: boolean) => {
+  if (!press || e.pointerId !== press.id) return;
+  const at = press.x;
+  press = null;
+  window.clearTimeout(holdTimer);
+  const wasHeld = held;
+  if (held) {
+    held = false;
+    dirty = true;
+  }
+  if (stage.hasPointerCapture?.(e.pointerId)) stage.releasePointerCapture(e.pointerId);
+  if (wasHeld || !tap) return;
+  startSound();
+  fadeHint();
+  const r = stage.getBoundingClientRect();
+  const x = (at - r.left) / r.width;
+  if (x < 1 / 3) prev();
+  else if (x > 2 / 3) next();
+  else togglePlay();
+};
+stage.addEventListener("pointerup", (e) => release(e, true));
+stage.addEventListener("pointercancel", (e) => release(e, false));
+stage.addEventListener("lostpointercapture", (e) => release(e, false));
+replayBtn.addEventListener("click", () => {
+  startSound();
+  replay();
+});
+
+window.addEventListener("keydown", (e) => {
+  if (notesOpen() || textOpen()) {
+    if (e.key === "Escape") {
+      setNotesOpen(false);
+      setTextOpen(false);
+    }
+    return;
+  }
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if ((e.target as HTMLElement).closest?.("button, input")) {
+    if (e.key === " " || e.key === "Enter") return;
+  }
+  if (e.key === " " && e.repeat) {
+    e.preventDefault();
+    return;
+  }
+  const started = startSound();
+  if (story) fadeHint();
+  if (e.key === "ArrowRight") next();
+  else if (e.key === "ArrowLeft") prev();
+  else if (e.key === " ") {
+    e.preventDefault();
+    togglePlay();
+  } else if (e.key === "r" || e.key === "R") replay();
+  else if ((e.key === "m" || e.key === "M") && !started) setMuted(!sound.muted);
+  else if (e.key === "h" || e.key === "H") {
+    hideBox.checked = !hideBox.checked;
+    hideBox.dispatchEvent(new Event("change"));
+  }
+});
+
+let share = readSlot<Share>("wywo-share");
+const terminalRemaining = () => (share?.terminalUntil ?? 0) - Date.now();
+const terminalActive = () => share?.interactive === true && terminalRemaining() > 0;
+const year = () => (story ? Number((window.story?.recap.period.to ?? "").slice(0, 4)) || new Date().getFullYear() : new Date().getFullYear());
+function showShare() {
+  const clip = share?.clip === "made";
+  const cards = share?.cards !== "none";
+  const lost = [share?.clip === "none" ? "clip" : "", cards ? "" : "cards"].filter(Boolean);
+  const missing = lost.length ? `The ${lost.join(" and ")} ${lost.length > 1 || !cards ? "weren’t" : "wasn’t"} made.` : "";
+  const what = clip && cards ? "Your clip and cards are" : clip ? "Your clip is" : cards ? "Your cards are" : "";
+  folderEl.textContent = share?.dir ? (what ? `${what} in ${share.dir}${missing ? `. ${missing}` : ""}` : missing) : "";
+  linkNote.hidden = !(share?.linksEnabled && clip && cards);
+  if (!linkNote.hidden) {
+    if (terminalActive()) linkNote.replaceChildren("For a link others can open, press ", linkKey, " in your terminal (or run ", linkCommand, ").");
+    else if (share?.interactive) linkNote.replaceChildren("If wywo is still open in your terminal, press ", linkKey, " there. Otherwise run ", linkCommand, ".");
+    else linkNote.replaceChildren("For a link others can open, run ", linkCommand, ".");
+  }
+}
+
+function say(msg: string) {
+  statusEl.textContent = msg;
+}
+
+$<HTMLButtonElement>("copy").addEventListener("click", async () => {
+  const current = story;
+  if (!current) return;
+  const generation = loadGeneration;
+  let blob: Blob | undefined;
+  try {
+    blob = await current.wideCard();
+    if (generation !== loadGeneration) return;
+    if (!navigator.clipboard || !("ClipboardItem" in window)) throw new Error("no clipboard");
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+    if (generation !== loadGeneration) {
+      statusEl.append(statusEl.textContent ? " Copied the previous card." : "Copied the previous card.");
+      return;
+    }
+    say(isSample ? "Copied the card. It shows sample data." : "Copied. Paste it into your post.");
+  } catch {
+    if (generation !== loadGeneration) return;
+    blob ??= await current.wideCard();
+    if (generation !== loadGeneration) return;
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `while-you-were-out-${year()}.png`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    say("This browser would not copy an image, so the card was saved instead.");
+  }
+});
+
+/** Puts the copy button over the npx whileyouwereout the card scene draws (beats.ts, the card: T.chip at CHIP's place for the shape). */
+function placeCommand() {
+  const ctx = document.createElement("canvas").getContext("2d")!;
+  const chip = CHIP[shape];
+  const [fw, fh] = FRAMES[shape];
+  const size = chip.size;
+  const pad = size * 0.62;
+  const w = measure(ctx, LOOK.brand.command, size, LOOK.type.weight.title, LOOK.type.tracking.brand) + 2 * pad;
+  const h = size * 1.6;
+  const left = chip.left ? chip.x : chip.x - w / 2;
+  const pct = (v: number, of: number) => `${((v / of) * 100).toFixed(3)}%`;
+  stage.style.setProperty("--cmd-left", pct(left, fw));
+  stage.style.setProperty("--cmd-width", pct(w, fw));
+  stage.style.setProperty("--cmd-top", pct(chip.y - size * 1.12, fh));
+  stage.style.setProperty("--cmd-height", pct(h, fh));
+}
+
+async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.cssText = "position:fixed;opacity:0;pointer-events:none";
+    document.body.append(area);
+    area.select();
+    const ok = document.execCommand("copy");
+    area.remove();
+    return ok;
+  }
+}
+
+/** Where the browser copies nothing, the command as text to select, selected already, under the share actions. */
+function offerCommand() {
+  const code = document.createElement("code");
+  code.className = "selectable";
+  code.textContent = LOOK.brand.command;
+  statusEl.replaceChildren("This browser wouldn’t copy. Select ", code, " and copy it.");
+  getSelection()?.selectAllChildren(code);
+}
+
+let copiedTimer = 0;
+function clearShareFeedback() {
+  say("");
+  cmdState.textContent = "";
+  cmdBtn.classList.remove("copied");
+  window.clearTimeout(copiedTimer);
+}
+
+cmdBtn.addEventListener("click", async () => {
+  const generation = loadGeneration;
+  const ok = await copyText(LOOK.brand.command);
+  if (generation !== loadGeneration) return;
+  cmdState.textContent = ok ? "copied" : "not copied";
+  if (!ok) offerCommand();
+  cmdBtn.classList.add("copied");
+  window.clearTimeout(copiedTimer);
+  copiedTimer = window.setTimeout(() => cmdBtn.classList.remove("copied"), 1800);
+});
+
+/**
+ * Opens the compose window. With "noopener" a browser returns no window even when it opens one, so it is opened without
+ * and let go of at once: its navigation starts only after this script returns, so its page never sees this one. A
+ * browser that refuses it returns none, and the page offers the post as a link instead.
+ */
+function compose(base: string) {
+  if (!story) return;
+  const url = base + encodeURIComponent(story.post());
+  const opened = window.open(url, "_blank");
+  if (opened) {
+    try {
+      opened.opener = null;
+    } catch {
+      /* the window just opened is still this page's about:blank, so this does not throw; if a browser ever refuses, the post still opened */
+    }
+    return say("The post is written. Paste the card into it.");
+  }
+  const a = document.createElement("a");
+  a.href = url;
+  a.target = "_blank";
+  a.rel = "noopener noreferrer";
+  a.textContent = "Open the post";
+  statusEl.replaceChildren("The browser didn’t open a new tab. ", a, ", then paste the card into it.");
+}
+$<HTMLButtonElement>("post-x").addEventListener("click", () => compose("https://x.com/intent/post?text="));
+$<HTMLButtonElement>("post-bsky").addEventListener("click", () => compose("https://bsky.app/intent/compose?text="));
+
+window.addEventListener("dragover", (e) => {
+  e.preventDefault();
+  dropEl.hidden = false;
+});
+window.addEventListener("dragleave", () => (dropEl.hidden = true));
+window.addEventListener("drop", async (e) => {
+  e.preventDefault();
+  dropEl.hidden = true;
+  const file = e.dataTransfer?.files?.[0];
+  if (!file) return;
+  const drop = ++dropRequest;
+  try {
+    const recap = JSON.parse(await file.text()) as Recap;
+    // A file the story refuses changes nothing: the reading, the poll and the notes go on as they were.
+    const invalid = recapError(recap);
+    if (invalid) throw new Error(invalid);
+    if (drop !== dropRequest) return;
+    const fresh = (story?.canvas ?? canvas).cloneNode(false) as HTMLCanvasElement;
+    fresh.style.visibility = "";
+    if (!await load(recap, false, { at: 0, canvas: fresh, notes: null, drop })) return;
+    showShare();
+    startFrames();
+    clearErrors();
+  } catch (err) {
+    if (drop === dropRequest) showError(`Could not read that file as a recap: ${(err as Error).message}`, "drop");
+  }
+});
+
+/** One error line at a time from each cause: a file dropped on the page says only what went wrong with the last one. */
+function showError(msg: string, from = "story") {
+  const el = stage.querySelector<HTMLDivElement>(`.error[data-from="${from}"]`) ?? document.createElement("div");
+  el.className = "error";
+  el.dataset.from = from;
+  el.textContent = msg;
+  stage.append(el);
+}
+
+/** A story that starts from a dropped file clears what an earlier file, or the story it replaced, said went wrong. */
+function clearErrors() {
+  for (const el of stage.querySelectorAll(".error")) el.remove();
+}
+
+stage.addEventListener(WEBGL_FAILED, (e) => {
+  showError(`This story stopped: ${(e as CustomEvent<string>).detail}`);
+  readBtn.classList.add("shown");
+});
+
+/**
+ * Where the story cannot be drawn (no WebGL2), its words still can: the same scenes are planned without a GPU, and
+ * the text version shows its button.
+ */
+async function offerText(recap: Recap, generation: number) {
+  if (recapError(recap)) return;
+  try {
+    const words = await storyWords(recap, shape, () => ({ hidePersonal: hideBox.checked, reducedMotion: reduced() }));
+    if (generation !== loadGeneration) return;
+    fallback = words;
+    fallback.setNotes(latestNotes);
+    readBtn.hidden = false;
+    readBtn.classList.add("shown");
+    retell();
+    follow();
+  } catch {
+    /* the error already shown says what failed */
+  }
+}
+
+interface ProbeReply {
+  wywo: "probe";
+  recap?: string;
+  share?: string;
+  reading?: string;
+  identity?: string;
+  insights?: string;
+}
+
+const parse = <T>(text: string | undefined): T | null => {
+  try {
+    return text?.trim() ? (JSON.parse(text) as T) : null;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Loads this page's own file in a hidden frame, again and again, so a page that is still reading learns
+ * when the command has written the story into it. The copy in the frame answers from the head and stops.
+ */
+function probe(intervalMs: () => number, onReply: (r: ProbeReply) => boolean | void, {
+  pauseWhenHidden = false,
+  alternate,
+  onMiss,
+}: { pauseWhenHidden?: boolean; alternate?: string; onMiss?: () => boolean } = {}): () => void {
+  const frame = document.createElement("iframe");
+  frame.className = "probe";
+  frame.setAttribute("aria-hidden", "true");
+  frame.tabIndex = -1;
+  const base = location.href.replace(/[?#].*$/, "");
+  let n = 0;
+  let timer = 0;
+  let stopped = false;
+  const hidden = () => pauseWhenHidden && document.hidden;
+  const pause = () => {
+    pollSince = pollDue = 0;
+    clearTimeout(timer);
+  };
+  const stop = () => {
+    stopped = true;
+    pause();
+    window.removeEventListener("message", onMessage);
+    document.removeEventListener("visibilitychange", onVisibility);
+    frame.remove();
+  };
+  const next = (ms: number, missed?: () => boolean) => {
+    clearTimeout(timer);
+    if (stopped || hidden()) return;
+    pollDue = performance.now() + ms;
+    timer = window.setTimeout(() => {
+      if (stopped || hidden()) return;
+      if (missed?.() === false) return stop();
+      pollSince = performance.now();
+      n++;
+      const target = alternate && n % 2 === 0 ? alternate : base;
+      frame.src = `${target}?wywo-probe=${n}`;
+      next(Math.max(2000, intervalMs() * (onMiss ? 1 : 4)), onMiss);
+    }, ms);
+  };
+  function onVisibility() {
+    if (hidden()) pause();
+    else next(0);
+  }
+  function onMessage(e: MessageEvent) {
+    if (hidden() || e.source !== frame.contentWindow || (e.data as ProbeReply)?.wywo !== "probe") return;
+    pollSince = 0;
+    if (window.reading) window.reading.probes = n;
+    if (onReply(e.data as ProbeReply) === false) stop();
+    else next(intervalMs());
+  }
+  window.addEventListener("message", onMessage);
+  if (pauseWhenHidden) document.addEventListener("visibilitychange", onVisibility);
+  document.body.append(frame);
+  next(0);
+  return stop;
+}
+
+/**
+ * Poll for share files and notes as they arrive. While notes are on screen, keep polling so the terminal can clear them.
+ */
+let stopFollow: (() => void) | null = null;
+/** Stops the reading screen's poll for the story, as when a recap is dropped on it. */
+let stopReading: (() => void) | null = null;
+function follow() {
+  stopFollow?.();
+  const fastNotesUntil = Date.now() + 5 * 60_000;
+  const terminalHint = () => share?.linksEnabled && share.clip === "made" && share.cards !== "none" && share.interactive;
+  const pendingClip = () => share?.clip === "pending";
+  // Terminal playback can run before the key loop writes its first heartbeat.
+  const clipWithHeartbeat = () => pendingClip() && share?.terminalRun && share.terminalUntil !== undefined;
+  const clipUpdates = () => pendingClip() && (!clipWithHeartbeat() || terminalActive());
+  const terminalUpdates = () => terminalHint() || clipWithHeartbeat();
+  const fastPoll = () => Date.now() < fastNotesUntil;
+  const notesUpdates = () => insightsSlot !== null && (insightsSlot.state === "pending" || latestNotes !== null || fastPoll());
+  const keepPolling = () => clipUpdates() || (terminalHint() && terminalActive()) || notesUpdates();
+  if (!terminalUpdates() && !keepPolling()) return;
+  const terminalInterval = 20_000;
+  let renewBy = 0;
+  const interval = () => {
+    const updates = fastPoll() ? 1500 : 15_000;
+    if (!terminalUpdates()) return updates;
+    const terminal = terminalActive() ? Math.min(terminalInterval, terminalRemaining()) : terminalInterval;
+    return notesUpdates() || clipUpdates() ? Math.min(updates, terminal) : terminal;
+  };
+  const update = () => {
+    // After wake the browser can read the file before the terminal gets its next heartbeat.
+    if (terminalUpdates() && !terminalActive()) renewBy ||= Date.now() + terminalInterval;
+    else renewBy = 0;
+    showShare();
+    return keepPolling() || Date.now() < renewBy;
+  };
+  stopFollow = probe(interval, (r) => {
+    const s = parse<Share>(r.share);
+    if (s) share = share?.terminalRun && s.terminalRun !== share.terminalRun ? { ...share, interactive: false } : s;
+    const slot = slotOf(r.insights);
+    if (slot !== "ignore") takeInsights(slot, parse<{ hash?: string }>(r.identity));
+    return update();
+  }, { pauseWhenHidden: true, onMiss: update });
+}
+
+async function play(recap: Recap, fromSample: boolean) {
+  const generation = loadGeneration;
+  try {
+    if (!await load(recap, fromSample) || generation !== loadGeneration) return false;
+  } catch (err) {
+    if (generation === loadGeneration) {
+      showError(`This story could not start: ${(err as Error).message}`);
+      void offerText(recap, generation);
+    }
+    return false;
+  }
+  showShare();
+  startFrames();
+  clearErrors();
+  follow();
+  return true;
+}
+
+async function read(reading: Reading) {
+  const storyUrl = new URL("story.html", location.href).href;
+  const openStory = () => location.replace(storyUrl + location.search + location.hash);
+  if (reading.state === "ready") return openStory();
+  const generation = loadGeneration;
+  await loadFonts();
+  if (generation !== loadGeneration) return;
+  if (!device[0]) measureStage();
+  lastReading = reading;
+  const first = new ReadingScreen(reading, reduced, backingFor(FRAMES[shape]), shape);
+  readingScreen = first;
+  stage.insertBefore(first.canvas, progress);
+  first.start(checkRatio);
+  const screen = () => readingScreen ?? first;
+  let readingSaid = "";
+  const sayReading = () => {
+    const words = screen().words();
+    if (words.join("\n") === readingSaid) return;
+    readingSaid = words.join("\n");
+    const p = words.map((w) => {
+      const el = document.createElement("p");
+      el.textContent = w;
+      return el;
+    });
+    wordsEl.replaceChildren(...p);
+    canvas.setAttribute("aria-label", words.join(". "));
+  };
+  sayReading();
+  window.reading = { firstFrameAt: 0, probes: 0, storyAt: 0, state: () => screen().status() };
+  requestAnimationFrame(() => {
+    window.reading!.firstFrameAt = first.firstFrameAt;
+    document.documentElement.dataset.readingFrameAt = String(first.firstFrameAt);
+  });
+  const keepReading = () => {
+    sayReading();
+    const active = screen().status() === "reading";
+    if (!active) {
+      if (!QUIET) liveEl.textContent = screen().words().slice(1).join(" ");
+      document.querySelector<HTMLElement>(".chrome")!.hidden = true;
+    }
+    return active;
+  };
+  const begin = () => {
+    if (generation !== loadGeneration) return;
+    stopReading = probe(() => 200, (r) => {
+      const next = parse<Reading>(r.reading);
+      if (reading.runId && next?.runId !== reading.runId) return keepReading();
+      if (next?.state === "ready") {
+        openStory();
+        return false;
+      }
+      const recap = parse<Recap>(r.recap);
+      if (recap) {
+        share = parse<Share>(r.share);
+        const slot = slotOf(r.insights);
+        insightsSlot = slot === "ignore" ? null : slot;
+        identity = parse<{ hash?: string }>(r.identity);
+        latestNotes = notesFor(insightsSlot, identity?.hash);
+        if (!reshaping && shapeOfWindow() !== shape) {
+          shape = shapeOfWindow();
+          stage.dataset.shape = shape;
+          measureStage();
+        }
+        play(recap, false)
+          .then((loaded) => {
+            if (!loaded || generation !== loadGeneration) return;
+            window.reading!.storyAt = Date.now();
+            const leaving = screen();
+            return leaving.fadeOut(600).then(() => {
+              if (readingScreen === leaving) readingScreen = null;
+            });
+          });
+        return false;
+      }
+      if (next) {
+        lastReading = next;
+        screen().update(next);
+      }
+      return keepReading();
+    }, { alternate: reading.runId ? storyUrl : undefined });
+  };
+  if (document.readyState === "complete") begin();
+  else window.addEventListener("load", begin, { once: true });
+}
+
+function boot() {
+  const injected = readSlot<Recap>("recap") ?? window.__recap ?? null;
+  const reading = injected ? null : readSlot<Reading>("wywo-reading");
+  if (reading) read(reading).catch((err) => showError(`This page could not start: ${(err as Error).message}`));
+  else void play((injected ?? sample) as unknown as Recap, !injected);
+}
+
+const isProbe = /[?&]wywo-probe=/.test(location.search) && window.parent !== window;
+if (!isProbe) boot();

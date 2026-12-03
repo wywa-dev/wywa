@@ -1,0 +1,16 @@
+#!/bin/sh
+# vw NAME [ARGS...]: runs scripts/NAME.mjs with links off and agent home and Git repository overrides removed.
+# Works the same from zsh and bash. `vw verify --help` lists the steps.
+# Exit codes are the script's; 2 when NAME is missing or names no script here.
+case "${1:-}" in
+  "" | -h | --help)
+    sed -n '2,4p' "$0" | sed 's/^# \{0,1\}//'
+    [ -n "${1:-}" ] && exit 0 || exit 2 ;;
+esac
+dir=$(cd "$(dirname "$0")" && pwd -P)
+name=$1
+shift
+[ -f "$dir/$name.mjs" ] || { echo "vw: no script $name.mjs in $dir" >&2; exit 2; }
+exec env -u CLAUDE_CONFIG_DIR -u CODEX_HOME -u T3CODE_HOME -u PI_CODING_AGENT_DIR -u PI_CODING_AGENT_SESSION_DIR -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE \
+  -u GIT_COMMON_DIR -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_PREFIX -u GIT_NAMESPACE \
+  WYWO_LINK_ENDPOINT=off WYWO_LINK_TEST=1 node "$dir/$name.mjs" "$@"

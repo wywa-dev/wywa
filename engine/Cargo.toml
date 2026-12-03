@@ -1,0 +1,31 @@
+[package]
+name = "wrapped"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "wrapped"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+# Exact: src/stamp.rs mirrors this version's rules for what JSON it accepts. Before moving it, run
+# `cargo test --release stamp::` (the differential test against serde_json) and update stamp.rs if it fails.
+serde_json = { version = "=1.0.154", features = ["raw_value"] }
+rayon = "1"
+memchr = "2"
+zstd = { version = "0.13", default-features = false }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+rusqlite = { version = "0.32", features = ["bundled", "blob"] }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+debug = false
+
+[profile.dev]
+opt-level = 1

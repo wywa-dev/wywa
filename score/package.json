@@ -1,0 +1,18 @@
+{
+  "name": "@wywo/score",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "description": "The score for while you were out: a recap and cues in, stereo PCM out.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "bun test",
+    "check": "bun scripts/check.ts",
+    "determinism": "bun scripts/determinism.ts && node scripts/determinism.ts",
+    "bench": "bun scripts/bench.ts",
+    "listen": "bun scripts/listen.ts",
+    "build": "bun scripts/build.ts"
+  }
+}

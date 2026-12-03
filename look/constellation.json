@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "stage": { "width": 1080, "height": 1920, "fps": 60, "safeMargin": 72 },
+  "color": {
+    "bg": "#06070a",
+    "ink": "#efe9de",
+    "dim": "#b0aca4",
+    "warm": "#ffce96",
+    "cool": "#a0beff",
+    "red": "#ff7060"
+  },
+  "roles": {
+    "name": "warm",
+    "you": "warm",
+    "numbers": { "prompts": "warm", "corrections": "red", "interruptions": "red", "projects": "ink" },
+    "otherNumbers": "cool"
+  },
+  "points": {
+    "warm": { "from": "#fff1de", "to": "#ffbe76", "size": [4.2, 6.2] },
+    "cool": { "from": "#8eaeff", "to": "#cddaff", "size": [2.6, 4.8] },
+    "red": { "from": "#ff4a3a", "to": "#ff7b54", "size": [6.0, 9.0] },
+    "alone": { "sizeGain": 1.35, "alphaGain": 1.6 },
+    "dim": { "alpha": 0.32 },
+    "accent": 11,
+    "body": 16,
+    "hero": 22,
+    "burst": 34,
+    "alpha": [0.45, 1.0],
+    "twinkle": { "depth": 0.2, "rate": [0.7, 2.3] },
+    "sparse": { "reference": 1500, "maxBoost": 4, "sizePower": 0.8, "alphaPower": 0.6 },
+    "maxPoints": 12000
+  },
+  "glow": {
+    "blend": "additive",
+    "core": 30,
+    "halo": 6,
+    "haloGain": 0.16
+  },
+  "bloom": {
+    "levels": [
+      { "downscale": 4, "radius": 1.0, "weight": 0.9 },
+      { "downscale": 8, "radius": 1.6, "weight": 1.4 }
+    ],
+    "exposure": 1.1,
+    "strength": 0.9,
+    "peak": { "exposure": 2.6, "strength": 2.5 },
+    "vignette": { "center": [0.5, 0.48], "scale": [1.0, 0.62], "inner": 0.08, "outer": 0.72, "floor": 0.55 },
+    "dither": 0.00392
+  },
+  "type": {
+    "family": "Jost",
+    "license": "OFL-1.1",
+    "files": ["look/fonts/jost-latin-wght.woff2", "look/fonts/jost-latin-ext-wght.woff2"],
+    "weight": { "hero": 260, "number": 280, "title": 400, "body": 400, "label": 400 },
+    "size": { "hero": 220, "headlineMin": 96, "title": 64, "subtitle": 44, "body": 34, "label": 28, "small": 24 },
+    "tracking": { "label": 0.04, "brand": 0.02 },
+    "inkAlpha": { "body": 1.0, "secondary": 0.62, "tertiary": 0.42 }
+  },
+  "motion": { "morphMs": 1300, "textFadeMs": 380, "stepMs": 75, "reducedMotionFloor": 0.3 },
+  "brand": { "name": "while you were out", "command": "npx whileyouwereout" }
+}

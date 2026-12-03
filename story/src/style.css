@@ -1,0 +1,747 @@
+@font-face {
+  font-family: "Jost Variable";
+  font-style: normal;
+  font-display: block;
+  font-weight: 100 900;
+  src: url("../../look/fonts/jost-latin-wght.woff2") format("woff2-variations");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Jost Variable";
+  font-style: normal;
+  font-display: block;
+  font-weight: 100 900;
+  src: url("../../look/fonts/jost-latin-ext-wght.woff2") format("woff2-variations");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+:root {
+  --void: #020204;
+  --stage: #06070a;
+  --ink: rgb(239 233 222);
+  --ink-dim: rgb(239 233 222 / 0.62);
+  --hair: rgb(239 233 222 / 0.12);
+  --warm: rgb(255 206 150);
+  --cool: rgb(160 190 255);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--void);
+  color: var(--ink);
+  font-family: "Jost Variable", ui-sans-serif, system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+
+::selection {
+  background: rgb(239 233 222 / 0.25);
+  color: var(--ink);
+}
+
+.shell {
+  height: 100dvh;
+  display: grid;
+  place-items: center;
+}
+
+.stage {
+  container-type: inline-size;
+  position: relative;
+  aspect-ratio: 9 / 16;
+  height: min(calc(100dvh - 40px), calc((100vw - 40px) * 16 / 9));
+  background: var(--stage);
+  border-radius: 18px;
+  overflow: hidden;
+  box-shadow: 0 0 0 1px rgb(239 233 222 / 0.06), 0 30px 80px -20px rgb(0 0 0 / 0.9);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: pointer;
+}
+
+/* A wide window's stage: 16:9, as large as the window allows. */
+.stage[data-shape="wide"] {
+  aspect-ratio: 16 / 9;
+  height: auto;
+  width: min(calc(100vw - 40px), calc((100dvh - 40px) * 16 / 9));
+}
+
+@media (max-width: 600px) {
+  .stage {
+    height: min(100dvh, calc(100vw * 16 / 9));
+    border-radius: 0;
+    box-shadow: none;
+  }
+}
+
+canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.reading {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.probe {
+  position: absolute;
+  width: 0;
+  height: 0;
+  border: 0;
+  visibility: hidden;
+}
+
+.progress {
+  position: absolute;
+  inset: 14px 14px auto;
+  display: flex;
+  gap: 4px;
+  pointer-events: none;
+}
+
+.progress span {
+  flex: 1 1 0;
+  height: 2px;
+  border-radius: 1px;
+  background: rgb(239 233 222 / 0.18);
+  overflow: hidden;
+}
+
+.progress i {
+  display: block;
+  height: 100%;
+  background: rgb(239 233 222 / 0.92);
+  transform-origin: left center;
+  transform: scaleX(0);
+}
+
+.chrome {
+  position: absolute;
+  top: 28px;
+  right: 14px;
+  display: flex;
+  gap: 8px;
+  opacity: 0.55;
+  transition: opacity 200ms ease;
+}
+
+.chrome:hover,
+.chrome:focus-within {
+  opacity: 1;
+}
+
+.switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 4px;
+  font-size: 12px;
+  letter-spacing: 0.01em;
+  color: var(--ink-dim);
+  cursor: pointer;
+}
+
+.switch input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* A point of light, the page's only control mark: hollow when off, lit when on. */
+.point {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px rgb(239 233 222 / 0.55);
+  transition: background-color 180ms ease, box-shadow 180ms ease;
+}
+
+.switch input:checked + .point,
+.icon[aria-pressed="true"] .point {
+  background: var(--ink);
+  box-shadow: 0 0 0 1px rgb(239 233 222 / 0.9), 0 0 8px 2px rgb(239 233 222 / 0.45);
+}
+
+.switch input:checked ~ .switch-label {
+  color: var(--ink);
+}
+
+.switch input:focus-visible + .point {
+  outline: 1.5px solid var(--ink);
+  outline-offset: 3px;
+}
+
+/* Whether the story plays: a small triangle while it plays, two bars and the word while it is paused. */
+.playmark {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px;
+  font: inherit;
+  font-size: 12px;
+  letter-spacing: 0.02em;
+  color: var(--ink-dim);
+  background: none;
+  border: 0;
+  cursor: pointer;
+  opacity: 0.55;
+  transition: opacity 200ms ease;
+}
+
+.playmark:hover,
+.playmark:focus-visible,
+.playmark[data-state="paused"] {
+  opacity: 1;
+}
+
+.playmark:focus-visible {
+  outline: 1.5px solid var(--ink);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.playmark .glyph {
+  flex: none;
+  width: 9px;
+  height: 10px;
+  background: var(--ink);
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+}
+
+.playmark[data-state="paused"] .glyph {
+  clip-path: none;
+  background: linear-gradient(to right, var(--ink) 0 35%, transparent 35% 65%, var(--ink) 65%);
+}
+
+.playmark-label {
+  display: none;
+}
+
+.playmark[data-state="paused"] .playmark-label {
+  display: inline;
+}
+
+.replay {
+  position: absolute;
+  left: 50%;
+  bottom: 3.2%;
+  transform: translateX(-50%);
+}
+
+.drop {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 15px;
+  color: var(--ink);
+  background: rgb(6 7 10 / 0.82);
+  outline: 1px dashed rgb(239 233 222 / 0.35);
+  outline-offset: -18px;
+  pointer-events: none;
+}
+
+.error {
+  position: absolute;
+  inset: auto 20px 20px;
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font: inherit;
+  font-size: 12px;
+  letter-spacing: 0.01em;
+  color: var(--ink-dim);
+  background: none;
+  border: 0;
+  padding: 6px 4px;
+  cursor: pointer;
+}
+
+.icon[aria-pressed="true"] {
+  color: var(--ink);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.icon:focus-visible {
+  outline: 1.5px solid var(--ink);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.tag {
+  position: absolute;
+  top: 30px;
+  left: 16px;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgb(255 206 150 / 0.75);
+  pointer-events: none;
+}
+
+.hint {
+  position: absolute;
+  left: 50%;
+  bottom: 2.4%;
+  transform: translateX(-50%);
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  color: var(--ink-dim);
+  white-space: nowrap;
+  pointer-events: none;
+  transition: opacity 800ms ease;
+}
+
+.hint.gone {
+  opacity: 0;
+}
+
+/* On a narrow stage, whatever the window, the hint sits above the pause mark. */
+@container (max-width: 420px) {
+  .hint {
+    bottom: 46px;
+    font-size: 11px;
+    letter-spacing: 0.02em;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hint {
+    transition-duration: 200ms;
+  }
+}
+
+.share {
+  position: absolute;
+  left: 6%;
+  right: 6%;
+  top: 79.5%;
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+}
+
+/* On the wide stage the share actions sit under the mark, right of centre, clear of the column's npx whileyouwereout. */
+.stage[data-shape="wide"] .share {
+  left: 52%;
+  right: 4%;
+  top: 77%;
+}
+
+.share-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.share button,
+.replay {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font: inherit;
+  font-size: 14px;
+  letter-spacing: 0.02em;
+  color: var(--ink);
+  background: none;
+  border: 0;
+  padding: 6px 2px 7px;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 6px;
+  text-decoration-color: rgb(239 233 222 / 0.28);
+  transition: text-decoration-color 160ms ease, color 160ms ease;
+}
+
+.share button::before,
+.replay::before {
+  content: "";
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--ink);
+  box-shadow: 0 0 6px 1px rgb(239 233 222 / 0.5);
+  transition: background-color 160ms ease, box-shadow 160ms ease;
+}
+
+.share button:active,
+.replay:active {
+  color: var(--warm);
+}
+
+.share button:focus-visible,
+.replay:focus-visible {
+  outline: 1.5px solid var(--ink);
+  outline-offset: 4px;
+  border-radius: 2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .share button:hover,
+  .replay:hover {
+    text-decoration-color: var(--warm);
+  }
+  .share button:hover::before,
+  .replay:hover::before {
+    background: var(--warm);
+    box-shadow: 0 0 8px 2px rgb(255 206 150 / 0.6);
+  }
+}
+
+/* Over the card scene's npx whileyouwereout, which the story draws: a click copies the command. */
+.cmd {
+  position: absolute;
+  left: var(--cmd-left, 32%);
+  top: var(--cmd-top, 72%);
+  width: var(--cmd-width, 36%);
+  height: var(--cmd-height, 6%);
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  cursor: copy;
+  transition: box-shadow 200ms ease;
+}
+
+.cmd:focus-visible {
+  outline: 1.5px solid var(--warm);
+  outline-offset: 4px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .cmd:hover {
+    box-shadow: 0 0 28px 2px rgb(255 206 150 / 0.22), inset 0 0 18px rgb(255 206 150 / 0.1);
+  }
+}
+
+.cmd-state {
+  position: absolute;
+  left: calc(100% + 12px);
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 13px;
+  letter-spacing: 0.06em;
+  color: var(--warm);
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity 200ms ease;
+  pointer-events: none;
+}
+
+.cmd.copied .cmd-state {
+  opacity: 1;
+}
+
+.share-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ink-dim);
+  text-align: center;
+  min-height: 1em;
+}
+
+/*
+ * Jost's hyphen fills its whole advance, so "--" in Jost reads as one dash: commands and keys are set in a monospace face,
+ * spaced a little so two hyphens stay two marks at 12 px wherever the line places them.
+ */
+.share-note code,
+.share-note kbd {
+  font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  font-size: 0.95em;
+  letter-spacing: 0.08em;
+  font-variant-ligatures: none;
+  font-feature-settings: "liga" 0, "clig" 0, "calt" 0, "dlig" 0;
+  color: var(--ink);
+}
+
+/* The command as text, when the browser copies nothing: the stage selects nothing else. */
+.share-note .selectable {
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+}
+
+/* A link the page offers when the browser keeps it from opening one: the compose window it refused. */
+.share-note a {
+  color: var(--ink);
+  text-underline-offset: 2px;
+}
+
+/*
+ * Notes from the person's own agent, on the card scene (spike 2's design). Never part of the card or the clip. A modal
+ * dialog in the top layer, set on the stage by main.ts (`placeNotes`): a sheet at its foot, or on the wide stage the
+ * right half under the switches.
+ */
+.notes-sheet {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  max-width: none;
+  color: var(--ink);
+  font: inherit;
+  overflow: auto;
+  background: rgb(8 10 15 / 0.94);
+  border: 1px solid rgb(255 206 150 / 0.22);
+  border-radius: 14px;
+  padding: 18px 20px 16px;
+  backdrop-filter: blur(12px);
+  box-shadow: 0 24px 60px rgb(0 0 0 / 0.85);
+  z-index: 4;
+  cursor: auto;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.notes-sheet::backdrop {
+  background: rgb(2 2 4 / 0.45);
+}
+
+.notes-head {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  grid-template-areas: "kicker hide close";
+  align-items: center;
+  column-gap: 12px;
+  margin-bottom: 12px;
+}
+
+.notes-hide {
+  grid-area: hide;
+  white-space: nowrap;
+}
+
+.notes-head .notes-close {
+  grid-area: close;
+}
+
+/* On a phone the switch takes its own row under the title and Close. */
+@media (max-width: 480px) {
+  .notes-head {
+    grid-template-columns: 1fr auto;
+    grid-template-areas: "kicker close" "hide hide";
+  }
+
+  .notes-hide {
+    justify-self: start;
+    margin-left: -4px;
+  }
+}
+
+.notes-kicker {
+  grid-area: kicker;
+  white-space: nowrap;
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--warm);
+}
+
+.notes-close {
+  font: inherit;
+  font-size: 12px;
+  color: var(--ink-dim);
+  background: none;
+  border: 0;
+  padding: 2px 4px;
+  cursor: pointer;
+}
+
+.notes-close:hover,
+.notes-close:focus-visible {
+  color: var(--ink);
+}
+
+.notes-close:focus-visible {
+  outline: 1.5px solid var(--ink);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.notes-sheet:focus {
+  outline: 1.5px solid rgb(255 206 150 / 0.55);
+  outline-offset: 3px;
+}
+
+.notes-list {
+  display: grid;
+  gap: 12px;
+}
+
+.notes-item h3 {
+  margin: 0 0 3px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.notes-item p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.42;
+  color: var(--ink-dim);
+}
+
+.notes-badge {
+  display: inline-block;
+  margin-left: 6px;
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--warm);
+  opacity: 0.78;
+}
+
+.notes-foot {
+  margin: 12px 0 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--hair);
+  font-size: 11px;
+  color: var(--ink-dim);
+  opacity: 0.75;
+}
+
+/*
+ * The story as text, for anyone who would rather read it or cannot see the canvas. Its button stays out of sight until
+ * the keyboard reaches it, as the page's first stop, so the story looks exactly as it did; with no WebGL it always shows.
+ */
+.read-skip {
+  position: absolute;
+  top: 54px;
+  left: 14px;
+  z-index: 5;
+  padding: 7px 12px 8px;
+  font: inherit;
+  font-size: 13px;
+  letter-spacing: 0.01em;
+  color: var(--ink);
+  background: rgb(8 10 15 / 0.94);
+  border: 1px solid rgb(239 233 222 / 0.22);
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.read-skip:not(:focus):not(.shown) {
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.read-skip:focus {
+  outline: 1.5px solid var(--ink);
+  outline-offset: 3px;
+}
+
+/* A modal dialog in the top layer: the page behind it is inert, and the body scrolls from the keyboard. */
+.text-view {
+  width: min(640px, calc(100vw - 32px));
+  max-height: min(86dvh, 900px);
+  margin: auto;
+  padding: 0;
+  color: var(--ink);
+  font-family: inherit;
+  background: rgb(8 10 15 / 0.97);
+  border: 1px solid rgb(239 233 222 / 0.16);
+  border-radius: 14px;
+  box-shadow: 0 24px 60px rgb(0 0 0 / 0.85);
+  cursor: auto;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.text-view[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.text-view::backdrop {
+  background: rgb(2 2 4 / 0.62);
+}
+
+.text-view-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 20px 10px;
+  border-bottom: 1px solid var(--hair);
+}
+
+.text-view-head h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.text-view-body {
+  overflow: auto;
+  min-height: 0;
+  padding: 6px 20px 20px;
+  overscroll-behavior: contain;
+}
+
+.text-view-body:focus-visible {
+  outline: 1.5px solid rgb(239 233 222 / 0.45);
+  outline-offset: -4px;
+  border-radius: 0 0 14px 14px;
+}
+
+.text-view-body section {
+  max-width: 60ch;
+  padding-top: 14px;
+}
+
+.text-view-body h3 {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-dim);
+}
+
+.text-view-body p {
+  margin: 0 0 4px;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--ink);
+}

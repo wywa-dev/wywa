@@ -1,0 +1,41 @@
+{
+  "name": "whileyouwereout",
+  "version": "0.1.0",
+  "description": "while you were out: an animated story of what your coding agents ran without you. Private by default.",
+  "keywords": [
+    "claude-code",
+    "codex",
+    "coding-agents",
+    "year-in-review"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/whileyouwereout/wywo.git"
+  },
+  "type": "module",
+  "bin": {
+    "whileyouwereout": "bin/wywo.js",
+    "wywo": "bin/wywo.js"
+  },
+  "files": [
+    "bin/",
+    "lib/",
+    "page/",
+    "link/",
+    "score/",
+    "copy/",
+    "vendor/",
+    "OPENH264-LICENSE.txt"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "optionalDependencies": {
+    "wywo-darwin-arm64": "0.1.0",
+    "wywo-darwin-x64": "0.1.0",
+    "wywo-linux-x64": "0.1.0",
+    "wywo-linux-arm64": "0.1.0",
+    "wywo-win32-x64": "0.1.0"
+  }
+}

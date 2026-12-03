@@ -1,0 +1,204 @@
+# Synthetic prompts labelled by hand: y = pushes back on what the agent just did, n = does not.
+# Columns: label, kind, prompt. Written for this fixture; none comes from real history.
+y	rejection	no
+y	rejection	No.
+y	rejection	nope
+y	rejection	Nope, not that
+y	rejection	nah, ship it as it is
+y	rejection	No, use the second option
+y	rejection	no no no
+y	rejection	NO. Put it in the sidebar
+y	rejection	Not that one, the blue one
+y	rejection	not like that
+y	rejection	Not quite. The spacing is off
+y	rejection	not what I asked for
+y	wrong	that's wrong
+y	wrong	This is wrong, the total should be 40
+y	wrong	that is not right
+y	wrong	this isn't correct
+y	wrong	Incorrect, the API returns an array
+y	wrong	wrong file
+y	wrong	wrong branch, I wanted feature/auth
+y	wrong	It's wrong again
+y	wrong	the numbers are wrong
+y	wrong	That doesn't look right
+y	wrong	hmm, that's not right either
+y	wrong	close, but the header should stay sticky
+y	wrong	almost, but the button is still grey
+y	wrong	this is not what I wanted
+y	still	still failing
+y	still	still broken
+y	still	It's still not working
+y	still	it still crashes on launch
+y	still	same error
+y	still	Same issue as before
+y	still	same problem on Safari
+y	still	nothing changed
+y	still	nothing happened, the page is blank
+y	still	it didn't change anything
+y	still	doesn't work
+y	still	Does not work on mobile
+y	still	didn't work
+y	still	not working
+y	still	the test is still red
+y	still	The build still fails with the same message
+y	still	still seeing the old logo
+y	broke	you broke the build
+y	broke	you broke login
+y	broke	that broke the tests
+y	broke	this broke everything
+y	broke	now the sidebar is gone
+y	broke	now it doesn't compile
+y	broke	it's worse now
+y	broke	ugh, it broke again
+y	broke	you deleted my tests
+y	broke	You removed the error handling
+y	broke	you changed the wrong function
+y	broke	you renamed the file, why
+y	ignored	you ignored what I said about the cache
+y	ignored	you forgot the migration
+y	ignored	you missed the second case
+y	ignored	you didn't run the tests
+y	ignored	You did not update the docs
+y	ignored	you haven't fixed the import
+y	ignored	you skipped the edge case I mentioned
+y	ignored	you were supposed to keep the old API
+y	said	I said use the other file
+y	said	I told you not to touch the config
+y	said	i already told you, no new dependencies
+y	said	as I said, keep it in one file
+y	said	like I said, the port is 8080
+y	said	I asked for a list, not a table
+y	said	I didn't ask you to refactor it
+y	said	I never said to delete it
+y	said	I meant the staging server
+y	said	what I meant was the left panel
+y	said	for the last time, use tabs
+y	said	you keep adding comments
+y	undo	revert that
+y	undo	Revert the last commit
+y	undo	undo that change
+y	undo	undo
+y	undo	roll back the migration you just ran
+y	undo	put it back the way it was
+y	undo	go back to the previous version
+y	undo	restore the old layout
+y	undo	bring back the search bar
+y	stop	stop
+y	stop	Stop.
+y	stop	stop, that's not it
+y	stop	stop doing that
+y	stop	stop adding comments everywhere
+y	stop	please stop
+y	stop	don't do that
+y	stop	do not do that again
+y	stop	please don't change the colours
+y	stop	don't touch that file
+y	why	why did you delete the test?
+y	why	why would you do that
+y	why	why are you editing the lockfile?
+y	why	who asked you to rename it?
+y	why	why is it still slow?
+y	why	what happened to the footer?
+y	redirect	actually, use Postgres instead
+y	redirect	Actually no, keep the old name
+y	redirect	instead of a modal, use a drawer
+y	redirect	use the other one
+y	redirect	that's not what I meant
+y	redirect	you misunderstood, I want the opposite
+y	redirect	the other way round
+y	too-much	too verbose
+y	too-much	that's overkill
+y	too-much	way too complicated, make it simpler
+y	too-much	you're overcomplicating this
+y	too-much	too many files, keep it to one
+y	hedged	hmm no
+y	hedged	ok but the header is gone now
+y	hedged	wait, that's not what I wanted
+y	hedged	wait, why is it red?
+y	hedged	um, that's the wrong repo
+y	hedged	ehh, not really
+n	thanks	thanks, that works
+n	thanks	no worries, take your time
+n	thanks	no problem
+n	thanks	no rush on this one
+n	praise	looks good, merge it
+n	praise	perfect
+n	praise	great, ship it
+n	praise	nice, that fixed it
+n	praise	actually that looks great
+n	praise	Not bad at all
+n	praise	nice, no more errors
+n	praise	almost there, keep going
+n	ask	now add a footer
+n	ask	notice how the header lines up with the grid
+n	ask	note that the API is rate limited
+n	ask	nothing else for now, thanks
+n	ask	now write the tests
+n	ask	next, the settings page
+n	ask	add a revert button to the toolbar
+n	ask	undo and redo support for the editor
+n	ask	add a stop button to the player
+n	ask	stop the dev server when you're done
+n	ask	stopwatch component please
+n	ask	wait for CI to finish, then merge
+n	ask	wait until the deploy is done before testing
+n	ask	still need tests for the parser
+n	ask	is it still running?
+n	ask	the tests are still running, check back later
+n	ask	don't forget to update the changelog
+n	ask	do not deploy until the tests pass
+n	ask	don't hesitate to split it into two PRs
+n	ask	you can use the helper in utils
+n	ask	you should add a test for that
+n	ask	you did great on the last one, same style here
+n	ask	go back to the main menu after saving
+n	ask	rollback plan for the migration, please
+n	ask	the restore button should open a dialog
+n	ask	instead of guessing, read the docs first
+n	ask	use the other API key from the env file
+n	ask	same as before but for the mobile layout
+n	ask	actually, one more thing: add a README
+n	ask	also add dark mode
+n	ask	make it simpler for first-time users
+n	ask	close the PR
+n	ask	revert commits get their own label in the changelog
+n	question	why does the cache miss on a cold start?
+n	question	why is the build slow on CI in general?
+n	question	what happened in the last release?
+n	question	who wrote this module?
+n	question	not sure, what do you think?
+n	question	is this right?
+n	question	what's the difference between the two?
+n	question	which one is faster?
+n	domain	wrong answers should show a red border
+n	domain	incorrect passwords should show an error
+n	domain	too many requests should return 429
+n	domain	broken links should be reported in the log
+n	domain	the error message should say the file was not found
+n	domain	handle the case where the user is not logged in
+n	domain	no results should show an empty state
+n	domain	nothing should happen if the list is empty
+n	domain	stop words should be removed before indexing
+n	domain	the doesn't-exist page needs a nicer design
+n	domain	a failed build should notify the channel
+n	domain	show a warning when the token is still valid but close to expiry
+n	domain	support the "undo send" feature
+n	report	I asked the team and they want dark mode
+n	report	I said I'd demo it tomorrow, so get it ready
+n	report	I told the designer we'd use the new palette
+n	report	I meant to mention, the API moved to v2
+n	report	I didn't know about that flag, nice
+n	report	it works now
+n	report	the tests pass now
+n	report	the deploy went fine
+n	short	yes
+n	short	ok
+n	short	continue
+n	short	go on
+n	short	do it
+n	short	sounds good
+n	short	try the second approach
+n	short	keep going
+n	short	right, now the next one
+n	short	ok and then push it

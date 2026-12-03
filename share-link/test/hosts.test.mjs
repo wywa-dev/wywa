@@ -1,0 +1,211 @@
+// The Cloudflare and Vercel store adapters, run through the whole flow against
+// in-memory fakes of an R2 bucket and of the @vercel/blob SDK. The fakes copy
+// the documented behaviour each adapter relies on; they are not the services.
+
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { ARCHETYPE_NAMES } from "../server/copy.mjs";
+import { createLink, deleteLink } from "../client/upload.mjs";
+import { bindingLimiter, r2Store } from "../hosts/cloudflare/r2.mjs";
+import { blobStore } from "../hosts/vercel/blob.mjs";
+import { startLocal } from "../hosts/local/server.mjs";
+import { createHandler } from "../server/handler.mjs";
+import { sha256 } from "./helpers.mjs";
+import { syntheticFiles, syntheticShare } from "./synthetic.mjs";
+
+const files = syntheticFiles();
+const share = syntheticShare();
+const stream = (bytes) => new Response(bytes).body;
+
+function fakeR2() {
+  const objects = new Map();
+  return {
+    objects,
+    async put(key, body, { httpMetadata }) {
+      objects.set(key, { bytes: new Uint8Array(body), httpMetadata });
+    },
+    async get(key, opts) {
+      const o = objects.get(key);
+      if (!o) return null;
+      const r = opts?.range;
+      const bytes = r ? o.bytes.subarray(r.offset, r.offset + r.length) : o.bytes;
+      return { body: stream(bytes), size: o.bytes.length, httpMetadata: o.httpMetadata };
+    },
+    async head(key) {
+      const o = objects.get(key);
+      return o ? { size: o.bytes.length, httpMetadata: o.httpMetadata } : null;
+    },
+    async delete(keys) {
+      for (const k of [].concat(keys)) objects.delete(k);
+    },
+    async list({ prefix, delimiter, cursor }) {
+      const all = [...new Set([...objects.keys()].filter((k) => k.startsWith(prefix)).map((k) => prefix + k.slice(prefix.length).split(delimiter)[0] + delimiter))].sort();
+      const start = Number(cursor ?? 0);
+      const page = all.slice(start, start + 2);
+      return { delimitedPrefixes: page, truncated: start + 2 < all.length, cursor: String(start + 2) };
+    },
+  };
+}
+
+function fakeRateBinding(limit) {
+  const counts = new Map();
+  return { async limit({ key }) {
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+    return { success: counts.get(key) <= limit };
+  } };
+}
+
+/** @vercel/blob as the adapter uses it, with presigned PUTs served by a fake CDN that enforces type and size. */
+async function fakeBlob() {
+  const objects = new Map();
+  const cache = new Map();
+  const grants = new Map();
+  const cdn = createServer(async (req, res) => {
+    const g = grants.get(new URL(req.url, "http://x").searchParams.get("sig"));
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    const bytes = new Uint8Array(Buffer.concat(chunks));
+    if (!g || g.validUntil < Date.now()) return res.writeHead(403).end();
+    const type = { mp4: "video/mp4", jpg: "image/jpeg", png: "image/png" }[g.pathname.split(".").pop()];
+    if (!g.allowedContentTypes.includes(type) || req.headers["content-type"] !== type) return res.writeHead(400).end();
+    if (bytes.length > g.maximumSizeInBytes) return res.writeHead(413).end();
+    if (objects.has(g.pathname) && !g.allowOverwrite) return res.writeHead(409).end();
+    objects.set(g.pathname, { bytes, contentType: type });
+    res.writeHead(200, { "content-type": "application/json" }).end("{}");
+  });
+  await new Promise((r) => cdn.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${cdn.address().port}`;
+  class BlobNotFoundError extends Error {}
+  const sdk = {
+    async put(pathname, body, o) {
+      assert.equal(o.access, "private");
+      objects.set(pathname, { bytes: new Uint8Array(body), contentType: o.contentType });
+    },
+    async head(pathname) {
+      const o = objects.get(pathname);
+      if (!o) throw new BlobNotFoundError();
+      return { size: o.bytes.length, contentType: o.contentType };
+    },
+    async get(pathname, o) {
+      const b = objects.get(pathname);
+      if (b) cache.set(pathname, b);
+      else if (o.useCache === false || !cache.has(pathname)) return null;
+      const blob = b ?? cache.get(pathname);
+      const m = /^bytes=(\d+)-(\d+)$/.exec(o.headers?.range ?? "");
+      const bytes = m ? blob.bytes.subarray(Number(m[1]), Number(m[2]) + 1) : blob.bytes;
+      const headers = new Headers(m ? { "content-range": `bytes ${m[1]}-${m[2]}/${blob.bytes.length}` } : {});
+      return { statusCode: m ? 206 : 200, stream: stream(bytes), headers, blob: { size: bytes.length, contentType: blob.contentType } };
+    },
+    async del(paths) {
+      for (const p of [].concat(paths)) objects.delete(p);
+    },
+    async list({ prefix, cursor }) {
+      const folders = [...new Set([...objects.keys()].filter((k) => k.startsWith(prefix)).map((k) => prefix + k.slice(prefix.length).split("/")[0] + "/"))].sort();
+      const start = Number(cursor ?? 0);
+      return { blobs: [], folders: folders.slice(start, start + 2), hasMore: start + 2 < folders.length, cursor: String(start + 2) };
+    },
+    async issueSignedToken(o) {
+      assert.deepEqual(o.operations, ["put"]);
+      return { delegation: o };
+    },
+    async presignUrl(signed, o) {
+      assert.equal(o.pathname, signed.delegation.pathname);
+      const sig = crypto.randomUUID();
+      grants.set(sig, { ...signed.delegation, ...o });
+      return { presignedUrl: `${base}/${o.pathname}?sig=${sig}` };
+    },
+  };
+  return { sdk, objects, close: () => new Promise((r) => cdn.close(r)) };
+}
+
+async function flow(store, extra = {}) {
+  const server = await startLocal({ store, handlerOptions: extra });
+  try {
+    const link = await createLink({ endpoint: server.url, files, share });
+    const page = await fetch(link.url);
+    assert.equal(page.status, 200);
+    assert.ok((await page.text()).includes(ARCHETYPE_NAMES.foreman));
+    const clip = await fetch(`${link.url}/clip.mp4`);
+    assert.equal(sha256(Buffer.from(await clip.arrayBuffer())), sha256(readFileSync(files.clip)));
+    const part = await fetch(`${link.url}/clip.mp4`, { headers: { range: "bytes=0-1023" } });
+    assert.equal(part.status, 206);
+    assert.equal((await part.arrayBuffer()).byteLength, 1024);
+    await deleteLink(link);
+    assert.equal((await fetch(link.url)).status, 404);
+    return server;
+  } finally {
+    await server.close();
+  }
+}
+
+test("Cloudflare: R2 store and rate-limit bindings through the whole flow", async () => {
+  const bucket = fakeR2();
+  await flow(r2Store(bucket), { limiter: bindingLimiter({ create: fakeRateBinding(100), upload: fakeRateBinding(100), delete: fakeRateBinding(100) }) });
+  assert.deepEqual([...bucket.objects.keys()].filter((k) => k.startsWith("links/")), []);
+
+  const limiter = bindingLimiter({ create: fakeRateBinding(3) });
+  const results = [];
+  for (let i = 0; i < 4; i++) results.push((await limiter.limit("create", "k")).ok);
+  assert.deepEqual(results, [true, true, true, false]);
+});
+
+test("Cloudflare: the sweep pages through R2 and removes only stale links", async () => {
+  const bucket = fakeR2();
+  let clock = Date.now();
+  const server = await startLocal({ store: r2Store(bucket), handlerOptions: { now: () => clock } });
+  try {
+    const keep = await createLink({ endpoint: server.url, files, share });
+    const pending = await (await fetch(`${server.url}/api/links`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ share, files: Object.entries(files).map(([slot, p]) => { const b = readFileSync(p); return { slot, bytes: b.length, sha256: sha256(b) }; }) }),
+    })).json();
+    clock += 20 * 60_000;
+    const handler = createHandler({ store: r2Store(bucket), now: () => clock });
+    assert.equal(await handler.sweep(), 1);
+    const ids = new Set([...bucket.objects.keys()].filter((k) => k.startsWith("links/")).map((k) => k.split("/")[1]));
+    assert.deepEqual([...ids], [keep.url.split("/").pop()]);
+    assert.ok(!ids.has(pending.id));
+  } finally {
+    await server.close();
+  }
+});
+
+test("Vercel: Blob store with presigned uploads, checked at commit", async () => {
+  const blob = await fakeBlob();
+  try {
+    await flow(blobStore(blob.sdk), { directUploads: true });
+    assert.equal([...blob.objects.keys()].filter((k) => k.startsWith("links/")).length, 0);
+
+    const server = await startLocal({ store: blobStore(blob.sdk), handlerOptions: { directUploads: true } });
+    try {
+      const exifLike = Buffer.concat([readFileSync(files.wide), Buffer.from("trailing")]);
+      const body = {
+        share,
+        files: Object.entries(files).map(([slot, p]) => {
+          const b = slot === "wide" ? exifLike : readFileSync(p);
+          return { slot, bytes: b.length, sha256: sha256(b) };
+        }),
+      };
+      const created = await (await fetch(`${server.url}/api/links`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).json();
+      assert.ok(created.uploads.every((u) => u.url.includes("?sig=")), "uploads go straight to storage");
+      for (const u of created.uploads) {
+        const data = u.slot === "wide" ? exifLike : readFileSync(files[u.slot]);
+        assert.equal((await fetch(u.url, { method: "PUT", headers: u.headers, body: data })).status, 200);
+      }
+      const commit = await fetch(created.commit.url, { method: "POST", headers: created.commit.headers });
+      assert.equal(commit.status, 422, "bytes that reached storage unchecked are checked at commit");
+      assert.match((await commit.json()).error, /data after the end of the PNG/);
+      assert.equal([...blob.objects.keys()].filter((k) => k.includes(created.id)).length, 0, "a refused link leaves nothing behind");
+
+      const over = await fetch(created.uploads[0].url, { method: "PUT", headers: created.uploads[0].headers, body: new Uint8Array(9 * 1024 * 1024) });
+      assert.equal(over.status, 413);
+    } finally {
+      await server.close();
+    }
+  } finally {
+    await blob.close();
+  }
+});

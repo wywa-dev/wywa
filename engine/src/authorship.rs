@@ -1,0 +1,573 @@
+//! Who started each session and who wrote each user-role message, decided
+//! in three tiers:
+//!
+//! 1. **App record.** T3 Code's own record, where it has the session.
+//! 2. **Structure.** Subagent files, Codex subagent sources, and a session
+//!    whose first message is text another session's agent sent through a
+//!    message tool. That match also names the parent.
+//! 3. **Rules.** Harness templates, briefs, status reports, agent
+//!    formatting, loops and templates, judged from the text alone.
+//!
+//! What the tiers cannot settle stays `Unknown` or `Uncertain`. The verdict
+//! of the lower tiers is kept beside the final one, so they can be scored
+//! against the app record.
+
+use crate::event::{Origin, SourceId};
+use crate::history;
+use crate::session::{Msg, SessionSummary};
+use crate::t3::{AppRecord, Who};
+use crate::time::{Ms, MINUTE};
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Start {
+    Person,
+    Agent,
+    Unknown,
+}
+
+impl Start {
+    pub fn id(self) -> &'static str {
+        match self {
+            Start::Person => "person",
+            Start::Agent => "agent",
+            Start::Unknown => "unknown",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Tier {
+    AppRecord,
+    Structure,
+    Rules,
+}
+
+impl Tier {
+    pub fn id(self) -> &'static str {
+        match self {
+            Tier::AppRecord => "app-record",
+            Tier::Structure => "structure",
+            Tier::Rules => "rules",
+        }
+    }
+}
+
+/// Where a prompt was recorded: a source's own files, or T3 Code's record.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord, Hash)]
+pub enum PromptSource {
+    Claude,
+    Codex,
+    Pi,
+    T3,
+}
+
+impl PromptSource {
+    pub const ALL: [Self; 4] = [Self::Claude, Self::Codex, Self::Pi, Self::T3];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Claude => "claude-code",
+            Self::Codex => "codex",
+            Self::Pi => "pi",
+            Self::T3 => "t3",
+        }
+    }
+
+    pub fn of(s: SourceId) -> Self {
+        match s {
+            SourceId::ClaudeCode => PromptSource::Claude,
+            SourceId::Codex => PromptSource::Codex,
+            SourceId::Pi => PromptSource::Pi,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Prompt {
+    pub ts: Ms,
+    pub correction: bool,
+    pub source: PromptSource,
+}
+
+/// User-role messages by who wrote them: person, agent, uncertain.
+pub type VoiceCounts = [u64; 3];
+
+pub struct Decision {
+    pub subagent: bool,
+    pub start: Start,
+    pub tier: Tier,
+    pub rule: &'static str,
+    pub parent: Option<usize>,
+    pub prompts: Vec<Prompt>,
+    pub voices: VoiceCounts,
+    pub interruptions: Vec<Ms>,
+    /// Seconds from the last message tool call in another session to this
+    /// session's first message, for checking the rules.
+    pub first_call_gap: Option<Ms>,
+    /// What structure and rules alone said, before any app record.
+    pub rules_start: Start,
+    pub rules_rule: &'static str,
+    pub rules_voices: VoiceCounts,
+    pub rules_prompts: u64,
+    /// T3's record for this session, when it had one.
+    pub app: Option<(Start, VoiceCounts)>,
+}
+
+impl Decision {
+    /// What every surface means by a session started by agents: an agent, a harness or a script started it,
+    /// so every subagent and every session with a known parent, as the story's lanes and moons count it.
+    pub fn started_by_agents(&self) -> bool {
+        self.subagent || self.start == Start::Agent || self.parent.is_some()
+    }
+}
+
+#[derive(Default)]
+pub struct Stats {
+    pub duplicate_messages: u64,
+    pub history_entries: u64,
+    pub history_covered: u64,
+    pub history_in_app_record: u64,
+    pub history_dropped: BTreeMap<&'static str, u64>,
+    pub history_prompts: u64,
+    pub app_sessions_matched: u64,
+    pub app_sessions_imported: u64,
+    pub app_sessions_off_disk: u64,
+    pub app_prompts_off_disk: u64,
+    pub app_unplaced_prompts: u64,
+}
+
+pub struct Outcome {
+    pub decisions: Vec<Decision>,
+    /// The person's prompts whose session record is gone or was never on disk.
+    pub orphan_prompts: Vec<Prompt>,
+    pub stats: Stats,
+}
+
+/// Openings agents sent through message tools, by fingerprint: when, and
+/// from which session, oldest first.
+struct Sent {
+    fp: HashMap<u64, Vec<(Ms, usize)>>,
+    head: HashMap<u64, Vec<(Ms, usize)>>,
+    short: HashMap<u64, Vec<(Ms, usize)>>,
+    /// Every message tool call, by time.
+    calls: Vec<(Ms, usize)>,
+    skew: Ms,
+    short_window: Ms,
+    start_window: Ms,
+}
+
+impl Sent {
+    fn new(ss: &[SessionSummary]) -> Self {
+        let mut fp: HashMap<u64, Vec<(Ms, usize)>> = HashMap::new();
+        let mut head: HashMap<u64, Vec<(Ms, usize)>> = HashMap::new();
+        let mut short: HashMap<u64, Vec<(Ms, usize)>> = HashMap::new();
+        let mut calls: Vec<(Ms, usize)> = Vec::new();
+        for (i, s) in ss.iter().enumerate() {
+            for &(k, ts) in &s.sent_short {
+                short.entry(k).or_default().push((ts, i));
+            }
+            calls.extend(s.sent_calls.iter().map(|t| (*t, i)));
+            for &(f, ts) in &s.sent {
+                fp.entry(f).or_default().push((ts, i));
+            }
+            for &(h, ts) in &s.sent_heads {
+                head.entry(h).or_default().push((ts, i));
+            }
+        }
+        for v in fp.values_mut().chain(head.values_mut()).chain(short.values_mut()) {
+            v.sort();
+        }
+        calls.sort();
+        let c = &crate::ruleset::get().common;
+        Sent {
+            fp,
+            head,
+            short,
+            calls,
+            skew: c.sent_skew_seconds as Ms * 1000,
+            short_window: c.sent_short_window_seconds as Ms * 1000,
+            start_window: c.start_window_seconds as Ms * 1000,
+        }
+    }
+
+    /// How long before `at` another session's agent last called a message tool.
+    fn call_gap(&self, at: Ms, not: usize) -> Option<Ms> {
+        let end = self.calls.partition_point(|(t, _)| *t <= at + self.skew);
+        self.calls[..end].iter().rev().find(|(_, i)| *i != not).map(|(t, _)| at - t)
+    }
+
+    /// The last session other than `not` that sent `key` before `at`, at
+    /// most `window` before it.
+    fn sender(&self, map: &HashMap<u64, Vec<(Ms, usize)>>, key: u64, at: Ms, window: Ms, not: Option<usize>) -> Option<usize> {
+        map.get(&key)?.iter().rev().find(|(ts, i)| *ts <= at + self.skew && *ts >= at - window && Some(*i) != not).map(|(_, i)| *i)
+    }
+
+    /// The session whose agent sent this message, matched by its opening,
+    /// by its text below a line a harness added, or whole when it is short
+    /// and was sent moments before.
+    fn of_message(&self, m: &Msg, not: Option<usize>) -> Option<usize> {
+        [m.fp, m.rest_fp]
+            .into_iter()
+            .flatten()
+            .find_map(|k| self.sender(&self.fp, k, m.ts, Ms::MAX / 2, not))
+            .or_else(|| self.sender(&self.short, m.short?, m.ts, self.short_window, not))
+    }
+
+    /// The same, also matching the opening of any line of a first message
+    /// against the openings agents sent.
+    fn of_first(&self, m: &Msg, alt: &[u64], not: Option<usize>) -> Option<usize> {
+        self.of_message(m, not).or_else(|| alt.iter().filter(|h| **h != 0).find_map(|h| self.sender(&self.head, *h, m.ts, Ms::MAX / 2, not)))
+    }
+}
+
+fn templates<'a>(groups: impl Iterator<Item = &'a [Msg]>) -> HashSet<u64> {
+    let mut sessions: HashMap<u64, u32> = HashMap::new();
+    for msgs in groups {
+        let forms: HashSet<u64> = msgs.iter().filter_map(|m| m.template).collect();
+        for f in forms {
+            *sessions.entry(f).or_insert(0) += 1;
+        }
+    }
+    let n = crate::ruleset::get().common.template_sessions as u32;
+    sessions.into_iter().filter(|(_, c)| *c >= n).map(|(f, _)| f).collect()
+}
+
+/// What the rules say one message is, given who started its session.
+fn message_rule(m: &Msg, sent: &Sent, tpl: &HashSet<u64>, me: Option<usize>) -> Option<&'static str> {
+    if m.quoted {
+        return None;
+    }
+    if sent.of_message(m, me).is_some() {
+        return Some("sent by another agent");
+    }
+    if let Some(r) = m.machine {
+        return Some(r);
+    }
+    m.template.filter(|t| tpl.contains(t)).map(|_| "template")
+}
+
+pub struct Input<'a> {
+    pub sessions: &'a [SessionSummary],
+    pub history: Vec<history::Entry>,
+    pub app: Option<&'a AppRecord>,
+}
+
+pub fn decide(input: Input) -> Outcome {
+    let Input { sessions: ss, history, app } = input;
+    let mut stats = Stats::default();
+    let sent = Sent::new(ss);
+
+    let mut order: Vec<usize> = (0..ss.len()).collect();
+    order.sort_by_key(|&i| (ss[i].msgs.first().map_or(Ms::MAX, |m| m.ts), i));
+    let mut seen_keys: HashSet<u64> = HashSet::new();
+    let mut dup: Vec<Vec<bool>> = ss.iter().map(|s| vec![false; s.msgs.len()]).collect();
+    for &i in &order {
+        for (j, m) in ss[i].msgs.iter().enumerate() {
+            if !seen_keys.insert(m.key) {
+                dup[i][j] = true;
+                stats.duplicate_messages += 1;
+            }
+        }
+    }
+
+    let mut hist_groups: BTreeMap<(SourceId, String), Vec<Msg>> = BTreeMap::new();
+    for e in history {
+        hist_groups.entry((e.source, e.session)).or_default().push(e.msg);
+    }
+    for v in hist_groups.values_mut() {
+        v.sort_by_key(|m| m.ts);
+    }
+    let tpl = templates(ss.iter().map(|s| s.msgs.as_slice()).chain(hist_groups.values().map(|v| v.as_slice())));
+
+    let by_id: HashMap<&str, usize> = {
+        let mut m = HashMap::new();
+        for (i, s) in ss.iter().enumerate() {
+            m.entry(s.id.as_str()).or_insert(i);
+        }
+        m
+    };
+
+    let mut decisions: Vec<Decision> = Vec::with_capacity(ss.len());
+    for (i, s) in ss.iter().enumerate() {
+        let live: Vec<&Msg> = s.msgs.iter().enumerate().filter(|(j, _)| !dup[i][*j]).map(|(_, m)| m).collect();
+        let first = live.iter().find(|m| !m.sidechain).copied();
+        let mut parent = None;
+        let (start, tier, rule) = if s.origin == Origin::Subagent {
+            parent = s.parent.as_deref().and_then(|p| by_id.get(p).copied()).filter(|p| *p != i);
+            (Start::Agent, Tier::Structure, s.origin_rule.unwrap_or("subagent"))
+        } else if s.origin == Origin::Fork {
+            (Start::Person, Tier::Structure, "Pi fork")
+        } else if let Some(sender) = first.and_then(|m| sent.of_first(m, &s.first.alt, Some(i))) {
+            parent = Some(sender);
+            (Start::Agent, Tier::Structure, "first message sent by another agent")
+        } else if first.and_then(|m| sent.call_gap(m.ts, i)).is_some_and(|g| g <= sent.start_window) {
+            (Start::Agent, Tier::Rules, "opened just after an agent's message tool call")
+        } else if s.origin == Origin::Scripted {
+            (Start::Agent, Tier::Rules, s.origin_rule.unwrap_or("script client"))
+        } else if let Some(m) = first {
+            match m.machine.filter(|_| !m.quoted).or_else(|| m.template.filter(|t| tpl.contains(t)).map(|_| "template")) {
+                Some(r) => (Start::Agent, Tier::Rules, r),
+                None => (Start::Person, Tier::Rules, "no agent rule matched"),
+            }
+        } else {
+            (Start::Unknown, Tier::Rules, "no message")
+        };
+        let mut voices: VoiceCounts = [0; 3];
+        let mut prompts = Vec::new();
+        let mut interruptions = if start == Start::Person { s.interruptions.clone() } else { Vec::new() };
+        for m in &live {
+            let v = match start {
+                _ if m.sidechain => 1,
+                Start::Unknown => 2,
+                Start::Agent if first.is_some_and(|f| std::ptr::eq(f, *m)) => 1,
+                Start::Agent => {
+                    if message_rule(m, &sent, &tpl, Some(i)).is_some() {
+                        1
+                    } else {
+                        2
+                    }
+                }
+                Start::Person => {
+                    if message_rule(m, &sent, &tpl, Some(i)).is_some() {
+                        1
+                    } else {
+                        interruptions.extend(s.abort_before.get(&m.key));
+                        prompts.push(Prompt { ts: m.ts, correction: m.correction, source: PromptSource::of(s.source) });
+                        0
+                    }
+                }
+            };
+            voices[v] += 1;
+        }
+        decisions.push(Decision {
+            subagent: s.origin == Origin::Subagent,
+            start,
+            tier,
+            rule,
+            parent,
+            rules_prompts: prompts.len() as u64,
+            prompts,
+            voices,
+            interruptions,
+            first_call_gap: first.and_then(|m| sent.call_gap(m.ts, i)),
+            rules_start: start,
+            rules_rule: rule,
+            rules_voices: voices,
+            app: None,
+        });
+    }
+
+    let mut orphan_prompts: Vec<Prompt> = Vec::new();
+    let mut matched: HashSet<&str> = HashSet::new();
+    if let Some(app) = app {
+        for (i, s) in ss.iter().enumerate() {
+            let Some((key, rec)) = app.sessions.get_key_value(s.id.to_ascii_lowercase().as_str()) else { continue };
+            matched.insert(key.as_str());
+            if rec.started_by == Who::System {
+                stats.app_sessions_imported += 1;
+                continue;
+            }
+            stats.app_sessions_matched += 1;
+            let d = &mut decisions[i];
+            d.start = if rec.started_by == Who::Person { Start::Person } else { Start::Agent };
+            d.tier = Tier::AppRecord;
+            d.rule = "app record";
+            if let Some(p) = rec.parent.as_deref().and_then(|p| by_id.get(p).copied()).filter(|p| *p != i) {
+                d.parent = Some(p);
+            } else if s.source == SourceId::Pi && rec.started_by == Who::Person && !d.subagent {
+                d.parent = None;
+            }
+            d.prompts = rec
+                .messages
+                .iter()
+                .filter(|m| m.who == Who::Person)
+                .map(|m| Prompt { ts: m.ts, correction: m.correction, source: PromptSource::T3 })
+                .collect();
+            let person = d.prompts.len() as u64;
+            let agent = rec.messages.iter().filter(|m| m.who == Who::Agent).count() as u64;
+            d.voices = [person, agent, 0];
+            d.interruptions = rec.stops.clone();
+            d.app = Some((d.start, d.voices));
+        }
+        for (id, rec) in &app.sessions {
+            if matched.contains(id.as_str()) || rec.started_by == Who::System {
+                continue;
+            }
+            stats.app_sessions_off_disk += 1;
+            for m in rec.messages.iter().filter(|m| m.who == Who::Person) {
+                stats.app_prompts_off_disk += 1;
+                orphan_prompts.push(Prompt { ts: m.ts, correction: m.correction, source: PromptSource::T3 });
+            }
+        }
+        for m in app.unplaced.iter().filter(|m| m.who == Who::Person) {
+            stats.app_unplaced_prompts += 1;
+            orphan_prompts.push(Prompt { ts: m.ts, correction: m.correction, source: PromptSource::T3 });
+        }
+    }
+
+    let spans: HashMap<&str, (Ms, Ms)> = {
+        let mut m: HashMap<&str, (Ms, Ms)> = HashMap::new();
+        for s in ss {
+            if let (Some(a), Some(b)) = (s.acts.first(), s.acts.last()) {
+                let e = m.entry(s.id.as_str()).or_insert((a.0, b.0));
+                e.0 = e.0.min(a.0);
+                e.1 = e.1.max(b.0);
+            }
+        }
+        m
+    };
+    let lower: HashMap<String, &str> = spans.keys().map(|k| (k.to_ascii_lowercase(), *k)).collect();
+    let slack = 10 * MINUTE;
+    for ((source, sid), msgs) in &hist_groups {
+        stats.history_entries += msgs.len() as u64;
+        if app.is_some_and(|a| a.sessions.get(sid.as_str()).is_some_and(|r| r.started_by != Who::System)) {
+            stats.history_in_app_record += msgs.len() as u64;
+            continue;
+        }
+        let span = lower.get(sid).and_then(|k| spans.get(k));
+        let open: Vec<&Msg> = msgs
+            .iter()
+            .filter(|m| {
+                let covered = span.is_some_and(|(a, b)| m.ts >= a - slack && m.ts <= b + slack);
+                if covered {
+                    stats.history_covered += 1;
+                }
+                !covered
+            })
+            .collect();
+        let Some(first) = open.first() else { continue };
+        let mut loops: HashMap<u64, usize> = HashMap::new();
+        for k in open.iter().filter_map(|m| m.loop_key) {
+            *loops.entry(k).or_insert(0) += 1;
+        }
+        let repeats = crate::ruleset::get().common.loop_repeats;
+        let rule_of = |m: &Msg| -> Option<&'static str> {
+            message_rule(m, &sent, &tpl, None).or_else(|| m.loop_key.filter(|k| !m.quoted && loops[k] >= repeats).map(|_| "loop"))
+        };
+        if let Some(r) = rule_of(first) {
+            *stats.history_dropped.entry(r).or_insert(0) += open.len() as u64;
+            continue;
+        }
+        for m in open {
+            match rule_of(m) {
+                Some(r) => *stats.history_dropped.entry(r).or_insert(0) += 1,
+                None => {
+                    stats.history_prompts += 1;
+                    orphan_prompts.push(Prompt { ts: m.ts, correction: m.correction, source: PromptSource::of(*source) });
+                }
+            }
+        }
+    }
+    orphan_prompts.sort_by_key(|p| p.ts);
+    Outcome { decisions, orphan_prompts, stats }
+}
+
+/// Rules alone scored against the app record, over the sessions it has.
+#[derive(Default, Debug)]
+pub struct Score {
+    pub sessions: u64,
+    pub tp: u64,
+    pub fp: u64,
+    pub fn_: u64,
+    pub tn: u64,
+    /// Rules said unknown: by what the record says.
+    pub unknown_person: u64,
+    pub unknown_agent: u64,
+    pub by_rule: BTreeMap<(&'static str, &'static str, &'static str), u64>,
+    pub rules_prompts: u64,
+    pub app_person: u64,
+    pub app_agent: u64,
+    pub rules_person_beyond_app: u64,
+    pub rules_voices: VoiceCounts,
+}
+
+impl Score {
+    pub fn precision(&self) -> f64 {
+        self.tp as f64 / (self.tp + self.fp).max(1) as f64
+    }
+    pub fn recall(&self) -> f64 {
+        self.tp as f64 / (self.tp + self.fn_ + self.unknown_person).max(1) as f64
+    }
+}
+
+pub fn score(decisions: &[Decision]) -> Score {
+    let mut sc = Score::default();
+    for d in decisions {
+        let Some((truth, app_voices)) = d.app else { continue };
+        sc.sessions += 1;
+        match (d.rules_start, truth) {
+            (Start::Person, Start::Person) => sc.tp += 1,
+            (Start::Person, _) => sc.fp += 1,
+            (Start::Agent, Start::Person) => sc.fn_ += 1,
+            (Start::Agent, _) => sc.tn += 1,
+            (Start::Unknown, Start::Person) => sc.unknown_person += 1,
+            (Start::Unknown, _) => sc.unknown_agent += 1,
+        }
+        *sc.by_rule.entry((d.rules_rule, d.rules_start.id(), truth.id())).or_insert(0) += 1;
+        sc.rules_prompts += d.rules_prompts;
+        sc.app_person += app_voices[0];
+        sc.app_agent += app_voices[1];
+        sc.rules_person_beyond_app += d.rules_prompts.saturating_sub(app_voices[0]);
+        for k in 0..3 {
+            sc.rules_voices[k] += d.rules_voices[k];
+        }
+    }
+    sc
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn decision(subagent: bool, start: Start, parent: Option<usize>) -> Decision {
+        Decision {
+            subagent,
+            start,
+            tier: Tier::Rules,
+            rule: "test",
+            parent,
+            prompts: Vec::new(),
+            voices: [0; 3],
+            interruptions: Vec::new(),
+            first_call_gap: None,
+            rules_start: start,
+            rules_rule: "test",
+            rules_voices: [0; 3],
+            rules_prompts: 0,
+            app: None,
+        }
+    }
+
+    #[test]
+    fn claude_and_codex_keep_the_sender_parent_when_t3_records_a_person_start() {
+        use crate::event::{Event, Sink};
+        use crate::session::SessionAcc;
+        use crate::t3::T3Session;
+        let task = "check the web tests for the new fixture";
+        for source in [SourceId::ClaudeCode, SourceId::Codex] {
+            let mut sender = SessionAcc::new(source, "sender".into(), 0, 100);
+            sender.emit(Event::Activity { ts: 1 });
+            sender.emit(Event::AgentMessage { ts: 1, text: task });
+            let mut child = SessionAcc::new(source, "child".into(), 0, 100);
+            child.emit(Event::Prompt { ts: 2, key: 1, text: task, quoted: false });
+            let sessions = [sender.finish(0).unwrap(), child.finish(0).unwrap()];
+            let mut app = AppRecord::default();
+            app.sessions.insert("child".into(), T3Session { started_by: Who::Person, parent: None, messages: vec![], stops: vec![] });
+            let result = decide(Input { sessions: &sessions, history: vec![], app: Some(&app) });
+            let child = &result.decisions[1];
+            assert_eq!(child.start, Start::Person);
+            assert_eq!(child.parent, Some(0), "{source:?}");
+            assert!(child.started_by_agents());
+        }
+    }
+
+    #[test]
+    fn started_by_agents_counts_subagents_and_known_parents() {
+        assert!(decision(false, Start::Agent, None).started_by_agents());
+        assert!(decision(true, Start::Unknown, None).started_by_agents(), "every subagent");
+        assert!(decision(false, Start::Person, Some(0)).started_by_agents(), "a known parent, though T3 says the person");
+        assert!(!decision(false, Start::Person, None).started_by_agents());
+        assert!(!decision(false, Start::Unknown, None).started_by_agents());
+    }
+}

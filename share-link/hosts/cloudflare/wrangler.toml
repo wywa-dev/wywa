@@ -1,0 +1,47 @@
+# Deployed to whileyouwereout.dev (Workers Paid, R2 bucket wywo-share-links); see share-link/README.md.
+name = "wywo-share-link"
+main = "worker.mjs"
+compatibility_date = "2026-05-01"
+workers_dev = false
+preview_urls = false
+routes = [{ pattern = "whileyouwereout.dev", custom_domain = true }]
+
+# Refuses to bundle when server/look.gen.mjs or server/home.gen.mjs (the home page's sky, fonts and card) is older
+# than the files it is made from. Node alone runs both checks, so the deploy does not depend on bun's version.
+[build]
+command = "node ../../scripts/build-look.mjs --check && node ../../scripts/build-home.mjs --check-inputs"
+
+# Workers Logs is on by default for new Workers; this Worker keeps no logs.
+[observability]
+enabled = false
+
+[observability.logs]
+enabled = false
+invocation_logs = false
+
+[[r2_buckets]]
+binding = "LINKS"
+bucket_name = "wywo-share-links"
+
+[[ratelimits]]
+name = "CREATE_LIMIT"
+namespace_id = "7101"
+simple = { limit = 3, period = 60 }
+
+[[ratelimits]]
+name = "UPLOAD_LIMIT"
+namespace_id = "7102"
+simple = { limit = 20, period = 60 }
+
+[[ratelimits]]
+name = "DELETE_LIMIT"
+namespace_id = "7103"
+simple = { limit = 10, period = 60 }
+
+[triggers]
+crons = ["17 3 * * *"]
+
+[vars]
+PUBLIC_ORIGIN = "https://whileyouwereout.dev"
+LINK_TTL_DAYS = "365"
+DAILY_LINK_CAP = "5000"

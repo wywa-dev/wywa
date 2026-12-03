@@ -1,0 +1,28 @@
+{
+  "share-link/server/home.gen.mjs": {
+    "generator": ["bun", "share-link/scripts/build-home.mjs", "--check"],
+    "fields": {
+      "DISPLAY_FONTS.regular": {
+        "line": "^  regular: \\{ file: \"instrument-serif-[0-9a-f]{10}\\.woff2\", style: \"normal\", \\.\\.\\.\\{ length: \\d+, base64: \"(?<base64>[^\"]*)\" \\} \\},$",
+        "file": "share-link/home/fonts/instrument-serif.woff2"
+      },
+      "DISPLAY_FONTS.italic": {
+        "line": "^  italic: \\{ file: \"instrument-serif-italic-[0-9a-f]{10}\\.woff2\", style: \"italic\", \\.\\.\\.\\{ length: \\d+, base64: \"(?<base64>[^\"]*)\" \\} \\},$",
+        "file": "share-link/home/fonts/instrument-serif-italic.woff2"
+      },
+      "CARD": {
+        "line": "^export const CARD = \\{ length: \\d+, base64: \"(?<base64>[^\"]*)\" \\};$",
+        "file": "share-link/home/wide.png"
+      }
+    }
+  },
+  "share-link/server/look.gen.mjs": {
+    "generator": ["node", "share-link/scripts/build-look.mjs", "--check"],
+    "fields": {
+      "FONT_WOFF2": {
+        "line": "^export const FONT_WOFF2 = Uint8Array\\.from\\(atob\\(\"(?<base64>[^\"]*)\"\\), \\(c\\) => c\\.charCodeAt\\(0\\)\\);$",
+        "file": "look/fonts/jost-latin-wght.woff2"
+      }
+    }
+  }
+}

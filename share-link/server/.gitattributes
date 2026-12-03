@@ -1,0 +1,2 @@
+# Generated modules are compared byte for byte (make check-link) and hashed (the deploy builds), so they keep LF on every machine.
+*.gen.mjs text eol=lf

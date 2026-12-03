@@ -1,0 +1,435 @@
+name: Checks
+on:
+  push:
+    paths-ignore:
+      - 'docs/**'
+      - 'research/**'
+      - '**.md'
+      - 'story-a/**'
+      - 'story-b/**'
+      - 'story-c/**'
+      - 'story-c2/**'
+      - 'story-term/**'
+      - 'second-act/**'
+      - 'deep-read/**'
+      - 'export/**'
+      - 'web-drop/**'
+      - 'surface/**'
+      - 'pitch/**'
+      - 'adapter-t3/**'
+      - '.gitignore'
+  workflow_dispatch:
+    inputs:
+      since_green:
+        description: Check only what changed since the last green run on main
+        type: boolean
+        default: false
+      windows_e2e:
+        description: Also run windows-e2e (it runs on its own only for pushes to main)
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+env:
+  WYWO_LINK_ENDPOINT: 'off'
+  WYWO_LINK_TEST: '1'
+  RUST_VERSION: '1.93.1'
+  BUN_VERSION: '1.4.4'
+  NODE_VERSION: '26'
+  OPENH264_URL: https://ciscobinary.openh264.org/libopenh264-2.7.0-linux64.8.so.bz2
+  # Cisco's 2.7.0 linux64 library, as listed in openh264-sys2 0.9.10 (src/blobs/hashes-2.7.0.txt).
+  OPENH264_SHA256: 1522f873a482923c5ec018a4415e1866898197528828c50f90fd300c94620df3
+
+# Trunk-based development: every push to any branch is checked. Pushes that
+# touch only docs or the prototype folders, which no check reads, are skipped.
+# - scope: what changed, through scripts/affected.sh, the map the pre-push
+#   gate uses. A push to main is scoped against the last green run on main
+#   (scripts/since-green.mjs), so the changes of a run cancelled while pending
+#   are checked by the run that replaced it; a push to another branch against
+#   the push before it. Any doubt (no green run, a new branch, a force-push, a
+#   failed or oversized compare) means everything, and so does
+#   workflow_dispatch unless since_green is set.
+# - linux: `make check`, then the command end to end with no network. With the
+#   repo variable CI_SCOPE set to "changed", only the parts the push changed,
+#   as in the pre-push gate. The repo variable CI_RUNS_ON picks the runner;
+#   without it, ubuntu-latest.
+# - windows: the engine and wywo-render built on Windows, the cards, and the
+#   clip from Media Foundation: probed with ffprobe, its sound checked against
+#   the score with render-native/scripts/sync.ts.
+# - linux-clip: the same through Cisco's OpenH264 binary, with MP3 sound.
+#   Both clip jobs run only when the push changes what they build or read.
+# - windows-e2e: the packages built for x86_64-pc-windows-msvc, then `npx whileyouwereout`
+#   from their tarballs on a synthetic home with stdout a pipe, then its story
+#   played in Chrome, headless and in a window, and the reading page rewritten
+#   under Chrome as the command does until the story takes over the tab.
+#   It runs only for a push to main that changes the clip jobs' parts, cli/,
+#   story/ or copy/, and for workflow_dispatch with windows_e2e set; pushes to
+#   other branches skip it (about 13 Windows minutes a run).
+# - mac: `make check` and the VideoToolbox clip, and `make check-verify` when
+#   the push changed the verify skill (.agents/ or .claude/), whose scripts are
+#   checked on macOS only. It runs only when the repo variable CI_MAC_RUNS_ON
+#   names a macOS runner, and is skipped otherwise. A push that changes only
+#   the verify skill skips linux and the clip jobs, as in the pre-push gate.
+# scripts/ci-rust.sh pins Rust in every job: rustup's proxies first on PATH, ahead of any other Rust a runner has
+# (a self-hosted Mac had Homebrew's), RUSTUP_TOOLCHAIN set, and the job stops unless rustc and cargo are
+# RUST_VERSION. Each job builds Rust into a target folder of its own, target-ci-<job> under
+# ~/.cache/agent-wrapped, through CARGO_TARGET for make and CARGO_TARGET_DIR for
+# cargo. Local checks build into target-check-<checkout id>, so on a shared
+# runner no job runs a binary another job or a local checkout built.
+jobs:
+  scope:
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '["ubuntu-latest"]') }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      targets: ${{ steps.diff.outputs.targets }}
+      clip: ${{ steps.diff.outputs.clip }}
+      e2e: ${{ steps.diff.outputs.e2e }}
+      verify: ${{ steps.diff.outputs.verify }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Parts to check
+        id: diff
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+          FORCED: ${{ github.event.forced }}
+          SINCE_GREEN: ${{ inputs.since_green }}
+          SCOPED_JOBS: linux windows linux-clip windows-e2e
+          CI_SCOPE: ${{ vars.CI_SCOPE }}
+        run: |
+          targets=check clip=true e2e=true verify=true only_verify=false scoped=false
+          if [ "$GITHUB_EVENT_NAME:$GITHUB_REF" = push:refs/heads/main ] || [ "$SINCE_GREEN" = true ]; then
+            files=$(node scripts/since-green.mjs) && scoped=true
+          elif [ "$GITHUB_EVENT_NAME" = push ] && [ "$FORCED" != true ] && [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ] &&
+             files=$(node scripts/github.mjs changed-files "$BEFORE" "$GITHUB_SHA") &&
+             [ "$(printf '%s\n' "$files" | wc -l)" -lt 300 ]; then
+            scoped=true
+          fi
+          if [ "$scoped" = true ]; then
+            targets=$(printf '%s\n' "$files" | sh scripts/affected.sh)
+            clip=$(printf '%s\n' "$files" | sh scripts/affected.sh --clip)
+            case " $targets " in *" check "*|*" check-cli "*) e2e=true ;; *) e2e=$clip ;; esac
+            case " $targets " in *" check-verify "*) verify=true ;; *) verify=false ;; esac
+            [ "$targets" = check-verify ] && only_verify=true
+            targets=$(echo " $targets " | sed 's/ check-verify / /; s/^ *//; s/ *$//')
+          fi
+          [ "$CI_SCOPE" = changed ] || targets=check
+          [ "$only_verify" = false ] || targets=""
+          echo "targets=$targets" >> "$GITHUB_OUTPUT"
+          echo "clip=$clip" >> "$GITHUB_OUTPUT"
+          echo "e2e=$e2e" >> "$GITHUB_OUTPUT"
+          echo "verify=$verify" >> "$GITHUB_OUTPUT"
+          printf 'linux runs: make %s\n\nclip jobs run: %s\n\nwindows-e2e runs: %s\n\nmac runs make check-verify: %s\n' "${targets:-(nothing)}" "$clip" "$e2e" "$verify" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  linux:
+    needs: scope
+    if: needs.scope.outputs.targets != ''
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '["ubuntu-latest"]') }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Rust
+        run: |
+          sh scripts/ci-rust.sh "$RUST_VERSION"
+          echo "CARGO_TARGET=$HOME/.cache/agent-wrapped/target-ci-linux" >> "$GITHUB_ENV"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.cache/agent-wrapped/target-ci-linux
+            ~/.cache/agent-wrapped/target-cli
+          key: linux-rust-${{ env.RUST_VERSION }}-${{ hashFiles('engine/Cargo.lock', 'render-native/Cargo.lock') }}
+          restore-keys: linux-rust-${{ env.RUST_VERSION }}-
+      - uses: actions/cache@v6
+        with:
+          path: ~/.bun/install/cache
+          key: linux-bun-${{ hashFiles('story/bun.lock') }}
+          restore-keys: linux-bun-
+      - name: ffmpeg, for share-link's synthetic clip
+        run: command -v ffmpeg || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg; }
+      - name: make ${{ needs.scope.outputs.targets }}, synthetic data only
+        run: make ${{ needs.scope.outputs.targets }}
+      # Into a folder of the job's own with --target, which pip exempts from PEP 668's
+      # externally-managed check: a self-hosted Ubuntu runner may refuse a system-wide
+      # install and lack the venv module; GitHub's image allows both. cargo-zigbuild fails to find
+      # `python3 -m ziglang` there and falls back to the zig binary on PATH.
+      - name: zig and cargo-zigbuild, for cli/scripts/build.sh
+        run: |
+          dir="$RUNNER_TEMP/zigbuild"
+          python3 -m pip install --quiet --target "$dir" ziglang==0.17.1 cargo-zigbuild==0.24.1
+          printf '%s\n' "$dir/bin" "$dir/ziglang" >> "$GITHUB_PATH"
+          "$dir/ziglang/zig" version
+          "$dir/bin/cargo-zigbuild" --version
+      - name: The command with no network
+        run: make offline-linux
+
+  windows:
+    needs: scope
+    if: needs.scope.outputs.clip == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      WYWO_CLIP_REQUIRED: '1'
+    steps:
+      - uses: actions/checkout@v7
+      - name: Paths
+        run: echo "WYWO_CACHE=$(cygpath -m "$USERPROFILE")/.cache/agent-wrapped" >> "$GITHUB_ENV"
+      - name: Rust
+        run: sh scripts/ci-rust.sh "$RUST_VERSION"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.cache/agent-wrapped/target-ci-windows
+          key: windows-rust-${{ env.RUST_VERSION }}-${{ hashFiles('engine/Cargo.lock', 'render-native/Cargo.lock') }}
+          restore-keys: windows-rust-${{ env.RUST_VERSION }}-
+      - name: Build the engine
+        working-directory: engine
+        run: CARGO_TARGET_DIR="$WYWO_CACHE/target-ci-windows" cargo build --release --locked
+      - name: Build wywo-render
+        working-directory: render-native
+        run: CARGO_TARGET_DIR="$WYWO_CACHE/target-ci-windows" cargo build --release --locked
+      - name: Cards and both clips from Media Foundation
+        id: clip
+        run: sh scripts/ci-clip.sh "$WYWO_CACHE/target-ci-windows/release/wywo-render.exe" out/windows
+      - name: ffmpeg
+        # Chocolatey can exit 0 without installing; retry, put its shim folder on PATH and fail here, not two steps later.
+        run: |
+          for i in 1 2 3; do
+            choco install ffmpeg -y --no-progress > choco.log 2>&1 && command -v ffprobe >/dev/null 2>&1 && break
+            [ -x /c/ProgramData/chocolatey/bin/ffprobe.exe ] && break
+            echo "ffmpeg install attempt $i did not give ffprobe"; tail -5 choco.log; sleep 10
+          done
+          echo "C:\ProgramData\chocolatey\bin" >> "$GITHUB_PATH"
+          /c/ProgramData/chocolatey/bin/ffprobe.exe -version | head -1
+      - name: Probe both clips
+        run: |
+          node scripts/probe-clip.mjs out/windows/clip.mp4 --shape feed --audio aac
+          node scripts/probe-clip.mjs out/windows/clip-vertical.mp4 --shape vertical --audio aac
+      - name: Sound in sync
+        if: success() || steps.clip.outputs.made == 'true'
+        run: |
+          sh scripts/ci-sync.sh out/windows/clip.mp4 out/windows/score.wav
+          sh scripts/ci-sync.sh out/windows/clip-vertical.mp4 out/windows/score.wav
+      - name: Render and encode times (diagnostic, never fails the job)
+        if: steps.clip.outputs.made == 'true'
+        continue-on-error: true
+        timeout-minutes: 10
+        run: sh scripts/ci-clip-split.sh "$WYWO_CACHE/target-ci-windows/release/wywo-render.exe" out/windows 1
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: share-files-windows
+          path: |
+            out/windows/cards/
+            out/windows/clip.mp4
+            out/windows/clip-vertical.mp4
+          if-no-files-found: ignore
+          retention-days: 1
+
+  windows-e2e:
+    needs: scope
+    if: >-
+      needs.scope.outputs.e2e == 'true' &&
+      ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_dispatch' && inputs.windows_e2e))
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - name: Rust, with llvm-tools for llvm-objdump
+        run: sh scripts/ci-rust.sh "$RUST_VERSION" --component llvm-tools
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.cache/agent-wrapped/target-cli
+          key: windows-e2e-rust-${{ env.RUST_VERSION }}-${{ hashFiles('engine/Cargo.lock', 'render-native/Cargo.lock') }}
+          restore-keys: windows-e2e-rust-${{ env.RUST_VERSION }}-
+      - name: The story page
+        working-directory: story
+        run: bun install --frozen-lockfile && bun run build
+      # build.sh keeps its scratch sources and Rust target under $HOME, which Git Bash writes as /c/...;
+      # cargo and node read only C:/... paths.
+      - name: The packages for x86_64-pc-windows-msvc
+        id: build
+        run: HOME="$(cygpath -m "$HOME")" sh cli/scripts/build.sh x86_64-pc-windows-msvc
+      - name: The binaries start without the Visual C++ runtime, and without Media Foundation for an N edition
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          objdump="$(cygpath -u "$(rustc --print sysroot)")/lib/rustlib/x86_64-pc-windows-msvc/bin/llvm-objdump.exe"
+          fails=0
+          for b in cli/vendor/win32-x64/wrapped.exe cli/vendor/win32-x64/wywo-render.exe; do
+            dlls=$("$objdump" -p "$b" | tr -d '\r' | sed -n 's/^ *DLL Name: *//p' | tr '[:upper:]' '[:lower:]' | sort -u | tr '\n' ' ')
+            echo "$b: $dlls"
+            for d in $dlls; do
+              case "$d" in vcruntime*|msvcp*|mfplat.dll|mfreadwrite.dll|mf.dll) echo "::error title=$b::loads $d at start"; fails=1 ;; esac
+            done
+          done
+          exit $fails
+      - name: playwright-core
+        id: playwright
+        if: ${{ !cancelled() }}
+        working-directory: cli/scripts/measure
+        run: bun install --frozen-lockfile
+      - name: npx whileyouwereout end to end, then its story in Chrome
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.playwright.outcome == 'success' }}
+        run: node cli/scripts/measure/e2e.mjs --engine cli/vendor/win32-x64/wrapped.exe --clip --tab --headed cli/dist/wywo-[0-9]*.tgz cli/dist/wywo-win32-x64-*.tgz -- "$RUNNER_TEMP/e2e"
+      - name: The command's Windows unit tests
+        if: ${{ !cancelled() }}
+        run: node --test cli/test/platform.test.mjs
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: windows-e2e
+          path: |
+            ${{ runner.temp }}/e2e/*.json
+            ${{ runner.temp }}/e2e/*.png
+          if-no-files-found: ignore
+          retention-days: 1
+
+  linux-clip:
+    needs: scope
+    if: needs.scope.outputs.clip == 'true'
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '["ubuntu-latest"]') }}
+    timeout-minutes: 30
+    env:
+      WYWO_CLIP_REQUIRED: '1'
+    steps:
+      - uses: actions/checkout@v7
+      - name: Rust
+        run: sh scripts/ci-rust.sh "$RUST_VERSION"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.cache/agent-wrapped/target-ci-linux-clip
+          key: linux-clip-rust-${{ env.RUST_VERSION }}-${{ hashFiles('render-native/Cargo.lock') }}
+          restore-keys: linux-clip-rust-${{ env.RUST_VERSION }}-
+      - name: Build wywo-render
+        working-directory: render-native
+        run: CARGO_TARGET_DIR="$HOME/.cache/agent-wrapped/target-ci-linux-clip" cargo build --release --locked
+      - name: Cisco's OpenH264 for linux-x64
+        run: |
+          so="$RUNNER_TEMP/libopenh264-2.7.0-linux64.8.so"
+          curl -fsSL --retry 3 "$OPENH264_URL" | bunzip2 -c > "$so"
+          echo "$OPENH264_SHA256  $so" | sha256sum -c -
+          echo "OPENH264_SO=$so" >> "$GITHUB_ENV"
+      - name: Cards and both clips through OpenH264, with MP3 sound
+        id: clip
+        run: sh scripts/ci-clip.sh "$HOME/.cache/agent-wrapped/target-ci-linux-clip/release/wywo-render" out/linux --openh264 "$OPENH264_SO"
+      - name: ffmpeg
+        run: command -v ffprobe || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg; }
+      - name: Probe both clips
+        run: |
+          node scripts/probe-clip.mjs out/linux/clip.mp4 --shape feed --audio mp3
+          node scripts/probe-clip.mjs out/linux/clip-vertical.mp4 --shape vertical --audio mp3
+      - name: Sound in sync
+        if: success() || steps.clip.outputs.made == 'true'
+        run: |
+          sh scripts/ci-sync.sh out/linux/clip.mp4 out/linux/score.wav
+          sh scripts/ci-sync.sh out/linux/clip-vertical.mp4 out/linux/score.wav
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: share-files-linux
+          path: |
+            out/linux/cards/
+            out/linux/clip.mp4
+            out/linux/clip-vertical.mp4
+          if-no-files-found: ignore
+          retention-days: 1
+
+  mac:
+    needs: scope
+    if: ${{ vars.CI_MAC_RUNS_ON != '' }}
+    runs-on: ${{ fromJSON(vars.CI_MAC_RUNS_ON || '["macos-latest"]') }}
+    timeout-minutes: 45
+    env:
+      WYWO_CLIP_REQUIRED: '1'
+    steps:
+      - uses: actions/checkout@v7
+      - name: Rust
+        run: |
+          sh scripts/ci-rust.sh "$RUST_VERSION"
+          echo "CARGO_TARGET=$HOME/.cache/agent-wrapped/target-ci-mac" >> "$GITHUB_ENV"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: ffmpeg
+        run: command -v ffmpeg || brew install ffmpeg
+      - name: make check, synthetic data only
+        run: make check
+      - name: The binaries load only system libraries, from macOS 11.0
+        run: sh scripts/macos-links.sh --min 11.0 "$CARGO_TARGET/release/wrapped" "$CARGO_TARGET/release/wywo-render"
+      - name: make check-verify, the verify skill's script tests
+        if: needs.scope.outputs.verify == 'true'
+        run: make check-verify
+      - name: Cards and both clips from VideoToolbox
+        id: clip
+        run: sh scripts/ci-clip.sh "$CARGO_TARGET/release/wywo-render" out/mac
+      - name: Probe both clips
+        run: |
+          node scripts/probe-clip.mjs out/mac/clip.mp4 --shape feed --audio aac
+          node scripts/probe-clip.mjs out/mac/clip-vertical.mp4 --shape vertical --audio aac
+      - name: Sound in sync
+        if: success() || steps.clip.outputs.made == 'true'
+        run: |
+          sh scripts/ci-sync.sh out/mac/clip.mp4 out/mac/score.wav
+          sh scripts/ci-sync.sh out/mac/clip-vertical.mp4 out/mac/score.wav
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: share-files-mac
+          path: |
+            out/mac/cards/
+            out/mac/clip.mp4
+            out/mac/clip-vertical.mp4
+          if-no-files-found: ignore
+          retention-days: 1

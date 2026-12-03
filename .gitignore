@@ -1,0 +1,7 @@
+node_modules/
+dist/
+target/
+.DS_Store
+*.mp4
+recap.json
+!fixtures/recap.sample.json

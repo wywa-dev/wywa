@@ -1,0 +1,16 @@
+{
+  "name": "wywo-share-link",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "description": "The optional link for while you were out: upload client, server handler, public page, host adapters.",
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "serve": "node hosts/local/server.mjs",
+    "look": "bun scripts/build-look.mjs",
+    "look:check": "bun scripts/build-look.mjs --check",
+    "synthetic": "node ../scripts/link-media.mjs \"$HOME/.cache/agent-wrapped/share-link/synthetic\"",
+    "measure": "node scripts/measure-page.mjs"
+  }
+}

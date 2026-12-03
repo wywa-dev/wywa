@@ -1,0 +1,162 @@
+{
+  "engine/fixtures/non-activity/claude/projects/-Users-test-code-harbor/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.jsonl": {
+    "sha256": "97ec5780217a4e8775fde4b5ab78de0dddf36768f00fcca615c72c3970c600c7",
+    "licence": "MIT (this repository)",
+    "source": "A hand-written synthetic session with a deliberately corrupt line, which is why it is not UTF-8, for engine/tests/golden.rs (non-activity)"
+  },
+  "engine/fixtures/non-activity/codex/sessions/2026/03/03/rollout-2026-03-03T11-00-00-bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb.jsonl": {
+    "sha256": "58103e03fb69035f52638c0adb479a57060dde49f5bfaa212af3debfaaf1fcfc",
+    "licence": "MIT (this repository)",
+    "source": "A hand-written synthetic session with a deliberately corrupt line, which is why it is not UTF-8, for engine/tests/golden.rs (non-activity)"
+  },
+  "look/fonts/jost-latin-ext-wght.woff2": {
+    "sha256": "312ef2b80cefd8d6fd0e8553536862e7103f80be117a5aeba333dac68e4c0a6a",
+    "licence": "OFL-1.1 (look/fonts/Jost-OFL-1.1.txt)",
+    "source": "Jost by indestructible type (github.com/indestructible-type/Jost), Latin Extended subset as Google Fonts serves it"
+  },
+  "look/fonts/jost-latin-wght.woff2": {
+    "sha256": "7726a5cd6f3c0e876c028ea2a643d45f7aad4b0f164b70966c669f4a4668f4b9",
+    "licence": "OFL-1.1 (look/fonts/Jost-OFL-1.1.txt)",
+    "source": "Jost by indestructible type (github.com/indestructible-type/Jost), Latin subset as Google Fonts serves it"
+  },
+  "render-native/assets/fonts/Jost.ttf": {
+    "sha256": "6343b70971000b04c5d401c96ae08ce371086135e999d5e1e1413039c0213076",
+    "licence": "OFL-1.1 (render-native/assets/fonts/OFL.txt)",
+    "source": "Jost by indestructible type (github.com/indestructible-type/Jost), variable weight"
+  },
+  "render-native/tests/faststart/two-mdats.mp4": {
+    "sha256": "16f776bd4252ceac7594da3c7ab18200053af55fe348ba6b65ce81679e5471f4",
+    "licence": "MIT (this repository)",
+    "source": "A synthetic clip laid out ftyp, free, mdat, moov, mdat for src/faststart.rs (render-native/tests/faststart/.gitignore); no text but the encoder name"
+  },
+  "share-link/home/fonts/instrument-serif-italic.woff2": {
+    "sha256": "6ee678c33f388dd7ba59700ebea635deb98821baafd817b09891f7927177f702",
+    "licence": "OFL-1.1 (share-link/home/fonts/InstrumentSerif-OFL.txt)",
+    "source": "Instrument Serif Italic by the Instrument Serif Project (github.com/Instrument/instrument-serif)"
+  },
+  "share-link/home/fonts/instrument-serif.woff2": {
+    "sha256": "60c06664b5a95c7de6cc3e00d1f9034d78bd1e40b564016b241674449a067d4d",
+    "licence": "OFL-1.1 (share-link/home/fonts/InstrumentSerif-OFL.txt)",
+    "source": "Instrument Serif Regular by the Instrument Serif Project (github.com/Instrument/instrument-serif)"
+  },
+  "story/shots/final/02100-ignite.jpg": {
+    "sha256": "324e6d51cf41450c2a439d7a0f44f927b31043ff660a4a0762143274f9b1eb5f",
+    "licence": "MIT (this repository)",
+    "source": "A reviewed frame of the story playing a synthetic recap (story/README.md: shots/final/ holds reviewed frames, from synthetic recaps only)"
+  },
+  "story/shots/final/05800-you.jpg": {
+    "sha256": "552ad0071b56ff25c85bbe34dcafb93743d5a7041911f63a0aaad6cccfa09ea6",
+    "licence": "MIT (this repository)",
+    "source": "A reviewed frame of the story playing a synthetic recap (story/README.md: shots/final/ holds reviewed frames, from synthetic recaps only)"
+  },
+  "story/shots/final/10400-them.jpg": {
+    "sha256": "754d1ec3ceb291f15adf9717f8620fe36fddab439127d82e2068c90b7bd0555f",
+    "licence": "MIT (this repository)",
+    "source": "A reviewed frame of the story playing a synthetic recap (story/README.md: shots/final/ holds reviewed frames, from synthetic recaps only)"
+  },
+  "story/shots/final/14750-alone.jpg": {
+    "sha256": "c4ee937f6dcee4a989f4c268e2bf4ec493327a8ad22e1dfc2748f1662961ea65",
+    "licence": "MIT (this repository)",
+    "source": "A reviewed frame of the story playing a synthetic recap (story/README.md: shots/final/ holds reviewed frames, from synthetic recaps only)"
+  },
+  "story/shots/final/20000-clock.jpg": {
+    "sha256": "7e2f723e7b2afab8358bdac318fa0f6c8372f9c9f56ef3cabbffebcb32ac34e8",
+    "licence": "MIT (this repository)",
+    "source": "A reviewed frame of the story playing a synthetic recap (story/README.md: shots/final/ holds reviewed frames, from synthetic recaps only)"
+  },
+  "story/shots/final/25300-run.jpg": {
+    "sha256": "13aee5bbb31ede4f6fd6ed78243c9f89a4c0319d477baf9d39fb6cf6db1d0cc9",
+    "licence": "MIT (this repository)",
+    "source": "A reviewed frame of the story playing a synthetic recap (story/README.md: shots/final/ holds reviewed frames, from synthetic recaps only)"
+  },
+  "story/shots/final/29600-overnight.jpg": {
+    "sha256": "3745b550cbc41d5dd1189d32e8a916ea60e91d10ff33f07deeaf05cc79a9ca63",
+    "licence": "MIT (this repository)",
+    "source": "A reviewed frame of the story playing a synthetic recap (story/README.md: shots/final/ holds reviewed frames, from synthetic recaps only)"
+  },
+  "story/shots/final/34800-trust.jpg": {
+    "sha256": "80dd7b5777ac5723898640c183715cb522e51e80d9468cda9632df6f16c738bb",
+    "licence": "MIT (this repository)",
+    "source": "A reviewed frame of the story playing a synthetic recap (story/README.md: shots/final/ holds reviewed frames, from synthetic recaps only)"
+  },
+  "story/shots/final/39800-lanes.jpg": {
+    "sha256": "a291178e8a150ffe24f86a1d9b45f9a139f00d4d3f66a5d6f2db8577f4f7d273",
+    "licence": "MIT (this repository)",
+    "source": "A reviewed frame of the story playing a synthetic recap (story/README.md: shots/final/ holds reviewed frames, from synthetic recaps only)"
+  },
+  "story/shots/final/44450-moons.jpg": {
+    "sha256": "6584b2cfcebf4346fd82cd73297bf1903bce9d8827eca07d5adb6f1cc0007610",
+    "licence": "MIT (this repository)",
+    "source": "A reviewed frame of the story playing a synthetic recap (story/README.md: shots/final/ holds reviewed frames, from synthetic recaps only)"
+  },
+  "story/shots/final/49650-voices.jpg": {
+    "sha256": "bb6fcfba88194c0bd4d6a0869edf1577b56993f01a517395764b154916bbe267",
+    "licence": "MIT (this repository)",
+    "source": "A reviewed frame of the story playing a synthetic recap (story/README.md: shots/final/ holds reviewed frames, from synthetic recaps only)"
+  },
+  "story/shots/final/54150-projects.jpg": {
+    "sha256": "06f73aa6764baedceec9166404705afdd0aedc78707797ed60455c08de842e97",
+    "licence": "MIT (this repository)",
+    "source": "A reviewed frame of the story playing a synthetic recap (story/README.md: shots/final/ holds reviewed frames, from synthetic recaps only)"
+  },
+  "story/shots/final/58350-ship.jpg": {
+    "sha256": "1ce71a2ac9a48412ab803ad36ae741e1cd34bef4365e3173d9c27c9bb86a8c85",
+    "licence": "MIT (this repository)",
+    "source": "A reviewed frame of the story playing a synthetic recap (story/README.md: shots/final/ holds reviewed frames, from synthetic recaps only)"
+  },
+  "story/shots/final/61800-join.jpg": {
+    "sha256": "72589babd0d1a47be766f1b0226269173bc1d0ef30a205853a276aeff3b6348f",
+    "licence": "MIT (this repository)",
+    "source": "A reviewed frame of the story playing a synthetic recap (story/README.md: shots/final/ holds reviewed frames, from synthetic recaps only)"
+  },
+  "story/shots/final/65710-card.jpg": {
+    "sha256": "ccbdb029edcdb7582a2519869c4ed8f0a026069d3b82b74fe67b2e254cd6d48c",
+    "licence": "MIT (this repository)",
+    "source": "A reviewed frame of the story playing a synthetic recap (story/README.md: shots/final/ holds reviewed frames, from synthetic recaps only)"
+  },
+  "story/shots/final/66650-name.jpg": {
+    "sha256": "a4ffeab45347755c1b89eb7873fb08e52f3e01aeb323d94496db00b98acff6da",
+    "licence": "MIT (this repository)",
+    "source": "A reviewed frame of the story playing a synthetic recap (story/README.md: shots/final/ holds reviewed frames, from synthetic recaps only)"
+  },
+  "story/shots/final/edge-few-bodies-join.jpg": {
+    "sha256": "79889f5a068e5c5b8a460685c072edeac808ff02e4d6440e73e7eb5d00b25f52",
+    "licence": "MIT (this repository)",
+    "source": "A reviewed frame of the story playing a synthetic recap (story/README.md: shots/final/ holds reviewed frames, from synthetic recaps only)"
+  },
+  "story/shots/final/edge-light-ten-card.jpg": {
+    "sha256": "b5ba96b6268fde4571ba7b266c2509f3209166b63b7e07c1364f05585a32870e",
+    "licence": "MIT (this repository)",
+    "source": "A reviewed frame of the story playing a synthetic recap (story/README.md: shots/final/ holds reviewed frames, from synthetic recaps only)"
+  },
+  "story/shots/final/edge-light-ten-lanes.jpg": {
+    "sha256": "ab4e73b7d11a99c1886603ed2c8f7dc5f2e4d74d0ba45b0151c2b3c15055ae83",
+    "licence": "MIT (this repository)",
+    "source": "A reviewed frame of the story playing a synthetic recap (story/README.md: shots/final/ holds reviewed frames, from synthetic recaps only)"
+  },
+  "story/shots/final/edge-one-at-a-time-lanes.jpg": {
+    "sha256": "136c3ab98178d4602b23c75f624d67539482bc96629a3629e8be4aa68963b76c",
+    "licence": "MIT (this repository)",
+    "source": "A reviewed frame of the story playing a synthetic recap (story/README.md: shots/final/ holds reviewed frames, from synthetic recaps only)"
+  },
+  "story/shots/final/edge-prompts-only-them.jpg": {
+    "sha256": "c6fff504cea733789b30aff7690e612ae9c539187b8cc5ddb4149474ee4c5764",
+    "licence": "MIT (this repository)",
+    "source": "A reviewed frame of the story playing a synthetic recap (story/README.md: shots/final/ holds reviewed frames, from synthetic recaps only)"
+  },
+  "story/shots/final/rm-trust.jpg": {
+    "sha256": "7d1094f4695ca552a290b6d000f16a33426bd0f413f14dc24cc25fba9ca6fea6",
+    "licence": "MIT (this repository)",
+    "source": "A reviewed frame of the story playing a synthetic recap (story/README.md: shots/final/ holds reviewed frames, from synthetic recaps only)"
+  },
+  "story/shots/final/rm-you.jpg": {
+    "sha256": "7081a959a510629fd4618b01a3adc8248bbee6116b0fc22aff8808e46432383f",
+    "licence": "MIT (this repository)",
+    "source": "A reviewed frame of the story playing a synthetic recap (story/README.md: shots/final/ holds reviewed frames, from synthetic recaps only)"
+  },
+  "story/shots/final/wide-card-1200x675.png": {
+    "sha256": "571bdf5de713d365064a1626589130aeae1f2c97fbd969570bb9c1f713f673f2",
+    "licence": "MIT (this repository)",
+    "source": "A reviewed frame of the story playing a synthetic recap (story/README.md: shots/final/ holds reviewed frames, from synthetic recaps only)"
+  }
+}

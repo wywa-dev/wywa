@@ -1,0 +1,241 @@
+# English rules for prompts that push back on what the agent just did.
+#
+# Each line is a phrase pattern over the prompt's words, lowercased, with edge
+# punctuation trimmed: a word, `*` for any word, `pre*` or `*suf` for a word with
+# that start or end, and `$` for the end of a clause (a comma, full stop, other
+# clause punctuation, or the end of the prompt).
+#
+# [lead] patterns must open the prompt, after any [skip-lead] words. [not-lead]
+# patterns veto a lead match. [anywhere] patterns may start at any word;
+# [not-anywhere] patterns veto a match that starts at the same word.
+
+[skip-lead]
+hmm
+hm
+ok
+okay
+um
+uh
+ugh
+ehh
+eh
+erm
+well
+oh
+hey
+so
+yeah
+
+[lead]
+no $
+no no
+nope
+nah
+not that
+not like that
+not quite
+not what i
+not really
+not the *
+not this
+that's wrong
+that is wrong
+this is wrong
+it's wrong
+its wrong
+that's not
+that is not
+this is not
+this isn't
+that isn't
+it isn't
+it's not working
+it's not right
+wrong $
+wrong * $
+incorrect $
+you didn't
+you did not
+you forgot
+you missed
+you broke
+you deleted
+you removed
+you changed
+you renamed
+you ignored
+you skipped
+you haven't
+you have not
+you were supposed
+you misunderstood
+you misread
+you're wrong
+you are wrong
+you keep
+i said
+i told you
+i already told
+i asked for
+i asked you
+i asked to
+i didn't ask
+i did not ask
+i never said
+i never asked
+i meant
+what i meant
+stop $
+stop it
+stop that
+stop *ing
+please stop
+please don't
+please do not
+please revert
+please undo
+don't do
+do not do
+don't touch
+do not touch
+don't change
+do not change
+don't add
+don't remove
+don't delete
+don't rename
+wait $
+undo $
+undo that
+undo this
+undo the last
+undo your
+undo it
+revert $
+revert that
+revert this
+revert it
+revert the last
+revert the change
+revert your
+roll back
+rollback $
+go back to the previous
+go back to the old
+go back to how
+go back to what
+put it back
+bring back
+bring it back
+restore the old
+restore the previous
+restore it
+why did you
+why would you
+why are you
+who asked you
+why is it still
+why is this still
+why does it still
+what happened to
+actually no
+actually $ no
+instead of
+use the other one
+the other one
+the other way
+too verbose
+too complicated
+too complex
+too long $
+too much $
+too many * $
+way too
+close $ but
+almost $ but
+but i wanted
+but i said
+but i asked
+same error
+same issue
+same problem
+same thing $
+nothing changed
+nothing happened
+
+[not-lead]
+not the end
+i said i'd
+i said we'd
+i said that's
+i meant to
+instead of *ing
+the other one is
+
+[anywhere]
+as i said
+like i said
+for the last time
+i already told
+not what i asked
+not what i wanted
+not what i meant
+that's not what
+is wrong $
+are wrong $
+looks wrong
+still wrong
+the wrong *
+doesn't look right
+not right $
+still fail*
+still broken
+still not
+still crash*
+still red
+still the same
+still seeing
+still getting
+still showing
+still empty
+still blank
+still slow
+still there
+doesn't work
+does not work
+didn't work
+not working
+isn't working
+doesn't compile
+does not compile
+won't compile
+doesn't build
+didn't change anything
+broke the
+broke it
+broke again
+broke everything
+broke $
+is gone
+are gone
+disappeared
+worse now
+it's worse
+made it worse
+even worse
+overkill
+overcomplicat*
+over-engineer*
+instead $
+you ignored
+you forgot
+you broke
+you keep
+why did you
+revert that
+revert this
+undo that
+undo this
+
+[not-anywhere]
+still not sure

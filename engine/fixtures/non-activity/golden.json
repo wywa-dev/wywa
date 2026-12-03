@@ -1,0 +1,730 @@
+{
+  "schema": 1,
+  "generatedAt": "2026-03-07T00:00:00+00:00",
+  "engine": {
+    "version": "0.1.0",
+    "scanMs": 0,
+    "bytesRead": 3940,
+    "filesRead": 2,
+    "homesFound": 2
+  },
+  "period": {
+    "from": "2026-03-01",
+    "to": "2026-03-07",
+    "firstActivity": "2026-03-02",
+    "lastActivity": "2026-03-03"
+  },
+  "coverage": {
+    "promptsFrom": "2026-03-02",
+    "agentWorkFrom": "2026-03-02",
+    "partial": false,
+    "promptsWithoutSession": 0
+  },
+  "sources": [
+    {
+      "id": "claude-code",
+      "homes": 1,
+      "sessions": 1,
+      "promptsFrom": "2026-03-02",
+      "sessionsFrom": "2026-03-02",
+      "retentionDays": 30,
+      "lastActivity": "2026-03-02"
+    },
+    {
+      "id": "codex",
+      "homes": 1,
+      "sessions": 1,
+      "promptsFrom": "2026-03-03",
+      "sessionsFrom": "2026-03-03",
+      "lastActivity": "2026-03-03"
+    }
+  ],
+  "totals": {
+    "prompts": 2,
+    "sessions": 2,
+    "subagentSessions": 0,
+    "agentStartedSessions": 0,
+    "toolCalls": 0,
+    "tokens": {
+      "input": 600,
+      "output": 60,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "reasoning": 0
+    },
+    "activeDays": 2,
+    "projects": 1
+  },
+  "models": [
+    {
+      "id": "gpt-test-1",
+      "family": "gpt",
+      "sessions": 1,
+      "sources": [
+        "codex"
+      ],
+      "tokens": {
+        "input": 500,
+        "output": 40,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "reasoning": 0
+      },
+      "firstUsed": "2026-03-03",
+      "lastUsed": "2026-03-03"
+    },
+    {
+      "id": "claude-test-5",
+      "family": "claude",
+      "sessions": 1,
+      "sources": [
+        "claude-code"
+      ],
+      "tokens": {
+        "input": 100,
+        "output": 20,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "reasoning": 0
+      },
+      "firstUsed": "2026-03-02",
+      "lastUsed": "2026-03-02"
+    }
+  ],
+  "rhythm": {
+    "promptsByWeekdayHour": [
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    ],
+    "promptsByDay": [
+      {
+        "date": "2026-03-01",
+        "prompts": 0
+      },
+      {
+        "date": "2026-03-02",
+        "prompts": 1
+      },
+      {
+        "date": "2026-03-03",
+        "prompts": 1
+      },
+      {
+        "date": "2026-03-04",
+        "prompts": 0
+      },
+      {
+        "date": "2026-03-05",
+        "prompts": 0
+      },
+      {
+        "date": "2026-03-06",
+        "prompts": 0
+      },
+      {
+        "date": "2026-03-07",
+        "prompts": 0
+      }
+    ],
+    "busiestDay": {
+      "date": "2026-03-02",
+      "prompts": 1
+    },
+    "firstPrompt": {
+      "at": "2026-03-02T10:00:00+00:00"
+    }
+  },
+  "agentWork": {
+    "presenceWindowMinutes": 5,
+    "minutes": 5,
+    "minutesAlone": 0,
+    "minutesAloneOvernight": 0,
+    "minutesSummed": 5,
+    "byDay": [
+      {
+        "minutes": 0,
+        "minutesAlone": 0
+      },
+      {
+        "minutes": 3,
+        "minutesAlone": 0
+      },
+      {
+        "minutes": 2,
+        "minutesAlone": 0
+      },
+      {
+        "minutes": 0,
+        "minutesAlone": 0
+      },
+      {
+        "minutes": 0,
+        "minutesAlone": 0
+      },
+      {
+        "minutes": 0,
+        "minutesAlone": 0
+      },
+      {
+        "minutes": 0,
+        "minutesAlone": 0
+      }
+    ],
+    "aloneByWeekdayHour": [
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    ],
+    "longestRun": {
+      "minutes": 2,
+      "minutesAlone": 0,
+      "toolCalls": 0,
+      "source": "claude-code",
+      "startedAt": "2026-03-02T10:00:00+00:00",
+      "endedAt": "2026-03-02T10:02:00+00:00",
+      "toolKinds": [],
+      "projectLabel": "harbor"
+    },
+    "medianRunMinutes": 1.7
+  },
+  "trust": {
+    "corrections": {
+      "count": 0,
+      "rate": 0.0,
+      "byDay": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "interruptions": {
+      "count": 0,
+      "rate": 0.0,
+      "byDay": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    }
+  },
+  "fleet": {
+    "peakParallel": {
+      "sessions": 1,
+      "at": "2026-03-02T10:00:00+00:00",
+      "sessionIds": [
+        0
+      ]
+    },
+    "maxParallelByDay": [
+      0,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0
+    ],
+    "subagentsSpawned": 0,
+    "deepestDelegation": 1,
+    "peakDay": {
+      "date": "2026-03-02",
+      "total": 1,
+      "startedByPerson": 1,
+      "startedByAgents": 0,
+      "sessions": [
+        {
+          "id": 0,
+          "start": "2026-03-02T10:00:00+00:00",
+          "end": "2026-03-02T10:02:00+00:00",
+          "source": "claude-code",
+          "kind": "session",
+          "startedBy": "person",
+          "decidedBy": "rules"
+        }
+      ]
+    }
+  },
+  "voices": {
+    "person": 2,
+    "agent": 0,
+    "uncertain": 0,
+    "appRecordShare": 0.0
+  },
+  "projects": [
+    {
+      "label": "harbor",
+      "sessions": 2,
+      "prompts": 2,
+      "minutes": 5,
+      "minutesAlone": 0,
+      "firstActivity": "2026-03-02",
+      "lastActivity": "2026-03-03",
+      "sources": [
+        "claude-code",
+        "codex"
+      ],
+      "stack": [],
+      "toolMix": [],
+      "shipping": {
+        "commitsByAgents": 0,
+        "pullRequestsOpened": 0,
+        "testRuns": 0,
+        "filesEdited": 0
+      }
+    }
+  ],
+  "shipping": {
+    "commitsByAgents": 0,
+    "pullRequestsOpened": 0,
+    "testRuns": 0,
+    "filesEdited": 0
+  },
+  "archetype": {
+    "id": "polyglot",
+    "evidence": [
+      {
+        "label": "Model families",
+        "value": "claude, gpt"
+      },
+      {
+        "label": "Sources in steady use",
+        "value": "2"
+      }
+    ],
+    "scores": [
+      {
+        "id": "polyglot",
+        "score": 0.75
+      },
+      {
+        "id": "sprinter",
+        "score": 0.022
+      },
+      {
+        "id": "foreman",
+        "score": 0.0
+      },
+      {
+        "id": "night-shift",
+        "score": 0.0
+      },
+      {
+        "id": "free-rein",
+        "score": 0.0
+      },
+      {
+        "id": "hawk",
+        "score": 0.0
+      },
+      {
+        "id": "delegator",
+        "score": 0.0
+      },
+      {
+        "id": "marathoner",
+        "score": 0.0
+      }
+    ]
+  },
+  "timeline": {
+    "months": [
+      {
+        "month": "2026-03",
+        "all": {
+          "agentMinutes": 5,
+          "presentMinutes": 5,
+          "longestRunMinutes": 2,
+          "longestRunStartedAt": "2026-03-02T10:00:00+00:00",
+          "maxParallel": 1,
+          "activeDays": 2
+        },
+        "sources": {
+          "claude-code": {
+            "agentMinutes": 3,
+            "presentMinutes": 3,
+            "longestRunMinutes": 2,
+            "longestRunStartedAt": "2026-03-02T10:00:00+00:00",
+            "maxParallel": 1,
+            "activeDays": 1
+          },
+          "codex": {
+            "agentMinutes": 2,
+            "presentMinutes": 2,
+            "longestRunMinutes": 1,
+            "longestRunStartedAt": "2026-03-03T11:00:02+00:00",
+            "maxParallel": 1,
+            "activeDays": 1
+          }
+        }
+      }
+    ],
+    "generations": []
+  }
+}

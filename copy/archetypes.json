@@ -1,0 +1,11 @@
+{
+  "foreman": { "name": "The Conductor", "tagline": "You kept a whole section playing at once." },
+  "night-shift": { "name": "The Night Shift", "tagline": "Your agents did their best work while you slept." },
+  "free-rein": { "name": "The Long Leash", "tagline": "You set the course, then let them run." },
+  "hawk": { "name": "The Hawk", "tagline": "You let them fly, and stepped in the moment they drifted." },
+  "delegator": { "name": "The Dispatcher", "tagline": "Your agents hired agents of their own." },
+  "marathoner": { "name": "The Long Haul", "tagline": "Hours-deep runs, start to finish, without you." },
+  "sprinter": { "name": "The Pit Crew", "tagline": "Short runs, quick turns, all day long." },
+  "polyglot": { "name": "The Diplomat", "tagline": "Every model you met, kept on speaking terms." },
+  "open-sky": { "name": "The Open Sky", "tagline": "Plenty of room left for your agents." }
+}

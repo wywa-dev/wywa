@@ -1,0 +1,354 @@
+name: Release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Build, check and smoke-test the packages, then npm publish --dry-run. Untick only on a v* tag to publish
+        type: boolean
+        default: true
+permissions:
+  contents: read
+concurrency:
+  group: release
+  cancel-in-progress: false
+env:
+  WYWO_LINK_ENDPOINT: 'off'
+  WYWO_LINK_TEST: '1'
+  RUST_VERSION: '1.93.1'
+  BUN_VERSION: '1.4.4'
+  NODE_VERSION: '26'
+  # One platform package per Rust target. cli/package.json's optionalDependencies and cli/lib/bins.js's SUPPORTED
+  # must name the same platforms; the check job fails otherwise. A new platform takes its target here, in the job
+  # that can build it, and a row in the smoke matrix.
+  MAC_TARGETS: aarch64-apple-darwin x86_64-apple-darwin
+  LINUX_TARGETS: x86_64-unknown-linux-gnu.2.17 aarch64-unknown-linux-gnu.2.17
+  WINDOWS_TARGETS: x86_64-pc-windows-msvc
+  # A compile cache can return a binary built for an old macOS deployment target.
+  RUSTC_WRAPPER: ''
+
+# docs/RELEASE.md says what a maintainer sets up before the first real publish.
+# - plan: the version from cli/package.json; on a tag, the tag must be v<version>. A real publish happens only on a
+#   v* tag (pushed, or dispatched there with dry_run unticked), and only for a commit whose Checks run passed.
+# - mac, linux, windows: cli/scripts/build.sh through scripts/release/build.sh, on the runners CI uses
+#   (CI_MAC_RUNS_ON, CI_RUNS_ON; GitHub-hosted when unset; windows-latest with MSVC, as Checks' windows-e2e builds it).
+#   scripts/ci-rust.sh pins Rust: rustup's proxies first on PATH, ahead of any other Rust a runner has, RUSTUP_TOOLCHAIN
+#   set, and the job stops unless rustc and cargo are RUST_VERSION; never `rustup default`. Builds go into
+#   ~/.cache/agent-wrapped/release-<job>, apart from local builds and the Checks jobs.
+# - check: every tarball as one release (scripts/release/check-packages.mjs), with SHA256SUMS.
+# - smoke: whileyouwereout and each platform package installed from the tarballs with no registry, on a clean GitHub-hosted
+#   runner of that platform under Node 18, the oldest it supports; --help and a full run on a synthetic home.
+# - dry-run or publish: scripts/release/publish.mjs, platform packages first, whileyouwereout last, skipping any version
+#   already on the registry so a half-finished publish can be re-run. Publishing authenticates with npm trusted
+#   publishing (OIDC), which works only on GitHub-hosted runners, so it runs on ubuntu-latest from the artifacts.
+jobs:
+  plan:
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '["ubuntu-latest"]') }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      publish: ${{ steps.plan.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            cli/package.json
+            scripts/github.mjs
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Version and mode
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          version=$(node -p "require('./cli/package.json').version")
+          publish=false
+          case "$GITHUB_REF" in
+            refs/tags/v*)
+              if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+                echo "::error::tag $GITHUB_REF_NAME does not match cli/package.json's version $version"
+                exit 1
+              fi
+              if [ "$GITHUB_EVENT_NAME" = push ] || [ "$DRY_RUN" = false ]; then publish=true; fi
+              ;;
+            *)
+              if [ "$DRY_RUN" = false ]; then
+                echo "::error::a real publish runs only from a v* tag; this run is on $GITHUB_REF"
+                exit 1
+              fi
+              ;;
+          esac
+          green=$(node scripts/github.mjs checks-passed "$GITHUB_SHA")
+          if [ "$green" -eq 0 ]; then
+            if [ "$publish" = true ]; then
+              echo "::error::no passed Checks run for $GITHUB_SHA; publish once it has one"
+              exit 1
+            fi
+            echo "::warning::no passed Checks run for $GITHUB_SHA; a real publish would stop here"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          printf 'whileyouwereout %s from %s: %s\n' "$version" "$GITHUB_REF_NAME" "$([ "$publish" = true ] && echo 'publish to npm' || echo 'dry run, nothing published')" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  mac:
+    needs: plan
+    runs-on: ${{ fromJSON(vars.CI_MAC_RUNS_ON || '["macos-latest"]') }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Rust
+        run: |
+          set --
+          for t in $MAC_TARGETS; do set -- "$@" --target "$t"; done
+          sh scripts/ci-rust.sh "$RUST_VERSION" "$@"
+          echo "WYWO_BUILD_CACHE=$HOME/.cache/agent-wrapped/release-mac" >> "$GITHUB_ENV"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: The story page
+        working-directory: story
+        run: bun install --frozen-lockfile && bun run build
+      - name: Packages for ${{ env.MAC_TARGETS }}
+        run: |
+          # shellcheck disable=SC2086
+          sh scripts/release/build.sh $MAC_TARGETS
+      - name: The darwin binaries load only system libraries, from macOS 10.15 (Apple silicon 11.0)
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          for p in darwin-x64:10.15 darwin-arm64:11.0; do
+            dir="$RUNNER_TEMP/${p%%:*}"
+            rm -rf "$dir" && mkdir -p "$dir"
+            tar -xzf "cli/dist/wywo-${p%%:*}-$VERSION.tgz" -C "$dir"
+            sh scripts/macos-links.sh --min "${p#*:}" "$dir"/package/bin/*
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: packages-mac
+          path: |
+            cli/dist/*.tgz
+            !cli/dist/whileyouwereout-${{ needs.plan.outputs.version }}.tgz
+          if-no-files-found: error
+          retention-days: 7
+
+  linux:
+    needs: plan
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '["ubuntu-latest"]') }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Rust
+        run: |
+          # cargo-zigbuild names a glibc-pinned target such as x86_64-unknown-linux-gnu.2.17; rustup knows it without
+          # the suffix.
+          set --
+          for t in $LINUX_TARGETS; do set -- "$@" --target "${t%%.2.*}"; done
+          sh scripts/ci-rust.sh "$RUST_VERSION" "$@"
+          echo "WYWO_BUILD_CACHE=$HOME/.cache/agent-wrapped/release-linux" >> "$GITHUB_ENV"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      # As in check.yml: into a folder of the job's own with --target, which a self-hosted Ubuntu runner allows where
+      # it refuses a system-wide install; cargo-zigbuild falls back to the zig binary on PATH.
+      - name: zig and cargo-zigbuild
+        run: |
+          dir="$RUNNER_TEMP/zigbuild"
+          python3 -m pip install --quiet --target "$dir" ziglang==0.17.1 cargo-zigbuild==0.24.1
+          printf '%s\n' "$dir/bin" "$dir/ziglang" >> "$GITHUB_PATH"
+          "$dir/ziglang/zig" version
+          "$dir/bin/cargo-zigbuild" --version
+      - name: The story page
+        working-directory: story
+        run: bun install --frozen-lockfile && bun run build
+      - name: Packages for ${{ env.LINUX_TARGETS }}, and whileyouwereout itself
+        run: |
+          # shellcheck disable=SC2086
+          sh scripts/release/build.sh $LINUX_TARGETS
+      - uses: actions/upload-artifact@v7
+        with:
+          name: packages-linux
+          path: cli/dist/*.tgz
+          if-no-files-found: error
+          retention-days: 7
+
+  windows:
+    needs: plan
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - name: Rust, with llvm-tools for llvm-objdump
+        run: |
+          set -- --component llvm-tools
+          for t in $WINDOWS_TARGETS; do set -- "$@" --target "$t"; done
+          sh scripts/ci-rust.sh "$RUST_VERSION" "$@"
+          echo "WYWO_BUILD_CACHE=$(cygpath -m "$HOME")/.cache/agent-wrapped/release-windows" >> "$GITHUB_ENV"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: The story page
+        working-directory: story
+        run: bun install --frozen-lockfile && bun run build
+      # Git Bash writes $HOME as /c/...; cargo and node read only C:/... paths.
+      - name: Packages for ${{ env.WINDOWS_TARGETS }}
+        run: |
+          # shellcheck disable=SC2086
+          HOME="$(cygpath -m "$HOME")" sh scripts/release/build.sh $WINDOWS_TARGETS
+      # As in Checks' windows-e2e: the binaries are linked with +crt-static, so they must start without the Visual
+      # C++ runtime, and without Media Foundation, which an N edition lacks until the clip asks for it.
+      - name: The packaged binaries import no Visual C++ runtime
+        run: |
+          objdump="$(cygpath -u "$(rustc --print sysroot)")/lib/rustlib/x86_64-pc-windows-msvc/bin/llvm-objdump.exe"
+          dir="$(cygpath -u "$RUNNER_TEMP")/win32-package"
+          mkdir -p "$dir"
+          tar -xzf cli/dist/wywo-win32-x64-${{ needs.plan.outputs.version }}.tgz -C "$dir"
+          fails=0
+          for b in "$dir"/package/bin/*.exe; do
+            dlls=$("$objdump" -p "$b" | tr -d '\r' | sed -n 's/^ *DLL Name: *//p' | tr '[:upper:]' '[:lower:]' | sort -u | tr '\n' ' ')
+            echo "${b##*/}: $dlls"
+            for d in $dlls; do
+              case "$d" in vcruntime*|msvcp*|mfplat.dll|mfreadwrite.dll|mf.dll) echo "::error title=${b##*/}::loads $d at start"; fails=1 ;; esac
+            done
+          done
+          exit $fails
+      - uses: actions/upload-artifact@v7
+        with:
+          name: packages-windows
+          path: |
+            cli/dist/*.tgz
+            !cli/dist/whileyouwereout-${{ needs.plan.outputs.version }}.tgz
+          if-no-files-found: error
+          retention-days: 7
+
+  check:
+    needs: [plan, mac, linux, windows]
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '["ubuntu-latest"]') }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts/release
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: packages-*
+          path: packages
+          merge-multiple: true
+      - name: One release, every package
+        shell: bash
+        run: |
+          set --
+          case "$GITHUB_REF" in refs/tags/v*) set -- "$@" --tag "$GITHUB_REF_NAME" ;; esac
+          node scripts/release/check-packages.mjs packages "$@" | tee -a "$GITHUB_STEP_SUMMARY"
+          (cd packages && sha256sum -- *.tgz > SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        with:
+          name: npm-packages
+          path: |
+            packages/*.tgz
+            packages/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14
+
+  smoke:
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: linux-x64, runner: ubuntu-latest }
+          - { platform: linux-arm64, runner: ubuntu-24.04-arm }
+          - { platform: darwin-arm64, runner: macos-latest }
+          - { platform: darwin-x64, runner: macos-15-intel }
+          - { platform: win32-x64, runner: windows-latest }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            scripts/release
+            engine/fixtures
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '18'
+      - uses: actions/download-artifact@v8
+        with:
+          name: npm-packages
+          path: packages
+      - name: whileyouwereout with wywo-${{ matrix.platform }}, from the tarballs
+        run: node scripts/release/smoke.mjs packages ${{ matrix.platform }}
+
+  dry-run:
+    needs: [plan, smoke]
+    if: needs.plan.outputs.publish != 'true'
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '["ubuntu-latest"]') }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts/release
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: npm-packages
+          path: packages
+      - name: npm publish --dry-run, platform packages first
+        run: |
+          set -- --dry-run
+          case "$GITHUB_REF" in refs/tags/v*) set -- "$@" --tag "$GITHUB_REF_NAME" ;; esac
+          node scripts/release/publish.mjs packages "$@"
+
+  # Trusted publishing (OIDC): no npm token anywhere. npm accepts the run's identity once each package names this
+  # repository and this file, release.yml, as its trusted publisher (docs/RELEASE.md). It needs id-token: write, a
+  # GitHub-hosted runner and npm 11.5.1 or later; from a public repository npm adds provenance on its own.
+  publish:
+    needs: [plan, smoke]
+    if: needs.plan.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts/release
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: npm-packages
+          path: packages
+      - name: Publish, platform packages first
+        run: node scripts/release/publish.mjs packages --repo "$GITHUB_REPOSITORY" --tag "$GITHUB_REF_NAME"

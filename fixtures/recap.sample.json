@@ -1,0 +1,5624 @@
+{
+ "schema": 1,
+ "generatedAt": "2026-11-23T21:04:00+00:00",
+ "engine": {
+  "version": "0.1.0-synthetic",
+  "scanMs": 4295,
+  "bytesRead": 17041500000,
+  "filesRead": 548,
+  "homesFound": 4
+ },
+ "period": {
+  "from": "2026-01-01",
+  "to": "2026-11-23",
+  "firstActivity": "2026-01-05",
+  "lastActivity": "2026-11-21"
+ },
+ "coverage": {
+  "promptsFrom": "2026-01-05",
+  "agentWorkFrom": "2026-10-08",
+  "partial": true,
+  "promptsWithoutSession": 6383
+ },
+ "sources": [
+  {
+   "id": "claude-code",
+   "homes": 2,
+   "sessions": 255,
+   "promptsFrom": "2026-01-05",
+   "sessionsFrom": "2026-10-23",
+   "retentionDays": 30,
+   "lastActivity": "2026-11-21"
+  },
+  {
+   "id": "codex",
+   "homes": 1,
+   "sessions": 124,
+   "promptsFrom": "2026-10-08",
+   "sessionsFrom": "2026-10-08",
+   "lastActivity": "2026-11-21"
+  },
+  {
+   "id": "t3",
+   "homes": 1,
+   "sessions": 33,
+   "promptsFrom": "2026-10-19",
+   "sessionsFrom": "2026-10-19",
+   "lastActivity": "2026-11-21"
+  }
+ ],
+ "totals": {
+  "prompts": 8115,
+  "sessions": 412,
+  "subagentSessions": 306,
+  "agentStartedSessions": 72,
+  "toolCalls": 66368,
+  "tokens": {
+   "input": 110000000,
+   "output": 28000000,
+   "cacheRead": 6400000000,
+   "cacheWrite": 259999999,
+   "reasoning": 4441748
+  },
+  "activeDays": 258,
+  "projects": 9
+ },
+ "models": [
+  {
+   "id": "claude-opus-5-5",
+   "family": "claude",
+   "sessions": 198,
+   "tokens": {
+    "input": 52864078,
+    "output": 13456311,
+    "cacheRead": 3075728155,
+    "cacheWrite": 124951456,
+    "reasoning": 1441748
+   },
+   "firstUsed": "2026-10-09",
+   "lastUsed": "2026-11-21"
+  },
+  {
+   "id": "gpt-6.1-sol",
+   "family": "gpt",
+   "sessions": 99,
+   "tokens": {
+    "input": 26432039,
+    "output": 6728155,
+    "cacheRead": 1537864078,
+    "cacheWrite": 62475728,
+    "reasoning": 2162621
+   },
+   "firstUsed": "2026-10-17",
+   "lastUsed": "2026-11-21"
+  },
+  {
+   "id": "claude-sonnet-5-5",
+   "family": "claude",
+   "sessions": 66,
+   "tokens": {
+    "input": 17621359,
+    "output": 4485437,
+    "cacheRead": 1025242718,
+    "cacheWrite": 41650485,
+    "reasoning": 480583
+   },
+   "firstUsed": "2026-10-24",
+   "lastUsed": "2026-11-21"
+  },
+  {
+   "id": "gemini-3.5-pro",
+   "family": "gemini",
+   "sessions": 49,
+   "tokens": {
+    "input": 13082524,
+    "output": 3330097,
+    "cacheRead": 761165049,
+    "cacheWrite": 30922330,
+    "reasoning": 356796
+   },
+   "firstUsed": "2026-10-31",
+   "lastUsed": "2026-11-21"
+  }
+ ],
+ "rhythm": {
+  "promptsByWeekdayHour": [
+   [
+    4,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    136,
+    132,
+    142,
+    97,
+    155,
+    124,
+    124,
+    161,
+    151,
+    97,
+    41,
+    46,
+    44,
+    44,
+    38
+   ],
+   [
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    108,
+    95,
+    108,
+    76,
+    108,
+    90,
+    97,
+    119,
+    113,
+    68,
+    27,
+    32,
+    31,
+    37,
+    27
+   ],
+   [
+    0,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    129,
+    126,
+    138,
+    105,
+    160,
+    127,
+    134,
+    152,
+    152,
+    92,
+    44,
+    53,
+    47,
+    47,
+    38
+   ],
+   [
+    1,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    109,
+    104,
+    97,
+    91,
+    129,
+    110,
+    114,
+    119,
+    111,
+    73,
+    38,
+    39,
+    39,
+    36,
+    32
+   ],
+   [
+    2,
+    5,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    155,
+    124,
+    140,
+    109,
+    161,
+    137,
+    133,
+    147,
+    150,
+    95,
+    46,
+    53,
+    54,
+    44,
+    39
+   ],
+   [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    60,
+    53,
+    53,
+    41,
+    62,
+    53,
+    53,
+    66,
+    60,
+    34,
+    16,
+    11,
+    17,
+    15,
+    11
+   ],
+   [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    39,
+    38,
+    40,
+    31,
+    53,
+    41,
+    38,
+    48,
+    50,
+    25,
+    7,
+    15,
+    8,
+    11,
+    7
+   ]
+  ],
+  "promptsByDay": [
+   {
+    "date": "2026-01-01",
+    "prompts": 0
+   },
+   {
+    "date": "2026-01-02",
+    "prompts": 0
+   },
+   {
+    "date": "2026-01-03",
+    "prompts": 0
+   },
+   {
+    "date": "2026-01-04",
+    "prompts": 0
+   },
+   {
+    "date": "2026-01-05",
+    "prompts": 17
+   },
+   {
+    "date": "2026-01-06",
+    "prompts": 0
+   },
+   {
+    "date": "2026-01-07",
+    "prompts": 18
+   },
+   {
+    "date": "2026-01-08",
+    "prompts": 0
+   },
+   {
+    "date": "2026-01-09",
+    "prompts": 0
+   },
+   {
+    "date": "2026-01-10",
+    "prompts": 4
+   },
+   {
+    "date": "2026-01-11",
+    "prompts": 4
+   },
+   {
+    "date": "2026-01-12",
+    "prompts": 9
+   },
+   {
+    "date": "2026-01-13",
+    "prompts": 9
+   },
+   {
+    "date": "2026-01-14",
+    "prompts": 24
+   },
+   {
+    "date": "2026-01-15",
+    "prompts": 9
+   },
+   {
+    "date": "2026-01-16",
+    "prompts": 0
+   },
+   {
+    "date": "2026-01-17",
+    "prompts": 5
+   },
+   {
+    "date": "2026-01-18",
+    "prompts": 3
+   },
+   {
+    "date": "2026-01-19",
+    "prompts": 15
+   },
+   {
+    "date": "2026-01-20",
+    "prompts": 0
+   },
+   {
+    "date": "2026-01-21",
+    "prompts": 18
+   },
+   {
+    "date": "2026-01-22",
+    "prompts": 0
+   },
+   {
+    "date": "2026-01-23",
+    "prompts": 16
+   },
+   {
+    "date": "2026-01-24",
+    "prompts": 11
+   },
+   {
+    "date": "2026-01-25",
+    "prompts": 18
+   },
+   {
+    "date": "2026-01-26",
+    "prompts": 16
+   },
+   {
+    "date": "2026-01-27",
+    "prompts": 39
+   },
+   {
+    "date": "2026-01-28",
+    "prompts": 8
+   },
+   {
+    "date": "2026-01-29",
+    "prompts": 0
+   },
+   {
+    "date": "2026-01-30",
+    "prompts": 5
+   },
+   {
+    "date": "2026-01-31",
+    "prompts": 0
+   },
+   {
+    "date": "2026-02-01",
+    "prompts": 2
+   },
+   {
+    "date": "2026-02-02",
+    "prompts": 39
+   },
+   {
+    "date": "2026-02-03",
+    "prompts": 41
+   },
+   {
+    "date": "2026-02-04",
+    "prompts": 16
+   },
+   {
+    "date": "2026-02-05",
+    "prompts": 12
+   },
+   {
+    "date": "2026-02-06",
+    "prompts": 50
+   },
+   {
+    "date": "2026-02-07",
+    "prompts": 13
+   },
+   {
+    "date": "2026-02-08",
+    "prompts": 2
+   },
+   {
+    "date": "2026-02-09",
+    "prompts": 7
+   },
+   {
+    "date": "2026-02-10",
+    "prompts": 10
+   },
+   {
+    "date": "2026-02-11",
+    "prompts": 7
+   },
+   {
+    "date": "2026-02-12",
+    "prompts": 28
+   },
+   {
+    "date": "2026-02-13",
+    "prompts": 13
+   },
+   {
+    "date": "2026-02-14",
+    "prompts": 2
+   },
+   {
+    "date": "2026-02-15",
+    "prompts": 11
+   },
+   {
+    "date": "2026-02-16",
+    "prompts": 8
+   },
+   {
+    "date": "2026-02-17",
+    "prompts": 8
+   },
+   {
+    "date": "2026-02-18",
+    "prompts": 18
+   },
+   {
+    "date": "2026-02-19",
+    "prompts": 8
+   },
+   {
+    "date": "2026-02-20",
+    "prompts": 0
+   },
+   {
+    "date": "2026-02-21",
+    "prompts": 0
+   },
+   {
+    "date": "2026-02-22",
+    "prompts": 5
+   },
+   {
+    "date": "2026-02-23",
+    "prompts": 62
+   },
+   {
+    "date": "2026-02-24",
+    "prompts": 37
+   },
+   {
+    "date": "2026-02-25",
+    "prompts": 0
+   },
+   {
+    "date": "2026-02-26",
+    "prompts": 0
+   },
+   {
+    "date": "2026-02-27",
+    "prompts": 24
+   },
+   {
+    "date": "2026-02-28",
+    "prompts": 2
+   },
+   {
+    "date": "2026-03-01",
+    "prompts": 0
+   },
+   {
+    "date": "2026-03-02",
+    "prompts": 50
+   },
+   {
+    "date": "2026-03-03",
+    "prompts": 0
+   },
+   {
+    "date": "2026-03-04",
+    "prompts": 26
+   },
+   {
+    "date": "2026-03-05",
+    "prompts": 17
+   },
+   {
+    "date": "2026-03-06",
+    "prompts": 17
+   },
+   {
+    "date": "2026-03-07",
+    "prompts": 8
+   },
+   {
+    "date": "2026-03-08",
+    "prompts": 27
+   },
+   {
+    "date": "2026-03-09",
+    "prompts": 51
+   },
+   {
+    "date": "2026-03-10",
+    "prompts": 55
+   },
+   {
+    "date": "2026-03-11",
+    "prompts": 0
+   },
+   {
+    "date": "2026-03-12",
+    "prompts": 0
+   },
+   {
+    "date": "2026-03-13",
+    "prompts": 9
+   },
+   {
+    "date": "2026-03-14",
+    "prompts": 5
+   },
+   {
+    "date": "2026-03-15",
+    "prompts": 16
+   },
+   {
+    "date": "2026-03-16",
+    "prompts": 22
+   },
+   {
+    "date": "2026-03-17",
+    "prompts": 32
+   },
+   {
+    "date": "2026-03-18",
+    "prompts": 12
+   },
+   {
+    "date": "2026-03-19",
+    "prompts": 8
+   },
+   {
+    "date": "2026-03-20",
+    "prompts": 25
+   },
+   {
+    "date": "2026-03-21",
+    "prompts": 0
+   },
+   {
+    "date": "2026-03-22",
+    "prompts": 5
+   },
+   {
+    "date": "2026-03-23",
+    "prompts": 24
+   },
+   {
+    "date": "2026-03-24",
+    "prompts": 6
+   },
+   {
+    "date": "2026-03-25",
+    "prompts": 0
+   },
+   {
+    "date": "2026-03-26",
+    "prompts": 74
+   },
+   {
+    "date": "2026-03-27",
+    "prompts": 24
+   },
+   {
+    "date": "2026-03-28",
+    "prompts": 23
+   },
+   {
+    "date": "2026-03-29",
+    "prompts": 3
+   },
+   {
+    "date": "2026-03-30",
+    "prompts": 35
+   },
+   {
+    "date": "2026-03-31",
+    "prompts": 16
+   },
+   {
+    "date": "2026-04-01",
+    "prompts": 10
+   },
+   {
+    "date": "2026-04-02",
+    "prompts": 18
+   },
+   {
+    "date": "2026-04-03",
+    "prompts": 23
+   },
+   {
+    "date": "2026-04-04",
+    "prompts": 25
+   },
+   {
+    "date": "2026-04-05",
+    "prompts": 5
+   },
+   {
+    "date": "2026-04-06",
+    "prompts": 21
+   },
+   {
+    "date": "2026-04-07",
+    "prompts": 7
+   },
+   {
+    "date": "2026-04-08",
+    "prompts": 8
+   },
+   {
+    "date": "2026-04-09",
+    "prompts": 8
+   },
+   {
+    "date": "2026-04-10",
+    "prompts": 10
+   },
+   {
+    "date": "2026-04-11",
+    "prompts": 33
+   },
+   {
+    "date": "2026-04-12",
+    "prompts": 4
+   },
+   {
+    "date": "2026-04-13",
+    "prompts": 13
+   },
+   {
+    "date": "2026-04-14",
+    "prompts": 40
+   },
+   {
+    "date": "2026-04-15",
+    "prompts": 31
+   },
+   {
+    "date": "2026-04-16",
+    "prompts": 20
+   },
+   {
+    "date": "2026-04-17",
+    "prompts": 14
+   },
+   {
+    "date": "2026-04-18",
+    "prompts": 5
+   },
+   {
+    "date": "2026-04-19",
+    "prompts": 23
+   },
+   {
+    "date": "2026-04-20",
+    "prompts": 73
+   },
+   {
+    "date": "2026-04-21",
+    "prompts": 32
+   },
+   {
+    "date": "2026-04-22",
+    "prompts": 12
+   },
+   {
+    "date": "2026-04-23",
+    "prompts": 0
+   },
+   {
+    "date": "2026-04-24",
+    "prompts": 0
+   },
+   {
+    "date": "2026-04-25",
+    "prompts": 0
+   },
+   {
+    "date": "2026-04-26",
+    "prompts": 0
+   },
+   {
+    "date": "2026-04-27",
+    "prompts": 0
+   },
+   {
+    "date": "2026-04-28",
+    "prompts": 10
+   },
+   {
+    "date": "2026-04-29",
+    "prompts": 48
+   },
+   {
+    "date": "2026-04-30",
+    "prompts": 0
+   },
+   {
+    "date": "2026-05-01",
+    "prompts": 33
+   },
+   {
+    "date": "2026-05-02",
+    "prompts": 4
+   },
+   {
+    "date": "2026-05-03",
+    "prompts": 4
+   },
+   {
+    "date": "2026-05-04",
+    "prompts": 33
+   },
+   {
+    "date": "2026-05-05",
+    "prompts": 72
+   },
+   {
+    "date": "2026-05-06",
+    "prompts": 58
+   },
+   {
+    "date": "2026-05-07",
+    "prompts": 28
+   },
+   {
+    "date": "2026-05-08",
+    "prompts": 17
+   },
+   {
+    "date": "2026-05-09",
+    "prompts": 11
+   },
+   {
+    "date": "2026-05-10",
+    "prompts": 4
+   },
+   {
+    "date": "2026-05-11",
+    "prompts": 0
+   },
+   {
+    "date": "2026-05-12",
+    "prompts": 78
+   },
+   {
+    "date": "2026-05-13",
+    "prompts": 12
+   },
+   {
+    "date": "2026-05-14",
+    "prompts": 0
+   },
+   {
+    "date": "2026-05-15",
+    "prompts": 15
+   },
+   {
+    "date": "2026-05-16",
+    "prompts": 6
+   },
+   {
+    "date": "2026-05-17",
+    "prompts": 8
+   },
+   {
+    "date": "2026-05-18",
+    "prompts": 0
+   },
+   {
+    "date": "2026-05-19",
+    "prompts": 25
+   },
+   {
+    "date": "2026-05-20",
+    "prompts": 32
+   },
+   {
+    "date": "2026-05-21",
+    "prompts": 8
+   },
+   {
+    "date": "2026-05-22",
+    "prompts": 55
+   },
+   {
+    "date": "2026-05-23",
+    "prompts": 0
+   },
+   {
+    "date": "2026-05-24",
+    "prompts": 9
+   },
+   {
+    "date": "2026-05-25",
+    "prompts": 0
+   },
+   {
+    "date": "2026-05-26",
+    "prompts": 11
+   },
+   {
+    "date": "2026-05-27",
+    "prompts": 0
+   },
+   {
+    "date": "2026-05-28",
+    "prompts": 15
+   },
+   {
+    "date": "2026-05-29",
+    "prompts": 83
+   },
+   {
+    "date": "2026-05-30",
+    "prompts": 21
+   },
+   {
+    "date": "2026-05-31",
+    "prompts": 4
+   },
+   {
+    "date": "2026-06-01",
+    "prompts": 40
+   },
+   {
+    "date": "2026-06-02",
+    "prompts": 14
+   },
+   {
+    "date": "2026-06-03",
+    "prompts": 91
+   },
+   {
+    "date": "2026-06-04",
+    "prompts": 0
+   },
+   {
+    "date": "2026-06-05",
+    "prompts": 39
+   },
+   {
+    "date": "2026-06-06",
+    "prompts": 6
+   },
+   {
+    "date": "2026-06-07",
+    "prompts": 13
+   },
+   {
+    "date": "2026-06-08",
+    "prompts": 8
+   },
+   {
+    "date": "2026-06-09",
+    "prompts": 10
+   },
+   {
+    "date": "2026-06-10",
+    "prompts": 100
+   },
+   {
+    "date": "2026-06-11",
+    "prompts": 24
+   },
+   {
+    "date": "2026-06-12",
+    "prompts": 26
+   },
+   {
+    "date": "2026-06-13",
+    "prompts": 14
+   },
+   {
+    "date": "2026-06-14",
+    "prompts": 0
+   },
+   {
+    "date": "2026-06-15",
+    "prompts": 15
+   },
+   {
+    "date": "2026-06-16",
+    "prompts": 10
+   },
+   {
+    "date": "2026-06-17",
+    "prompts": 26
+   },
+   {
+    "date": "2026-06-18",
+    "prompts": 48
+   },
+   {
+    "date": "2026-06-19",
+    "prompts": 29
+   },
+   {
+    "date": "2026-06-20",
+    "prompts": 13
+   },
+   {
+    "date": "2026-06-21",
+    "prompts": 13
+   },
+   {
+    "date": "2026-06-22",
+    "prompts": 0
+   },
+   {
+    "date": "2026-06-23",
+    "prompts": 15
+   },
+   {
+    "date": "2026-06-24",
+    "prompts": 43
+   },
+   {
+    "date": "2026-06-25",
+    "prompts": 0
+   },
+   {
+    "date": "2026-06-26",
+    "prompts": 48
+   },
+   {
+    "date": "2026-06-27",
+    "prompts": 21
+   },
+   {
+    "date": "2026-06-28",
+    "prompts": 0
+   },
+   {
+    "date": "2026-06-29",
+    "prompts": 80
+   },
+   {
+    "date": "2026-06-30",
+    "prompts": 13
+   },
+   {
+    "date": "2026-07-01",
+    "prompts": 87
+   },
+   {
+    "date": "2026-07-02",
+    "prompts": 0
+   },
+   {
+    "date": "2026-07-03",
+    "prompts": 17
+   },
+   {
+    "date": "2026-07-04",
+    "prompts": 3
+   },
+   {
+    "date": "2026-07-05",
+    "prompts": 8
+   },
+   {
+    "date": "2026-07-06",
+    "prompts": 0
+   },
+   {
+    "date": "2026-07-07",
+    "prompts": 78
+   },
+   {
+    "date": "2026-07-08",
+    "prompts": 48
+   },
+   {
+    "date": "2026-07-09",
+    "prompts": 17
+   },
+   {
+    "date": "2026-07-10",
+    "prompts": 46
+   },
+   {
+    "date": "2026-07-11",
+    "prompts": 0
+   },
+   {
+    "date": "2026-07-12",
+    "prompts": 36
+   },
+   {
+    "date": "2026-07-13",
+    "prompts": 0
+   },
+   {
+    "date": "2026-07-14",
+    "prompts": 101
+   },
+   {
+    "date": "2026-07-15",
+    "prompts": 76
+   },
+   {
+    "date": "2026-07-16",
+    "prompts": 29
+   },
+   {
+    "date": "2026-07-17",
+    "prompts": 17
+   },
+   {
+    "date": "2026-07-18",
+    "prompts": 9
+   },
+   {
+    "date": "2026-07-19",
+    "prompts": 0
+   },
+   {
+    "date": "2026-07-20",
+    "prompts": 0
+   },
+   {
+    "date": "2026-07-21",
+    "prompts": 27
+   },
+   {
+    "date": "2026-07-22",
+    "prompts": 19
+   },
+   {
+    "date": "2026-07-23",
+    "prompts": 37
+   },
+   {
+    "date": "2026-07-24",
+    "prompts": 0
+   },
+   {
+    "date": "2026-07-25",
+    "prompts": 3
+   },
+   {
+    "date": "2026-07-26",
+    "prompts": 13
+   },
+   {
+    "date": "2026-07-27",
+    "prompts": 0
+   },
+   {
+    "date": "2026-07-28",
+    "prompts": 76
+   },
+   {
+    "date": "2026-07-29",
+    "prompts": 19
+   },
+   {
+    "date": "2026-07-30",
+    "prompts": 69
+   },
+   {
+    "date": "2026-07-31",
+    "prompts": 99
+   },
+   {
+    "date": "2026-08-01",
+    "prompts": 26
+   },
+   {
+    "date": "2026-08-02",
+    "prompts": 13
+   },
+   {
+    "date": "2026-08-03",
+    "prompts": 0
+   },
+   {
+    "date": "2026-08-04",
+    "prompts": 11
+   },
+   {
+    "date": "2026-08-05",
+    "prompts": 20
+   },
+   {
+    "date": "2026-08-06",
+    "prompts": 78
+   },
+   {
+    "date": "2026-08-07",
+    "prompts": 66
+   },
+   {
+    "date": "2026-08-08",
+    "prompts": 7
+   },
+   {
+    "date": "2026-08-09",
+    "prompts": 0
+   },
+   {
+    "date": "2026-08-10",
+    "prompts": 9
+   },
+   {
+    "date": "2026-08-11",
+    "prompts": 47
+   },
+   {
+    "date": "2026-08-12",
+    "prompts": 15
+   },
+   {
+    "date": "2026-08-13",
+    "prompts": 71
+   },
+   {
+    "date": "2026-08-14",
+    "prompts": 88
+   },
+   {
+    "date": "2026-08-15",
+    "prompts": 8
+   },
+   {
+    "date": "2026-08-16",
+    "prompts": 9
+   },
+   {
+    "date": "2026-08-17",
+    "prompts": 0
+   },
+   {
+    "date": "2026-08-18",
+    "prompts": 13
+   },
+   {
+    "date": "2026-08-19",
+    "prompts": 29
+   },
+   {
+    "date": "2026-08-20",
+    "prompts": 25
+   },
+   {
+    "date": "2026-08-21",
+    "prompts": 37
+   },
+   {
+    "date": "2026-08-22",
+    "prompts": 36
+   },
+   {
+    "date": "2026-08-23",
+    "prompts": 6
+   },
+   {
+    "date": "2026-08-24",
+    "prompts": 97
+   },
+   {
+    "date": "2026-08-25",
+    "prompts": 22
+   },
+   {
+    "date": "2026-08-26",
+    "prompts": 0
+   },
+   {
+    "date": "2026-08-27",
+    "prompts": 0
+   },
+   {
+    "date": "2026-08-28",
+    "prompts": 0
+   },
+   {
+    "date": "2026-08-29",
+    "prompts": 10
+   },
+   {
+    "date": "2026-08-30",
+    "prompts": 11
+   },
+   {
+    "date": "2026-08-31",
+    "prompts": 95
+   },
+   {
+    "date": "2026-09-01",
+    "prompts": 0
+   },
+   {
+    "date": "2026-09-02",
+    "prompts": 120
+   },
+   {
+    "date": "2026-09-03",
+    "prompts": 73
+   },
+   {
+    "date": "2026-09-04",
+    "prompts": 51
+   },
+   {
+    "date": "2026-09-05",
+    "prompts": 10
+   },
+   {
+    "date": "2026-09-06",
+    "prompts": 35
+   },
+   {
+    "date": "2026-09-07",
+    "prompts": 89
+   },
+   {
+    "date": "2026-09-08",
+    "prompts": 0
+   },
+   {
+    "date": "2026-09-09",
+    "prompts": 109
+   },
+   {
+    "date": "2026-09-10",
+    "prompts": 25
+   },
+   {
+    "date": "2026-09-11",
+    "prompts": 0
+   },
+   {
+    "date": "2026-09-12",
+    "prompts": 32
+   },
+   {
+    "date": "2026-09-13",
+    "prompts": 20
+   },
+   {
+    "date": "2026-09-14",
+    "prompts": 82
+   },
+   {
+    "date": "2026-09-15",
+    "prompts": 51
+   },
+   {
+    "date": "2026-09-16",
+    "prompts": 0
+   },
+   {
+    "date": "2026-09-17",
+    "prompts": 111
+   },
+   {
+    "date": "2026-09-18",
+    "prompts": 43
+   },
+   {
+    "date": "2026-09-19",
+    "prompts": 20
+   },
+   {
+    "date": "2026-09-20",
+    "prompts": 7
+   },
+   {
+    "date": "2026-09-21",
+    "prompts": 33
+   },
+   {
+    "date": "2026-09-22",
+    "prompts": 13
+   },
+   {
+    "date": "2026-09-23",
+    "prompts": 0
+   },
+   {
+    "date": "2026-09-24",
+    "prompts": 12
+   },
+   {
+    "date": "2026-09-25",
+    "prompts": 51
+   },
+   {
+    "date": "2026-09-26",
+    "prompts": 43
+   },
+   {
+    "date": "2026-09-27",
+    "prompts": 0
+   },
+   {
+    "date": "2026-09-28",
+    "prompts": 49
+   },
+   {
+    "date": "2026-09-29",
+    "prompts": 30
+   },
+   {
+    "date": "2026-09-30",
+    "prompts": 0
+   },
+   {
+    "date": "2026-10-01",
+    "prompts": 113
+   },
+   {
+    "date": "2026-10-02",
+    "prompts": 33
+   },
+   {
+    "date": "2026-10-03",
+    "prompts": 15
+   },
+   {
+    "date": "2026-10-04",
+    "prompts": 39
+   },
+   {
+    "date": "2026-10-05",
+    "prompts": 35
+   },
+   {
+    "date": "2026-10-06",
+    "prompts": 19
+   },
+   {
+    "date": "2026-10-07",
+    "prompts": 76
+   },
+   {
+    "date": "2026-10-08",
+    "prompts": 0
+   },
+   {
+    "date": "2026-10-09",
+    "prompts": 82
+   },
+   {
+    "date": "2026-10-10",
+    "prompts": 30
+   },
+   {
+    "date": "2026-10-11",
+    "prompts": 35
+   },
+   {
+    "date": "2026-10-12",
+    "prompts": 83
+   },
+   {
+    "date": "2026-10-13",
+    "prompts": 0
+   },
+   {
+    "date": "2026-10-14",
+    "prompts": 13
+   },
+   {
+    "date": "2026-10-15",
+    "prompts": 18
+   },
+   {
+    "date": "2026-10-16",
+    "prompts": 0
+   },
+   {
+    "date": "2026-10-17",
+    "prompts": 5
+   },
+   {
+    "date": "2026-10-18",
+    "prompts": 10
+   },
+   {
+    "date": "2026-10-19",
+    "prompts": 20
+   },
+   {
+    "date": "2026-10-20",
+    "prompts": 12
+   },
+   {
+    "date": "2026-10-21",
+    "prompts": 142
+   },
+   {
+    "date": "2026-10-22",
+    "prompts": 32
+   },
+   {
+    "date": "2026-10-23",
+    "prompts": 21
+   },
+   {
+    "date": "2026-10-24",
+    "prompts": 32
+   },
+   {
+    "date": "2026-10-25",
+    "prompts": 4
+   },
+   {
+    "date": "2026-10-26",
+    "prompts": 115
+   },
+   {
+    "date": "2026-10-27",
+    "prompts": 0
+   },
+   {
+    "date": "2026-10-28",
+    "prompts": 12
+   },
+   {
+    "date": "2026-10-29",
+    "prompts": 150
+   },
+   {
+    "date": "2026-10-30",
+    "prompts": 135
+   },
+   {
+    "date": "2026-10-31",
+    "prompts": 8
+   },
+   {
+    "date": "2026-11-01",
+    "prompts": 14
+   },
+   {
+    "date": "2026-11-02",
+    "prompts": 0
+   },
+   {
+    "date": "2026-11-03",
+    "prompts": 36
+   },
+   {
+    "date": "2026-11-04",
+    "prompts": 64
+   },
+   {
+    "date": "2026-11-05",
+    "prompts": 35
+   },
+   {
+    "date": "2026-11-06",
+    "prompts": 110
+   },
+   {
+    "date": "2026-11-07",
+    "prompts": 7
+   },
+   {
+    "date": "2026-11-08",
+    "prompts": 0
+   },
+   {
+    "date": "2026-11-09",
+    "prompts": 74
+   },
+   {
+    "date": "2026-11-10",
+    "prompts": 0
+   },
+   {
+    "date": "2026-11-11",
+    "prompts": 50
+   },
+   {
+    "date": "2026-11-12",
+    "prompts": 24
+   },
+   {
+    "date": "2026-11-13",
+    "prompts": 109
+   },
+   {
+    "date": "2026-11-14",
+    "prompts": 45
+   },
+   {
+    "date": "2026-11-15",
+    "prompts": 8
+   },
+   {
+    "date": "2026-11-16",
+    "prompts": 118
+   },
+   {
+    "date": "2026-11-17",
+    "prompts": 12
+   },
+   {
+    "date": "2026-11-18",
+    "prompts": 29
+   },
+   {
+    "date": "2026-11-19",
+    "prompts": 0
+   },
+   {
+    "date": "2026-11-20",
+    "prompts": 14
+   },
+   {
+    "date": "2026-11-21",
+    "prompts": 24
+   },
+   {
+    "date": "2026-11-22",
+    "prompts": 0
+   },
+   {
+    "date": "2026-11-23",
+    "prompts": 0
+   }
+  ],
+  "busiestDay": {
+   "date": "2026-10-29",
+   "prompts": 150
+  },
+  "latestNight": {
+   "at": "2026-11-20T01:42:00+00:00"
+  },
+  "firstPrompt": {
+   "at": "2026-01-05T00:07:00+00:00"
+  }
+ },
+ "agentWork": {
+  "presenceWindowMinutes": 5,
+  "minutes": 21409,
+  "minutesAlone": 11282,
+  "minutesAloneOvernight": 2069,
+  "minutesSummed": 72791,
+  "byDay": [
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 360,
+    "minutesAlone": 175
+   },
+   {
+    "minutes": 177,
+    "minutesAlone": 78
+   },
+   {
+    "minutes": 180,
+    "minutesAlone": 115
+   },
+   {
+    "minutes": 315,
+    "minutesAlone": 214
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 135,
+    "minutesAlone": 89
+   },
+   {
+    "minutes": 173,
+    "minutesAlone": 99
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 91,
+    "minutesAlone": 39
+   },
+   {
+    "minutes": 126,
+    "minutesAlone": 82
+   },
+   {
+    "minutes": 246,
+    "minutesAlone": 102
+   },
+   {
+    "minutes": 179,
+    "minutesAlone": 95
+   },
+   {
+    "minutes": 427,
+    "minutesAlone": 184
+   },
+   {
+    "minutes": 268,
+    "minutesAlone": 167
+   },
+   {
+    "minutes": 577,
+    "minutesAlone": 241
+   },
+   {
+    "minutes": 723,
+    "minutesAlone": 420
+   },
+   {
+    "minutes": 233,
+    "minutesAlone": 99
+   },
+   {
+    "minutes": 942,
+    "minutesAlone": 548
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 508,
+    "minutesAlone": 308
+   },
+   {
+    "minutes": 1020,
+    "minutesAlone": 534
+   },
+   {
+    "minutes": 1243,
+    "minutesAlone": 558
+   },
+   {
+    "minutes": 320,
+    "minutesAlone": 142
+   },
+   {
+    "minutes": 528,
+    "minutesAlone": 288
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 719,
+    "minutesAlone": 318
+   },
+   {
+    "minutes": 1032,
+    "minutesAlone": 606
+   },
+   {
+    "minutes": 853,
+    "minutesAlone": 570
+   },
+   {
+    "minutes": 1297,
+    "minutesAlone": 622
+   },
+   {
+    "minutes": 367,
+    "minutesAlone": 240
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 1252,
+    "minutesAlone": 642
+   },
+   {
+    "minutes": 188,
+    "minutesAlone": 188
+   },
+   {
+    "minutes": 967,
+    "minutesAlone": 441
+   },
+   {
+    "minutes": 592,
+    "minutesAlone": 304
+   },
+   {
+    "minutes": 1188,
+    "minutesAlone": 509
+   },
+   {
+    "minutes": 1032,
+    "minutesAlone": 628
+   },
+   {
+    "minutes": 281,
+    "minutesAlone": 132
+   },
+   {
+    "minutes": 1003,
+    "minutesAlone": 603
+   },
+   {
+    "minutes": 322,
+    "minutesAlone": 171
+   },
+   {
+    "minutes": 693,
+    "minutesAlone": 315
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 444,
+    "minutesAlone": 225
+   },
+   {
+    "minutes": 408,
+    "minutesAlone": 191
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   },
+   {
+    "minutes": 0,
+    "minutesAlone": 0
+   }
+  ],
+  "aloneByWeekdayHour": [
+   [
+    66,
+    75,
+    57,
+    69,
+    62,
+    59,
+    87,
+    116,
+    115,
+    108,
+    84,
+    81,
+    81,
+    114,
+    87,
+    81,
+    105,
+    116,
+    86,
+    91,
+    83,
+    89,
+    89,
+    108
+   ],
+   [
+    24,
+    27,
+    20,
+    26,
+    23,
+    21,
+    32,
+    42,
+    41,
+    40,
+    32,
+    30,
+    30,
+    41,
+    32,
+    30,
+    38,
+    41,
+    32,
+    33,
+    31,
+    33,
+    33,
+    40
+   ],
+   [
+    62,
+    68,
+    51,
+    63,
+    57,
+    53,
+    81,
+    106,
+    106,
+    101,
+    78,
+    74,
+    75,
+    106,
+    81,
+    74,
+    96,
+    106,
+    80,
+    84,
+    76,
+    84,
+    83,
+    98
+   ],
+   [
+    53,
+    60,
+    44,
+    55,
+    50,
+    47,
+    68,
+    92,
+    90,
+    86,
+    67,
+    65,
+    65,
+    90,
+    70,
+    65,
+    82,
+    91,
+    68,
+    72,
+    67,
+    71,
+    71,
+    85
+   ],
+   [
+    72,
+    83,
+    61,
+    76,
+    68,
+    65,
+    96,
+    128,
+    125,
+    121,
+    93,
+    91,
+    91,
+    125,
+    96,
+    90,
+    116,
+    127,
+    95,
+    101,
+    93,
+    100,
+    99,
+    118
+   ],
+   [
+    55,
+    62,
+    46,
+    58,
+    50,
+    48,
+    72,
+    96,
+    94,
+    89,
+    71,
+    65,
+    65,
+    94,
+    72,
+    65,
+    87,
+    94,
+    72,
+    75,
+    71,
+    75,
+    74,
+    88
+   ],
+   [
+    23,
+    26,
+    20,
+    23,
+    21,
+    20,
+    29,
+    40,
+    39,
+    37,
+    28,
+    27,
+    27,
+    38,
+    29,
+    27,
+    36,
+    39,
+    29,
+    31,
+    28,
+    31,
+    31,
+    37
+   ]
+  ],
+  "longestRun": {
+   "minutes": 278,
+   "minutesAlone": 153,
+   "toolCalls": 1228,
+   "source": "claude-code",
+   "startedAt": "2026-11-09T21:34:00+00:00",
+   "endedAt": "2026-11-10T02:12:00+00:00",
+   "toolKinds": [
+    "read",
+    "edit",
+    "edit",
+    "shell",
+    "edit",
+    "read",
+    "read",
+    "read",
+    "read",
+    "search",
+    "search",
+    "search",
+    "edit",
+    "edit",
+    "search",
+    "search",
+    "search",
+    "search",
+    "search",
+    "search",
+    "read",
+    "read",
+    "read",
+    "read",
+    "read",
+    "read",
+    "search",
+    "search",
+    "search",
+    "search",
+    "shell",
+    "edit",
+    "edit",
+    "search",
+    "search",
+    "search",
+    "search",
+    "edit",
+    "read",
+    "read",
+    "read",
+    "read",
+    "edit",
+    "edit",
+    "shell",
+    "shell",
+    "read",
+    "edit",
+    "edit",
+    "edit",
+    "edit",
+    "edit",
+    "shell",
+    "shell",
+    "shell",
+    "shell",
+    "shell",
+    "read",
+    "read",
+    "read",
+    "read",
+    "read",
+    "read",
+    "read",
+    "read",
+    "edit",
+    "read",
+    "shell",
+    "shell",
+    "shell",
+    "shell",
+    "shell",
+    "edit",
+    "edit",
+    "edit",
+    "read",
+    "search",
+    "search",
+    "search",
+    "search",
+    "search",
+    "edit",
+    "edit",
+    "edit",
+    "edit",
+    "edit",
+    "edit",
+    "edit",
+    "search",
+    "search",
+    "search",
+    "search",
+    "search",
+    "search",
+    "edit",
+    "edit",
+    "edit",
+    "edit",
+    "edit",
+    "edit",
+    "edit",
+    "read",
+    "shell",
+    "shell",
+    "shell",
+    "search",
+    "search",
+    "search",
+    "web",
+    "web",
+    "read",
+    "read",
+    "read",
+    "read",
+    "read",
+    "read",
+    "edit",
+    "read",
+    "read",
+    "edit",
+    "edit",
+    "edit",
+    "edit",
+    "edit",
+    "edit",
+    "edit",
+    "read",
+    "read",
+    "read",
+    "read",
+    "read",
+    "search",
+    "search",
+    "search",
+    "search",
+    "search",
+    "search",
+    "read",
+    "edit",
+    "edit",
+    "edit",
+    "search",
+    "search",
+    "edit",
+    "shell",
+    "shell",
+    "shell",
+    "shell",
+    "shell",
+    "shell",
+    "shell",
+    "shell",
+    "shell",
+    "read",
+    "read",
+    "read",
+    "read",
+    "read",
+    "read",
+    "read",
+    "read",
+    "read",
+    "read",
+    "read",
+    "read",
+    "search",
+    "search",
+    "search",
+    "search",
+    "search",
+    "read",
+    "read",
+    "read",
+    "read",
+    "read",
+    "read",
+    "read",
+    "read",
+    "read",
+    "read",
+    "read",
+    "read",
+    "read",
+    "read",
+    "read",
+    "read",
+    "read",
+    "read",
+    "read",
+    "shell",
+    "shell",
+    "shell",
+    "shell",
+    "shell",
+    "read",
+    "read",
+    "edit",
+    "shell",
+    "other",
+    "other"
+   ],
+   "projectLabel": "copper-lantern"
+  },
+  "medianRunMinutes": 9
+ },
+ "trust": {
+  "corrections": {
+   "count": 104,
+   "rate": 0.06,
+   "byDay": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    4,
+    2,
+    1,
+    5,
+    0,
+    0,
+    1,
+    0,
+    0,
+    1,
+    1,
+    1,
+    6,
+    3,
+    1,
+    2,
+    0,
+    9,
+    0,
+    1,
+    12,
+    6,
+    1,
+    1,
+    0,
+    3,
+    5,
+    2,
+    5,
+    0,
+    0,
+    5,
+    0,
+    2,
+    1,
+    8,
+    3,
+    0,
+    8,
+    1,
+    2,
+    0,
+    0,
+    1,
+    0,
+    0
+   ]
+  },
+  "interruptions": {
+   "count": 61,
+   "rate": 0.0352,
+   "byDay": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    1,
+    2,
+    3,
+    0,
+    1,
+    1,
+    0,
+    0,
+    0,
+    1,
+    0,
+    7,
+    1,
+    1,
+    2,
+    0,
+    2,
+    0,
+    0,
+    7,
+    4,
+    0,
+    0,
+    0,
+    1,
+    2,
+    1,
+    3,
+    0,
+    0,
+    3,
+    0,
+    2,
+    1,
+    5,
+    2,
+    0,
+    3,
+    0,
+    1,
+    0,
+    1,
+    1,
+    0,
+    0
+   ]
+  }
+ },
+ "fleet": {
+  "peakParallel": {
+   "sessions": 21,
+   "at": "2026-11-06T15:13:00+00:00",
+   "sessionIds": [
+    22,
+    24,
+    27,
+    30,
+    31,
+    33,
+    34,
+    35,
+    36,
+    37,
+    38,
+    39,
+    40,
+    41,
+    42,
+    43,
+    44,
+    45,
+    46,
+    47,
+    48
+   ]
+  },
+  "maxParallelByDay": [
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   7,
+   3,
+   5,
+   8,
+   0,
+   5,
+   2,
+   0,
+   3,
+   4,
+   3,
+   3,
+   9,
+   5,
+   2,
+   6,
+   2,
+   11,
+   0,
+   4,
+   13,
+   13,
+   4,
+   8,
+   0,
+   11,
+   7,
+   9,
+   21,
+   4,
+   0,
+   7,
+   2,
+   5,
+   4,
+   14,
+   5,
+   3,
+   12,
+   2,
+   6,
+   0,
+   7,
+   7,
+   0,
+   0
+  ],
+  "subagentsSpawned": 317,
+  "deepestDelegation": 4,
+  "peakDay": {
+   "date": "2026-11-06",
+   "total": 75,
+   "startedByPerson": 45,
+   "startedByAgents": 30,
+   "sessions": [
+    {
+     "id": 0,
+     "start": "2026-11-06T07:06:00+00:00",
+     "end": "2026-11-06T07:21:00+00:00",
+     "source": "t3",
+     "kind": "session",
+     "startedBy": "agent",
+     "decidedBy": "app-record"
+    },
+    {
+     "id": 1,
+     "start": "2026-11-06T07:53:00+00:00",
+     "end": "2026-11-06T08:11:00+00:00",
+     "source": "t3",
+     "kind": "session",
+     "startedBy": "person",
+     "decidedBy": "app-record"
+    },
+    {
+     "id": 2,
+     "start": "2026-11-06T08:21:00+00:00",
+     "end": "2026-11-06T08:31:00+00:00",
+     "source": "codex",
+     "kind": "session",
+     "startedBy": "agent",
+     "decidedBy": "rules"
+    },
+    {
+     "id": 3,
+     "start": "2026-11-06T08:21:00+00:00",
+     "end": "2026-11-06T08:41:00+00:00",
+     "source": "t3",
+     "kind": "session",
+     "startedBy": "person",
+     "decidedBy": "app-record"
+    },
+    {
+     "id": 4,
+     "start": "2026-11-06T08:28:00+00:00",
+     "end": "2026-11-06T09:13:00+00:00",
+     "source": "codex",
+     "kind": "session",
+     "startedBy": "person",
+     "decidedBy": "rules"
+    },
+    {
+     "id": 5,
+     "start": "2026-11-06T08:47:00+00:00",
+     "end": "2026-11-06T09:12:00+00:00",
+     "source": "t3",
+     "kind": "session",
+     "startedBy": "person",
+     "decidedBy": "app-record"
+    },
+    {
+     "id": 6,
+     "start": "2026-11-06T08:55:00+00:00",
+     "end": "2026-11-06T11:05:00+00:00",
+     "source": "t3",
+     "kind": "session",
+     "startedBy": "person",
+     "decidedBy": "app-record"
+    },
+    {
+     "id": 7,
+     "start": "2026-11-06T09:41:00+00:00",
+     "end": "2026-11-06T09:52:00+00:00",
+     "source": "t3",
+     "kind": "session",
+     "startedBy": "agent",
+     "decidedBy": "app-record",
+     "parent": 6
+    },
+    {
+     "id": 8,
+     "start": "2026-11-06T09:41:00+00:00",
+     "end": "2026-11-06T10:39:00+00:00",
+     "source": "codex",
+     "kind": "session",
+     "startedBy": "person",
+     "decidedBy": "rules"
+    },
+    {
+     "id": 9,
+     "start": "2026-11-06T09:51:00+00:00",
+     "end": "2026-11-06T09:57:00+00:00",
+     "source": "codex",
+     "kind": "session",
+     "startedBy": "person",
+     "decidedBy": "rules"
+    },
+    {
+     "id": 10,
+     "start": "2026-11-06T10:29:00+00:00",
+     "end": "2026-11-06T11:12:00+00:00",
+     "source": "codex",
+     "kind": "session",
+     "startedBy": "person",
+     "decidedBy": "rules"
+    },
+    {
+     "id": 11,
+     "start": "2026-11-06T10:41:00+00:00",
+     "end": "2026-11-06T12:50:00+00:00",
+     "source": "t3",
+     "kind": "session",
+     "startedBy": "person",
+     "decidedBy": "app-record"
+    },
+    {
+     "id": 12,
+     "start": "2026-11-06T10:47:00+00:00",
+     "end": "2026-11-06T11:10:00+00:00",
+     "source": "claude-code",
+     "kind": "session",
+     "startedBy": "person",
+     "decidedBy": "rules"
+    },
+    {
+     "id": 13,
+     "start": "2026-11-06T11:27:00+00:00",
+     "end": "2026-11-06T13:01:00+00:00",
+     "source": "t3",
+     "kind": "subagent",
+     "startedBy": "agent",
+     "parent": 11,
+     "decidedBy": "structure"
+    },
+    {
+     "id": 14,
+     "start": "2026-11-06T11:32:00+00:00",
+     "end": "2026-11-06T14:37:00+00:00",
+     "source": "t3",
+     "kind": "subagent",
+     "startedBy": "agent",
+     "parent": 11,
+     "decidedBy": "structure"
+    },
+    {
+     "id": 15,
+     "start": "2026-11-06T11:33:00+00:00",
+     "end": "2026-11-06T15:12:00+00:00",
+     "source": "t3",
+     "kind": "subagent",
+     "startedBy": "agent",
+     "parent": 11,
+     "decidedBy": "structure"
+    },
+    {
+     "id": 16,
+     "start": "2026-11-06T11:37:00+00:00",
+     "end": "2026-11-06T12:04:00+00:00",
+     "source": "codex",
+     "kind": "session",
+     "startedBy": "person",
+     "decidedBy": "rules"
+    },
+    {
+     "id": 17,
+     "start": "2026-11-06T11:45:00+00:00",
+     "end": "2026-11-06T14:22:00+00:00",
+     "source": "codex",
+     "kind": "session",
+     "startedBy": "person",
+     "decidedBy": "rules"
+    },
+    {
+     "id": 18,
+     "start": "2026-11-06T12:06:00+00:00",
+     "end": "2026-11-06T13:26:00+00:00",
+     "source": "codex",
+     "kind": "session",
+     "startedBy": "person",
+     "decidedBy": "rules"
+    },
+    {
+     "id": 19,
+     "start": "2026-11-06T12:11:00+00:00",
+     "end": "2026-11-06T15:11:00+00:00",
+     "source": "t3",
+     "kind": "subagent",
+     "startedBy": "agent",
+     "parent": 14,
+     "decidedBy": "structure"
+    },
+    {
+     "id": 20,
+     "start": "2026-11-06T12:35:00+00:00",
+     "end": "2026-11-06T14:45:00+00:00",
+     "source": "codex",
+     "kind": "subagent",
+     "startedBy": "agent",
+     "parent": 18,
+     "decidedBy": "structure"
+    },
+    {
+     "id": 21,
+     "start": "2026-11-06T12:37:00+00:00",
+     "end": "2026-11-06T12:52:00+00:00",
+     "source": "t3",
+     "kind": "subagent",
+     "startedBy": "agent",
+     "parent": 19,
+     "decidedBy": "structure"
+    },
+    {
+     "id": 22,
+     "start": "2026-11-06T12:42:00+00:00",
+     "end": "2026-11-06T15:31:00+00:00",
+     "source": "claude-code",
+     "kind": "session",
+     "startedBy": "agent",
+     "decidedBy": "structure",
+     "parent": 15
+    },
+    {
+     "id": 23,
+     "start": "2026-11-06T12:46:00+00:00",
+     "end": "2026-11-06T14:20:00+00:00",
+     "source": "codex",
+     "kind": "session",
+     "startedBy": "agent",
+     "decidedBy": "rules"
+    },
+    {
+     "id": 24,
+     "start": "2026-11-06T13:06:00+00:00",
+     "end": "2026-11-06T17:11:00+00:00",
+     "source": "codex",
+     "kind": "session",
+     "startedBy": "person",
+     "decidedBy": "rules"
+    },
+    {
+     "id": 25,
+     "start": "2026-11-06T13:28:00+00:00",
+     "end": "2026-11-06T13:37:00+00:00",
+     "source": "claude-code",
+     "kind": "session",
+     "startedBy": "agent",
+     "decidedBy": "structure",
+     "parent": 17
+    },
+    {
+     "id": 26,
+     "start": "2026-11-06T13:31:00+00:00",
+     "end": "2026-11-06T14:24:00+00:00",
+     "source": "claude-code",
+     "kind": "session",
+     "startedBy": "person",
+     "decidedBy": "rules"
+    },
+    {
+     "id": 27,
+     "start": "2026-11-06T13:40:00+00:00",
+     "end": "2026-11-06T17:06:00+00:00",
+     "source": "claude-code",
+     "kind": "session",
+     "startedBy": "person",
+     "decidedBy": "rules"
+    },
+    {
+     "id": 28,
+     "start": "2026-11-06T13:48:00+00:00",
+     "end": "2026-11-06T15:09:00+00:00",
+     "source": "codex",
+     "kind": "subagent",
+     "startedBy": "agent",
+     "parent": 24,
+     "decidedBy": "structure"
+    },
+    {
+     "id": 29,
+     "start": "2026-11-06T13:51:00+00:00",
+     "end": "2026-11-06T14:12:00+00:00",
+     "source": "t3",
+     "kind": "subagent",
+     "startedBy": "agent",
+     "parent": 14,
+     "decidedBy": "structure"
+    },
+    {
+     "id": 30,
+     "start": "2026-11-06T14:17:00+00:00",
+     "end": "2026-11-06T15:22:00+00:00",
+     "source": "t3",
+     "kind": "subagent",
+     "startedBy": "agent",
+     "parent": 14,
+     "decidedBy": "structure"
+    },
+    {
+     "id": 31,
+     "start": "2026-11-06T14:29:00+00:00",
+     "end": "2026-11-06T15:43:00+00:00",
+     "source": "codex",
+     "kind": "subagent",
+     "startedBy": "agent",
+     "parent": 20,
+     "decidedBy": "structure"
+    },
+    {
+     "id": 32,
+     "start": "2026-11-06T14:31:00+00:00",
+     "end": "2026-11-06T15:03:00+00:00",
+     "source": "t3",
+     "kind": "session",
+     "startedBy": "person",
+     "decidedBy": "app-record"
+    },
+    {
+     "id": 33,
+     "start": "2026-11-06T14:35:00+00:00",
+     "end": "2026-11-06T15:53:00+00:00",
+     "source": "claude-code",
+     "kind": "session",
+     "startedBy": "person",
+     "decidedBy": "rules"
+    },
+    {
+     "id": 34,
+     "start": "2026-11-06T14:41:00+00:00",
+     "end": "2026-11-06T15:32:00+00:00",
+     "source": "codex",
+     "kind": "session",
+     "startedBy": "person",
+     "decidedBy": "rules"
+    },
+    {
+     "id": 35,
+     "start": "2026-11-06T14:48:00+00:00",
+     "end": "2026-11-06T15:42:00+00:00",
+     "source": "t3",
+     "kind": "session",
+     "startedBy": "person",
+     "decidedBy": "app-record"
+    },
+    {
+     "id": 36,
+     "start": "2026-11-06T14:54:00+00:00",
+     "end": "2026-11-06T15:29:00+00:00",
+     "source": "t3",
+     "kind": "subagent",
+     "startedBy": "agent",
+     "parent": 15,
+     "decidedBy": "structure"
+    },
+    {
+     "id": 37,
+     "start": "2026-11-06T14:56:00+00:00",
+     "end": "2026-11-06T16:43:00+00:00",
+     "source": "t3",
+     "kind": "session",
+     "startedBy": "person",
+     "decidedBy": "app-record"
+    },
+    {
+     "id": 38,
+     "start": "2026-11-06T14:59:00+00:00",
+     "end": "2026-11-06T15:43:00+00:00",
+     "source": "codex",
+     "kind": "subagent",
+     "startedBy": "agent",
+     "parent": 31,
+     "decidedBy": "structure"
+    },
+    {
+     "id": 39,
+     "start": "2026-11-06T15:00:00+00:00",
+     "end": "2026-11-06T16:23:00+00:00",
+     "source": "codex",
+     "kind": "session",
+     "startedBy": "person",
+     "decidedBy": "rules"
+    },
+    {
+     "id": 40,
+     "start": "2026-11-06T15:04:00+00:00",
+     "end": "2026-11-06T15:46:00+00:00",
+     "source": "codex",
+     "kind": "subagent",
+     "startedBy": "agent",
+     "parent": 39,
+     "decidedBy": "structure"
+    },
+    {
+     "id": 41,
+     "start": "2026-11-06T15:04:00+00:00",
+     "end": "2026-11-06T15:53:00+00:00",
+     "source": "claude-code",
+     "kind": "subagent",
+     "startedBy": "agent",
+     "parent": 27,
+     "decidedBy": "structure"
+    },
+    {
+     "id": 42,
+     "start": "2026-11-06T15:04:00+00:00",
+     "end": "2026-11-06T17:13:00+00:00",
+     "source": "codex",
+     "kind": "subagent",
+     "startedBy": "agent",
+     "parent": 39,
+     "decidedBy": "structure"
+    },
+    {
+     "id": 43,
+     "start": "2026-11-06T15:05:00+00:00",
+     "end": "2026-11-06T18:02:00+00:00",
+     "source": "codex",
+     "kind": "subagent",
+     "startedBy": "agent",
+     "parent": 39,
+     "decidedBy": "structure"
+    },
+    {
+     "id": 44,
+     "start": "2026-11-06T15:10:00+00:00",
+     "end": "2026-11-06T15:21:00+00:00",
+     "source": "codex",
+     "kind": "session",
+     "startedBy": "person",
+     "decidedBy": "rules"
+    },
+    {
+     "id": 45,
+     "start": "2026-11-06T15:10:00+00:00",
+     "end": "2026-11-06T16:23:00+00:00",
+     "source": "claude-code",
+     "kind": "session",
+     "startedBy": "person",
+     "decidedBy": "rules"
+    },
+    {
+     "id": 46,
+     "start": "2026-11-06T15:12:00+00:00",
+     "end": "2026-11-06T15:45:00+00:00",
+     "source": "codex",
+     "kind": "session",
+     "startedBy": "agent",
+     "decidedBy": "structure",
+     "parent": 37
+    },
+    {
+     "id": 47,
+     "start": "2026-11-06T15:13:00+00:00",
+     "end": "2026-11-06T15:36:00+00:00",
+     "source": "t3",
+     "kind": "session",
+     "startedBy": "person",
+     "decidedBy": "app-record"
+    },
+    {
+     "id": 48,
+     "start": "2026-11-06T15:13:00+00:00",
+     "end": "2026-11-06T17:39:00+00:00",
+     "source": "codex",
+     "kind": "subagent",
+     "startedBy": "agent",
+     "parent": 44,
+     "decidedBy": "structure"
+    },
+    {
+     "id": 49,
+     "start": "2026-11-06T15:52:00+00:00",
+     "end": "2026-11-06T18:03:00+00:00",
+     "source": "codex",
+     "kind": "subagent",
+     "startedBy": "agent",
+     "parent": 39,
+     "decidedBy": "structure"
+    },
+    {
+     "id": 50,
+     "start": "2026-11-06T15:56:00+00:00",
+     "end": "2026-11-06T18:45:00+00:00",
+     "source": "t3",
+     "kind": "session",
+     "startedBy": "person",
+     "decidedBy": "app-record"
+    },
+    {
+     "id": 51,
+     "start": "2026-11-06T16:10:00+00:00",
+     "end": "2026-11-06T17:24:00+00:00",
+     "source": "t3",
+     "kind": "session",
+     "startedBy": "person",
+     "decidedBy": "app-record"
+    },
+    {
+     "id": 52,
+     "start": "2026-11-06T16:38:00+00:00",
+     "end": "2026-11-06T17:44:00+00:00",
+     "source": "codex",
+     "kind": "session",
+     "startedBy": "person",
+     "decidedBy": "rules"
+    },
+    {
+     "id": 53,
+     "start": "2026-11-06T17:20:00+00:00",
+     "end": "2026-11-06T18:52:00+00:00",
+     "source": "claude-code",
+     "kind": "session",
+     "startedBy": "person",
+     "decidedBy": "rules"
+    },
+    {
+     "id": 54,
+     "start": "2026-11-06T17:34:00+00:00",
+     "end": "2026-11-06T17:49:00+00:00",
+     "source": "t3",
+     "kind": "session",
+     "startedBy": "unknown",
+     "decidedBy": "app-record"
+    },
+    {
+     "id": 55,
+     "start": "2026-11-06T17:34:00+00:00",
+     "end": "2026-11-06T18:12:00+00:00",
+     "source": "t3",
+     "kind": "session",
+     "startedBy": "person",
+     "decidedBy": "app-record"
+    },
+    {
+     "id": 56,
+     "start": "2026-11-06T17:35:00+00:00",
+     "end": "2026-11-06T18:58:00+00:00",
+     "source": "codex",
+     "kind": "session",
+     "startedBy": "person",
+     "decidedBy": "rules"
+    },
+    {
+     "id": 57,
+     "start": "2026-11-06T17:39:00+00:00",
+     "end": "2026-11-06T20:16:00+00:00",
+     "source": "t3",
+     "kind": "session",
+     "startedBy": "person",
+     "decidedBy": "app-record"
+    },
+    {
+     "id": 58,
+     "start": "2026-11-06T17:47:00+00:00",
+     "end": "2026-11-06T18:29:00+00:00",
+     "source": "t3",
+     "kind": "session",
+     "startedBy": "person",
+     "decidedBy": "app-record"
+    },
+    {
+     "id": 59,
+     "start": "2026-11-06T18:14:00+00:00",
+     "end": "2026-11-06T18:47:00+00:00",
+     "source": "t3",
+     "kind": "subagent",
+     "startedBy": "agent",
+     "parent": 57,
+     "decidedBy": "structure"
+    },
+    {
+     "id": 60,
+     "start": "2026-11-06T18:17:00+00:00",
+     "end": "2026-11-06T18:46:00+00:00",
+     "source": "codex",
+     "kind": "session",
+     "startedBy": "person",
+     "decidedBy": "rules"
+    },
+    {
+     "id": 61,
+     "start": "2026-11-06T18:48:00+00:00",
+     "end": "2026-11-06T19:16:00+00:00",
+     "source": "codex",
+     "kind": "session",
+     "startedBy": "person",
+     "decidedBy": "rules"
+    },
+    {
+     "id": 62,
+     "start": "2026-11-06T18:53:00+00:00",
+     "end": "2026-11-06T19:05:00+00:00",
+     "source": "codex",
+     "kind": "session",
+     "startedBy": "person",
+     "decidedBy": "rules"
+    },
+    {
+     "id": 63,
+     "start": "2026-11-06T18:57:00+00:00",
+     "end": "2026-11-06T19:27:00+00:00",
+     "source": "codex",
+     "kind": "session",
+     "startedBy": "unknown",
+     "decidedBy": "rules"
+    },
+    {
+     "id": 64,
+     "start": "2026-11-06T19:11:00+00:00",
+     "end": "2026-11-06T20:55:00+00:00",
+     "source": "t3",
+     "kind": "subagent",
+     "startedBy": "agent",
+     "parent": 57,
+     "decidedBy": "structure"
+    },
+    {
+     "id": 65,
+     "start": "2026-11-06T19:12:00+00:00",
+     "end": "2026-11-06T20:38:00+00:00",
+     "source": "t3",
+     "kind": "session",
+     "startedBy": "person",
+     "decidedBy": "app-record"
+    },
+    {
+     "id": 66,
+     "start": "2026-11-06T19:32:00+00:00",
+     "end": "2026-11-06T19:43:00+00:00",
+     "source": "t3",
+     "kind": "session",
+     "startedBy": "unknown",
+     "decidedBy": "app-record"
+    },
+    {
+     "id": 67,
+     "start": "2026-11-06T19:34:00+00:00",
+     "end": "2026-11-06T20:20:00+00:00",
+     "source": "claude-code",
+     "kind": "session",
+     "startedBy": "person",
+     "decidedBy": "rules"
+    },
+    {
+     "id": 68,
+     "start": "2026-11-06T19:52:00+00:00",
+     "end": "2026-11-06T21:46:00+00:00",
+     "source": "t3",
+     "kind": "session",
+     "startedBy": "person",
+     "decidedBy": "app-record"
+    },
+    {
+     "id": 69,
+     "start": "2026-11-06T20:06:00+00:00",
+     "end": "2026-11-06T20:16:00+00:00",
+     "source": "claude-code",
+     "kind": "session",
+     "startedBy": "agent",
+     "decidedBy": "structure",
+     "parent": 68
+    },
+    {
+     "id": 70,
+     "start": "2026-11-06T20:51:00+00:00",
+     "end": "2026-11-06T23:59:00+00:00",
+     "source": "t3",
+     "kind": "subagent",
+     "startedBy": "agent",
+     "parent": 68,
+     "decidedBy": "structure"
+    },
+    {
+     "id": 71,
+     "start": "2026-11-06T21:33:00+00:00",
+     "end": "2026-11-06T21:51:00+00:00",
+     "source": "codex",
+     "kind": "session",
+     "startedBy": "person",
+     "decidedBy": "rules"
+    },
+    {
+     "id": 72,
+     "start": "2026-11-06T21:35:00+00:00",
+     "end": "2026-11-06T22:57:00+00:00",
+     "source": "t3",
+     "kind": "session",
+     "startedBy": "person",
+     "decidedBy": "app-record"
+    },
+    {
+     "id": 73,
+     "start": "2026-11-06T21:47:00+00:00",
+     "end": "2026-11-06T22:49:00+00:00",
+     "source": "claude-code",
+     "kind": "session",
+     "startedBy": "person",
+     "decidedBy": "rules"
+    },
+    {
+     "id": 74,
+     "start": "2026-11-06T21:48:00+00:00",
+     "end": "2026-11-06T21:57:00+00:00",
+     "source": "claude-code",
+     "kind": "session",
+     "startedBy": "agent",
+     "decidedBy": "rules"
+    }
+   ]
+  }
+ },
+ "voices": {
+  "person": 1731,
+  "agent": 257,
+  "uncertain": 150,
+  "appRecordShare": 0.18
+ },
+ "projects": [
+  {
+   "label": "lantern-field",
+   "sessions": 147,
+   "prompts": 2895,
+   "minutes": 7700,
+   "minutesAlone": 4087,
+   "firstActivity": "2026-06-24",
+   "lastActivity": "2026-11-21"
+  },
+  {
+   "label": "quartz-basalt",
+   "sessions": 79,
+   "prompts": 1552,
+   "minutes": 3973,
+   "minutesAlone": 2037,
+   "firstActivity": "2026-02-09",
+   "lastActivity": "2026-11-20"
+  },
+  {
+   "label": "basalt-cinder",
+   "sessions": 42,
+   "prompts": 831,
+   "minutes": 2442,
+   "minutesAlone": 1404,
+   "firstActivity": "2026-06-05",
+   "lastActivity": "2026-11-18"
+  },
+  {
+   "label": "ember-ember",
+   "sessions": 35,
+   "prompts": 680,
+   "minutes": 2001,
+   "minutesAlone": 1152,
+   "firstActivity": "2026-04-10",
+   "lastActivity": "2026-11-17"
+  },
+  {
+   "label": "lantern-atlas",
+   "sessions": 55,
+   "prompts": 1077,
+   "minutes": 2332,
+   "minutesAlone": 988,
+   "firstActivity": "2026-07-05",
+   "lastActivity": "2026-11-18"
+  },
+  {
+   "label": "meadow-cinder",
+   "sessions": 29,
+   "prompts": 577,
+   "minutes": 1620,
+   "minutesAlone": 900,
+   "firstActivity": "2026-04-06",
+   "lastActivity": "2026-11-21"
+  },
+  {
+   "label": "vector-meadow",
+   "sessions": 25,
+   "prompts": 503,
+   "minutes": 1341,
+   "minutesAlone": 714,
+   "firstActivity": "2026-05-30",
+   "lastActivity": "2026-11-17"
+  }
+ ],
+ "shipping": {
+  "commitsByAgents": 2379,
+  "pullRequestsOpened": 153,
+  "testRuns": 5352,
+  "filesEdited": 9731
+ },
+ "archetype": {
+  "id": "foreman",
+  "evidence": [
+   {
+    "label": "Most at once",
+    "value": "21"
+   },
+   {
+    "label": "At once on a typical day",
+    "value": "5"
+   }
+  ],
+  "scores": [
+   {
+    "id": "foreman",
+    "score": 1
+   },
+   {
+    "id": "polyglot",
+    "score": 1
+   },
+   {
+    "id": "marathoner",
+    "score": 0.72
+   },
+   {
+    "id": "delegator",
+    "score": 0.61
+   },
+   {
+    "id": "free-rein",
+    "score": 0.597
+   },
+   {
+    "id": "night-shift",
+    "score": 0.524
+   },
+   {
+    "id": "sprinter",
+    "score": 0.4
+   },
+   {
+    "id": "hawk",
+    "score": 0.176
+   }
+  ]
+ },
+ "timeline": {
+  "months": [
+   {
+    "month": "2026-01",
+    "all": {
+     "agentMinutes": 0,
+     "presentMinutes": 0,
+     "longestRunMinutes": 0,
+     "longestRunStartedAt": null,
+     "maxParallel": 0,
+     "activeDays": 19
+    },
+    "sources": {
+     "claude-code": {
+      "agentMinutes": 0,
+      "presentMinutes": 0,
+      "longestRunMinutes": 0,
+      "longestRunStartedAt": null,
+      "maxParallel": 0,
+      "activeDays": 19
+     },
+     "codex": {
+      "agentMinutes": 0,
+      "presentMinutes": 0,
+      "longestRunMinutes": 0,
+      "longestRunStartedAt": null,
+      "maxParallel": 0,
+      "activeDays": 0
+     },
+     "t3": {
+      "agentMinutes": 0,
+      "presentMinutes": 0,
+      "longestRunMinutes": 0,
+      "longestRunStartedAt": null,
+      "maxParallel": 0,
+      "activeDays": 0
+     }
+    }
+   },
+   {
+    "month": "2026-02",
+    "all": {
+     "agentMinutes": 0,
+     "presentMinutes": 0,
+     "longestRunMinutes": 0,
+     "longestRunStartedAt": null,
+     "maxParallel": 0,
+     "activeDays": 24
+    },
+    "sources": {
+     "claude-code": {
+      "agentMinutes": 0,
+      "presentMinutes": 0,
+      "longestRunMinutes": 0,
+      "longestRunStartedAt": null,
+      "maxParallel": 0,
+      "activeDays": 24
+     },
+     "codex": {
+      "agentMinutes": 0,
+      "presentMinutes": 0,
+      "longestRunMinutes": 0,
+      "longestRunStartedAt": null,
+      "maxParallel": 0,
+      "activeDays": 0
+     },
+     "t3": {
+      "agentMinutes": 0,
+      "presentMinutes": 0,
+      "longestRunMinutes": 0,
+      "longestRunStartedAt": null,
+      "maxParallel": 0,
+      "activeDays": 0
+     }
+    }
+   },
+   {
+    "month": "2026-03",
+    "all": {
+     "agentMinutes": 0,
+     "presentMinutes": 0,
+     "longestRunMinutes": 0,
+     "longestRunStartedAt": null,
+     "maxParallel": 0,
+     "activeDays": 25
+    },
+    "sources": {
+     "claude-code": {
+      "agentMinutes": 0,
+      "presentMinutes": 0,
+      "longestRunMinutes": 0,
+      "longestRunStartedAt": null,
+      "maxParallel": 0,
+      "activeDays": 25
+     },
+     "codex": {
+      "agentMinutes": 0,
+      "presentMinutes": 0,
+      "longestRunMinutes": 0,
+      "longestRunStartedAt": null,
+      "maxParallel": 0,
+      "activeDays": 0
+     },
+     "t3": {
+      "agentMinutes": 0,
+      "presentMinutes": 0,
+      "longestRunMinutes": 0,
+      "longestRunStartedAt": null,
+      "maxParallel": 0,
+      "activeDays": 0
+     }
+    }
+   },
+   {
+    "month": "2026-04",
+    "all": {
+     "agentMinutes": 0,
+     "presentMinutes": 0,
+     "longestRunMinutes": 0,
+     "longestRunStartedAt": null,
+     "maxParallel": 0,
+     "activeDays": 24
+    },
+    "sources": {
+     "claude-code": {
+      "agentMinutes": 0,
+      "presentMinutes": 0,
+      "longestRunMinutes": 0,
+      "longestRunStartedAt": null,
+      "maxParallel": 0,
+      "activeDays": 24
+     },
+     "codex": {
+      "agentMinutes": 0,
+      "presentMinutes": 0,
+      "longestRunMinutes": 0,
+      "longestRunStartedAt": null,
+      "maxParallel": 0,
+      "activeDays": 0
+     },
+     "t3": {
+      "agentMinutes": 0,
+      "presentMinutes": 0,
+      "longestRunMinutes": 0,
+      "longestRunStartedAt": null,
+      "maxParallel": 0,
+      "activeDays": 0
+     }
+    }
+   },
+   {
+    "month": "2026-05",
+    "all": {
+     "agentMinutes": 0,
+     "presentMinutes": 0,
+     "longestRunMinutes": 0,
+     "longestRunStartedAt": null,
+     "maxParallel": 0,
+     "activeDays": 25
+    },
+    "sources": {
+     "claude-code": {
+      "agentMinutes": 0,
+      "presentMinutes": 0,
+      "longestRunMinutes": 0,
+      "longestRunStartedAt": null,
+      "maxParallel": 0,
+      "activeDays": 25
+     },
+     "codex": {
+      "agentMinutes": 0,
+      "presentMinutes": 0,
+      "longestRunMinutes": 0,
+      "longestRunStartedAt": null,
+      "maxParallel": 0,
+      "activeDays": 0
+     },
+     "t3": {
+      "agentMinutes": 0,
+      "presentMinutes": 0,
+      "longestRunMinutes": 0,
+      "longestRunStartedAt": null,
+      "maxParallel": 0,
+      "activeDays": 0
+     }
+    }
+   },
+   {
+    "month": "2026-06",
+    "all": {
+     "agentMinutes": 0,
+     "presentMinutes": 0,
+     "longestRunMinutes": 0,
+     "longestRunStartedAt": null,
+     "maxParallel": 0,
+     "activeDays": 25
+    },
+    "sources": {
+     "claude-code": {
+      "agentMinutes": 0,
+      "presentMinutes": 0,
+      "longestRunMinutes": 0,
+      "longestRunStartedAt": null,
+      "maxParallel": 0,
+      "activeDays": 25
+     },
+     "codex": {
+      "agentMinutes": 0,
+      "presentMinutes": 0,
+      "longestRunMinutes": 0,
+      "longestRunStartedAt": null,
+      "maxParallel": 0,
+      "activeDays": 0
+     },
+     "t3": {
+      "agentMinutes": 0,
+      "presentMinutes": 0,
+      "longestRunMinutes": 0,
+      "longestRunStartedAt": null,
+      "maxParallel": 0,
+      "activeDays": 0
+     }
+    }
+   },
+   {
+    "month": "2026-07",
+    "all": {
+     "agentMinutes": 0,
+     "presentMinutes": 0,
+     "longestRunMinutes": 0,
+     "longestRunStartedAt": null,
+     "maxParallel": 0,
+     "activeDays": 23
+    },
+    "sources": {
+     "claude-code": {
+      "agentMinutes": 0,
+      "presentMinutes": 0,
+      "longestRunMinutes": 0,
+      "longestRunStartedAt": null,
+      "maxParallel": 0,
+      "activeDays": 23
+     },
+     "codex": {
+      "agentMinutes": 0,
+      "presentMinutes": 0,
+      "longestRunMinutes": 0,
+      "longestRunStartedAt": null,
+      "maxParallel": 0,
+      "activeDays": 0
+     },
+     "t3": {
+      "agentMinutes": 0,
+      "presentMinutes": 0,
+      "longestRunMinutes": 0,
+      "longestRunStartedAt": null,
+      "maxParallel": 0,
+      "activeDays": 0
+     }
+    }
+   },
+   {
+    "month": "2026-08",
+    "all": {
+     "agentMinutes": 0,
+     "presentMinutes": 0,
+     "longestRunMinutes": 0,
+     "longestRunStartedAt": null,
+     "maxParallel": 0,
+     "activeDays": 25
+    },
+    "sources": {
+     "claude-code": {
+      "agentMinutes": 0,
+      "presentMinutes": 0,
+      "longestRunMinutes": 0,
+      "longestRunStartedAt": null,
+      "maxParallel": 0,
+      "activeDays": 25
+     },
+     "codex": {
+      "agentMinutes": 0,
+      "presentMinutes": 0,
+      "longestRunMinutes": 0,
+      "longestRunStartedAt": null,
+      "maxParallel": 0,
+      "activeDays": 0
+     },
+     "t3": {
+      "agentMinutes": 0,
+      "presentMinutes": 0,
+      "longestRunMinutes": 0,
+      "longestRunStartedAt": null,
+      "maxParallel": 0,
+      "activeDays": 0
+     }
+    }
+   },
+   {
+    "month": "2026-09",
+    "all": {
+     "agentMinutes": 0,
+     "presentMinutes": 0,
+     "longestRunMinutes": 0,
+     "longestRunStartedAt": null,
+     "maxParallel": 0,
+     "activeDays": 23
+    },
+    "sources": {
+     "claude-code": {
+      "agentMinutes": 0,
+      "presentMinutes": 0,
+      "longestRunMinutes": 0,
+      "longestRunStartedAt": null,
+      "maxParallel": 0,
+      "activeDays": 23
+     },
+     "codex": {
+      "agentMinutes": 0,
+      "presentMinutes": 0,
+      "longestRunMinutes": 0,
+      "longestRunStartedAt": null,
+      "maxParallel": 0,
+      "activeDays": 0
+     },
+     "t3": {
+      "agentMinutes": 0,
+      "presentMinutes": 0,
+      "longestRunMinutes": 0,
+      "longestRunStartedAt": null,
+      "maxParallel": 0,
+      "activeDays": 0
+     }
+    }
+   },
+   {
+    "month": "2026-10",
+    "all": {
+     "agentMinutes": 28025,
+     "presentMinutes": 3954,
+     "longestRunMinutes": 132,
+     "longestRunStartedAt": "2026-10-25T09:00:00+00:00",
+     "maxParallel": 13,
+     "activeDays": 27
+    },
+    "sources": {
+     "claude-code": {
+      "agentMinutes": 11733,
+      "presentMinutes": 1684,
+      "longestRunMinutes": 123,
+      "longestRunStartedAt": "2026-10-25T09:00:00+00:00",
+      "maxParallel": 8,
+      "activeDays": 27
+     },
+     "codex": {
+      "agentMinutes": 13976,
+      "presentMinutes": 1932,
+      "longestRunMinutes": 119,
+      "longestRunStartedAt": "2026-10-25T09:00:00+00:00",
+      "maxParallel": 8,
+      "activeDays": 20
+     },
+     "t3": {
+      "agentMinutes": 2316,
+      "presentMinutes": 338,
+      "longestRunMinutes": 132,
+      "longestRunStartedAt": "2026-10-28T09:00:00+00:00",
+      "maxParallel": 2,
+      "activeDays": 11
+     }
+    }
+   },
+   {
+    "month": "2026-11",
+    "all": {
+     "agentMinutes": 44766,
+     "presentMinutes": 6173,
+     "longestRunMinutes": 278,
+     "longestRunStartedAt": "2026-11-09T21:34:00+00:00",
+     "maxParallel": 21,
+     "activeDays": 17
+    },
+    "sources": {
+     "claude-code": {
+      "agentMinutes": 27754,
+      "presentMinutes": 3828,
+      "longestRunMinutes": 278,
+      "longestRunStartedAt": "2026-11-09T21:34:00+00:00",
+      "maxParallel": 13,
+      "activeDays": 17
+     },
+     "codex": {
+      "agentMinutes": 13429,
+      "presentMinutes": 1853,
+      "longestRunMinutes": 192,
+      "longestRunStartedAt": "2026-11-10T09:00:00+00:00",
+      "maxParallel": 6,
+      "activeDays": 17
+     },
+     "t3": {
+      "agentMinutes": 3583,
+      "presentMinutes": 492,
+      "longestRunMinutes": 100,
+      "longestRunStartedAt": "2026-11-07T09:00:00+00:00",
+      "maxParallel": 2,
+      "activeDays": 17
+     }
+    }
+   }
+  ],
+  "generations": [
+   {
+    "family": "gemini",
+    "version": "3.5",
+    "label": "Gemini 3.5",
+    "firstUsed": "2026-10-31",
+    "sessions": 49
+   }
+  ]
+ }
+}

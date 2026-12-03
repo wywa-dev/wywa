@@ -1,0 +1,26 @@
+{
+  "name": "wywo-story",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 5311 --strictPort",
+    "build": "vite build",
+    "check": "bun scripts/check.ts --headless",
+    "quick": "bun scripts/quick-check.ts",
+    "test": "bun test test",
+    "marks": "bun scripts/marks.ts --set",
+    "contact": "bun scripts/contact.ts",
+    "determinism": "bun scripts/determinism.ts",
+    "measure": "bun scripts/measure.ts",
+    "controls": "bun scripts/controls.ts",
+    "shots": "bun scripts/shots.ts"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.5",
+    "playwright": "^1.65.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.8",
+    "vite-plugin-singlefile": "^2.3.4"
+  }
+}

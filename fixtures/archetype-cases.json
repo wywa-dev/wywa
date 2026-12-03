@@ -1,0 +1,1396 @@
+[
+  {
+    "archetype": {
+      "evidence": [
+        {
+          "label": "Prompts",
+          "value": "0"
+        },
+        {
+          "label": "Active days",
+          "value": "0"
+        }
+      ],
+      "id": "open-sky",
+      "scores": [
+        {
+          "id": "foreman",
+          "score": 0.0
+        },
+        {
+          "id": "night-shift",
+          "score": 0.0
+        },
+        {
+          "id": "free-rein",
+          "score": 0.0
+        },
+        {
+          "id": "hawk",
+          "score": 0.0
+        },
+        {
+          "id": "delegator",
+          "score": 0.0
+        },
+        {
+          "id": "marathoner",
+          "score": 0.0
+        },
+        {
+          "id": "sprinter",
+          "score": 0.0
+        },
+        {
+          "id": "polyglot",
+          "score": 0.0
+        }
+      ]
+    },
+    "features": {
+      "activeDays": 0,
+      "activeWorkDays": 0,
+      "agentStarted": 0,
+      "deepest": 1,
+      "families": [],
+      "interruptions": 0,
+      "longestRunMinutes": 0,
+      "medianParallel": 0.0,
+      "medianRunMinutes": 0.0,
+      "minutes": 0,
+      "minutesAlone": 0,
+      "minutesAloneOvernight": 0,
+      "peakParallel": 0,
+      "prompts": 0,
+      "promptsWithSession": 0,
+      "promptsWithoutSession": 0,
+      "runs": 0,
+      "sessions": 0,
+      "sourcesInUse": 0
+    },
+    "name": "an empty year"
+  },
+  {
+    "archetype": {
+      "evidence": [
+        {
+          "label": "Prompts",
+          "value": "6,064"
+        },
+        {
+          "label": "Active days",
+          "value": "212"
+        },
+        {
+          "label": "Agent records",
+          "value": "gone"
+        }
+      ],
+      "id": "open-sky",
+      "scores": [
+        {
+          "id": "foreman",
+          "score": 0.0
+        },
+        {
+          "id": "night-shift",
+          "score": 0.0
+        },
+        {
+          "id": "free-rein",
+          "score": 0.0
+        },
+        {
+          "id": "hawk",
+          "score": 0.0
+        },
+        {
+          "id": "delegator",
+          "score": 0.0
+        },
+        {
+          "id": "marathoner",
+          "score": 0.0
+        },
+        {
+          "id": "sprinter",
+          "score": 0.0
+        },
+        {
+          "id": "polyglot",
+          "score": 0.0
+        }
+      ]
+    },
+    "features": {
+      "activeDays": 212,
+      "activeWorkDays": 0,
+      "agentStarted": 0,
+      "deepest": 1,
+      "families": [],
+      "interruptions": 0,
+      "longestRunMinutes": 0,
+      "medianParallel": 0.0,
+      "medianRunMinutes": 0.0,
+      "minutes": 0,
+      "minutesAlone": 0,
+      "minutesAloneOvernight": 0,
+      "peakParallel": 0,
+      "prompts": 6064,
+      "promptsWithSession": 0,
+      "promptsWithoutSession": 6064,
+      "runs": 0,
+      "sessions": 0,
+      "sourcesInUse": 0
+    },
+    "name": "prompts kept, transcripts gone"
+  },
+  {
+    "archetype": {
+      "evidence": [
+        {
+          "label": "Prompts",
+          "value": "40"
+        },
+        {
+          "label": "Active days",
+          "value": "3"
+        }
+      ],
+      "id": "open-sky",
+      "scores": [
+        {
+          "id": "polyglot",
+          "score": 1.0
+        },
+        {
+          "id": "free-rein",
+          "score": 0.098
+        },
+        {
+          "id": "sprinter",
+          "score": 0.06
+        },
+        {
+          "id": "hawk",
+          "score": 0.05
+        },
+        {
+          "id": "foreman",
+          "score": 0.0
+        },
+        {
+          "id": "night-shift",
+          "score": 0.0
+        },
+        {
+          "id": "delegator",
+          "score": 0.0
+        },
+        {
+          "id": "marathoner",
+          "score": 0.0
+        }
+      ]
+    },
+    "features": {
+      "activeDays": 3,
+      "activeWorkDays": 10,
+      "agentStarted": 0,
+      "deepest": 1,
+      "families": [
+        "claude",
+        "gemini",
+        "gpt"
+      ],
+      "interruptions": 1,
+      "longestRunMinutes": 10,
+      "medianParallel": 1.0,
+      "medianRunMinutes": 3.0,
+      "minutes": 0,
+      "minutesAlone": 100,
+      "minutesAloneOvernight": 0,
+      "peakParallel": 1,
+      "prompts": 40,
+      "promptsWithSession": 100,
+      "promptsWithoutSession": 0,
+      "runs": 30,
+      "sessions": 20,
+      "sourcesInUse": 2
+    },
+    "name": "no agent minutes, whatever scores"
+  },
+  {
+    "archetype": {
+      "evidence": [
+        {
+          "label": "Prompts",
+          "value": "12"
+        },
+        {
+          "label": "Active days",
+          "value": "2"
+        }
+      ],
+      "id": "open-sky",
+      "scores": [
+        {
+          "id": "foreman",
+          "score": 0.111
+        },
+        {
+          "id": "sprinter",
+          "score": 0.055
+        },
+        {
+          "id": "free-rein",
+          "score": 0.03
+        },
+        {
+          "id": "night-shift",
+          "score": 0.0
+        },
+        {
+          "id": "hawk",
+          "score": 0.0
+        },
+        {
+          "id": "delegator",
+          "score": 0.0
+        },
+        {
+          "id": "marathoner",
+          "score": 0.0
+        },
+        {
+          "id": "polyglot",
+          "score": 0.0
+        }
+      ]
+    },
+    "features": {
+      "activeDays": 2,
+      "activeWorkDays": 2,
+      "agentStarted": 0,
+      "deepest": 1,
+      "families": [
+        "claude"
+      ],
+      "interruptions": 0,
+      "longestRunMinutes": 9,
+      "medianParallel": 1.0,
+      "medianRunMinutes": 4.0,
+      "minutes": 90,
+      "minutesAlone": 20,
+      "minutesAloneOvernight": 0,
+      "peakParallel": 3,
+      "prompts": 12,
+      "promptsWithSession": 12,
+      "promptsWithoutSession": 0,
+      "runs": 6,
+      "sessions": 4,
+      "sourcesInUse": 1
+    },
+    "name": "a light year below the floor"
+  },
+  {
+    "archetype": {
+      "evidence": [
+        {
+          "label": "Most at once",
+          "value": "4"
+        },
+        {
+          "label": "At once on a typical day",
+          "value": "1"
+        }
+      ],
+      "id": "foreman",
+      "scores": [
+        {
+          "id": "foreman",
+          "score": 0.167
+        },
+        {
+          "id": "sprinter",
+          "score": 0.055
+        },
+        {
+          "id": "free-rein",
+          "score": 0.03
+        },
+        {
+          "id": "night-shift",
+          "score": 0.0
+        },
+        {
+          "id": "hawk",
+          "score": 0.0
+        },
+        {
+          "id": "delegator",
+          "score": 0.0
+        },
+        {
+          "id": "marathoner",
+          "score": 0.0
+        },
+        {
+          "id": "polyglot",
+          "score": 0.0
+        }
+      ]
+    },
+    "features": {
+      "activeDays": 2,
+      "activeWorkDays": 2,
+      "agentStarted": 0,
+      "deepest": 1,
+      "families": [
+        "claude"
+      ],
+      "interruptions": 0,
+      "longestRunMinutes": 9,
+      "medianParallel": 1.0,
+      "medianRunMinutes": 4.0,
+      "minutes": 90,
+      "minutesAlone": 20,
+      "minutesAloneOvernight": 0,
+      "peakParallel": 4,
+      "prompts": 12,
+      "promptsWithSession": 12,
+      "promptsWithoutSession": 0,
+      "runs": 6,
+      "sessions": 4,
+      "sourcesInUse": 1
+    },
+    "name": "a light year at the floor"
+  },
+  {
+    "archetype": {
+      "evidence": [
+        {
+          "label": "Most at once",
+          "value": "14"
+        },
+        {
+          "label": "At once on a typical day",
+          "value": "6"
+        }
+      ],
+      "id": "foreman",
+      "scores": [
+        {
+          "id": "foreman",
+          "score": 1.0
+        },
+        {
+          "id": "free-rein",
+          "score": 0.098
+        },
+        {
+          "id": "sprinter",
+          "score": 0.06
+        },
+        {
+          "id": "hawk",
+          "score": 0.05
+        },
+        {
+          "id": "night-shift",
+          "score": 0.0
+        },
+        {
+          "id": "delegator",
+          "score": 0.0
+        },
+        {
+          "id": "marathoner",
+          "score": 0.0
+        },
+        {
+          "id": "polyglot",
+          "score": 0.0
+        }
+      ]
+    },
+    "features": {
+      "activeDays": 10,
+      "activeWorkDays": 10,
+      "agentStarted": 0,
+      "deepest": 1,
+      "families": [
+        "claude"
+      ],
+      "interruptions": 1,
+      "longestRunMinutes": 10,
+      "medianParallel": 6.0,
+      "medianRunMinutes": 3.0,
+      "minutes": 500,
+      "minutesAlone": 100,
+      "minutesAloneOvernight": 0,
+      "peakParallel": 14,
+      "prompts": 100,
+      "promptsWithSession": 100,
+      "promptsWithoutSession": 0,
+      "runs": 30,
+      "sessions": 20,
+      "sourcesInUse": 1
+    },
+    "name": "the Conductor"
+  },
+  {
+    "archetype": {
+      "evidence": [
+        {
+          "label": "Alone time overnight",
+          "value": "45%"
+        },
+        {
+          "label": "Overnight hours alone",
+          "value": "15 h"
+        }
+      ],
+      "id": "night-shift",
+      "scores": [
+        {
+          "id": "night-shift",
+          "score": 1.0
+        },
+        {
+          "id": "free-rein",
+          "score": 0.098
+        },
+        {
+          "id": "sprinter",
+          "score": 0.06
+        },
+        {
+          "id": "hawk",
+          "score": 0.05
+        },
+        {
+          "id": "foreman",
+          "score": 0.0
+        },
+        {
+          "id": "delegator",
+          "score": 0.0
+        },
+        {
+          "id": "marathoner",
+          "score": 0.0
+        },
+        {
+          "id": "polyglot",
+          "score": 0.0
+        }
+      ]
+    },
+    "features": {
+      "activeDays": 10,
+      "activeWorkDays": 10,
+      "agentStarted": 0,
+      "deepest": 1,
+      "families": [
+        "claude"
+      ],
+      "interruptions": 1,
+      "longestRunMinutes": 10,
+      "medianParallel": 1.0,
+      "medianRunMinutes": 3.0,
+      "minutes": 500,
+      "minutesAlone": 2000,
+      "minutesAloneOvernight": 900,
+      "peakParallel": 1,
+      "prompts": 100,
+      "promptsWithSession": 100,
+      "promptsWithoutSession": 0,
+      "runs": 30,
+      "sessions": 20,
+      "sourcesInUse": 1
+    },
+    "name": "the Night Shift"
+  },
+  {
+    "archetype": {
+      "evidence": [
+        {
+          "label": "Longest run",
+          "value": "3 h 20 min"
+        },
+        {
+          "label": "Prompts stopped mid-turn",
+          "value": "0%"
+        }
+      ],
+      "id": "free-rein",
+      "scores": [
+        {
+          "id": "free-rein",
+          "score": 1.0
+        },
+        {
+          "id": "marathoner",
+          "score": 0.833
+        },
+        {
+          "id": "foreman",
+          "score": 0.0
+        },
+        {
+          "id": "night-shift",
+          "score": 0.0
+        },
+        {
+          "id": "hawk",
+          "score": 0.0
+        },
+        {
+          "id": "delegator",
+          "score": 0.0
+        },
+        {
+          "id": "sprinter",
+          "score": 0.0
+        },
+        {
+          "id": "polyglot",
+          "score": 0.0
+        }
+      ]
+    },
+    "features": {
+      "activeDays": 10,
+      "activeWorkDays": 10,
+      "agentStarted": 0,
+      "deepest": 1,
+      "families": [
+        "claude"
+      ],
+      "interruptions": 0,
+      "longestRunMinutes": 200,
+      "medianParallel": 1.0,
+      "medianRunMinutes": 25.0,
+      "minutes": 500,
+      "minutesAlone": 100,
+      "minutesAloneOvernight": 0,
+      "peakParallel": 1,
+      "prompts": 100,
+      "promptsWithSession": 100,
+      "promptsWithoutSession": 0,
+      "runs": 30,
+      "sessions": 20,
+      "sourcesInUse": 1
+    },
+    "name": "the Long Leash"
+  },
+  {
+    "archetype": {
+      "evidence": [
+        {
+          "label": "Prompts stopped mid-turn",
+          "value": "15%"
+        },
+        {
+          "label": "Interruptions",
+          "value": "15"
+        }
+      ],
+      "id": "hawk",
+      "scores": [
+        {
+          "id": "hawk",
+          "score": 0.75
+        },
+        {
+          "id": "sprinter",
+          "score": 0.06
+        },
+        {
+          "id": "free-rein",
+          "score": 0.026
+        },
+        {
+          "id": "foreman",
+          "score": 0.0
+        },
+        {
+          "id": "night-shift",
+          "score": 0.0
+        },
+        {
+          "id": "delegator",
+          "score": 0.0
+        },
+        {
+          "id": "marathoner",
+          "score": 0.0
+        },
+        {
+          "id": "polyglot",
+          "score": 0.0
+        }
+      ]
+    },
+    "features": {
+      "activeDays": 10,
+      "activeWorkDays": 10,
+      "agentStarted": 0,
+      "deepest": 1,
+      "families": [
+        "claude"
+      ],
+      "interruptions": 15,
+      "longestRunMinutes": 10,
+      "medianParallel": 1.0,
+      "medianRunMinutes": 3.0,
+      "minutes": 500,
+      "minutesAlone": 100,
+      "minutesAloneOvernight": 0,
+      "peakParallel": 1,
+      "prompts": 100,
+      "promptsWithSession": 100,
+      "promptsWithoutSession": 0,
+      "runs": 30,
+      "sessions": 20,
+      "sourcesInUse": 1
+    },
+    "name": "the Hawk"
+  },
+  {
+    "archetype": {
+      "evidence": [
+        {
+          "label": "Whole sessions agents started",
+          "value": "75%"
+        },
+        {
+          "label": "Deepest chain",
+          "value": "4"
+        }
+      ],
+      "id": "delegator",
+      "scores": [
+        {
+          "id": "delegator",
+          "score": 1.0
+        },
+        {
+          "id": "free-rein",
+          "score": 0.098
+        },
+        {
+          "id": "sprinter",
+          "score": 0.06
+        },
+        {
+          "id": "hawk",
+          "score": 0.05
+        },
+        {
+          "id": "foreman",
+          "score": 0.0
+        },
+        {
+          "id": "night-shift",
+          "score": 0.0
+        },
+        {
+          "id": "marathoner",
+          "score": 0.0
+        },
+        {
+          "id": "polyglot",
+          "score": 0.0
+        }
+      ]
+    },
+    "features": {
+      "activeDays": 10,
+      "activeWorkDays": 10,
+      "agentStarted": 15,
+      "deepest": 4,
+      "families": [
+        "claude"
+      ],
+      "interruptions": 1,
+      "longestRunMinutes": 10,
+      "medianParallel": 1.0,
+      "medianRunMinutes": 3.0,
+      "minutes": 500,
+      "minutesAlone": 100,
+      "minutesAloneOvernight": 0,
+      "peakParallel": 1,
+      "prompts": 100,
+      "promptsWithSession": 100,
+      "promptsWithoutSession": 0,
+      "runs": 30,
+      "sessions": 20,
+      "sourcesInUse": 1
+    },
+    "name": "the Dispatcher"
+  },
+  {
+    "archetype": {
+      "evidence": [
+        {
+          "label": "Longest run",
+          "value": "6 h 40 min"
+        },
+        {
+          "label": "Typical run",
+          "value": "40 min"
+        }
+      ],
+      "id": "marathoner",
+      "scores": [
+        {
+          "id": "marathoner",
+          "score": 1.0
+        },
+        {
+          "id": "free-rein",
+          "score": 0.5
+        },
+        {
+          "id": "hawk",
+          "score": 0.5
+        },
+        {
+          "id": "foreman",
+          "score": 0.0
+        },
+        {
+          "id": "night-shift",
+          "score": 0.0
+        },
+        {
+          "id": "delegator",
+          "score": 0.0
+        },
+        {
+          "id": "sprinter",
+          "score": 0.0
+        },
+        {
+          "id": "polyglot",
+          "score": 0.0
+        }
+      ]
+    },
+    "features": {
+      "activeDays": 10,
+      "activeWorkDays": 10,
+      "agentStarted": 0,
+      "deepest": 1,
+      "families": [
+        "claude"
+      ],
+      "interruptions": 10,
+      "longestRunMinutes": 400,
+      "medianParallel": 1.0,
+      "medianRunMinutes": 40.0,
+      "minutes": 500,
+      "minutesAlone": 100,
+      "minutesAloneOvernight": 0,
+      "peakParallel": 1,
+      "prompts": 100,
+      "promptsWithSession": 100,
+      "promptsWithoutSession": 0,
+      "runs": 30,
+      "sessions": 20,
+      "sourcesInUse": 1
+    },
+    "name": "the Long Haul"
+  },
+  {
+    "archetype": {
+      "evidence": [
+        {
+          "label": "Runs a day",
+          "value": "90"
+        },
+        {
+          "label": "Typical run",
+          "value": "under a minute"
+        }
+      ],
+      "id": "sprinter",
+      "scores": [
+        {
+          "id": "sprinter",
+          "score": 0.98
+        },
+        {
+          "id": "hawk",
+          "score": 0.05
+        },
+        {
+          "id": "free-rein",
+          "score": 0.034
+        },
+        {
+          "id": "foreman",
+          "score": 0.0
+        },
+        {
+          "id": "night-shift",
+          "score": 0.0
+        },
+        {
+          "id": "delegator",
+          "score": 0.0
+        },
+        {
+          "id": "marathoner",
+          "score": 0.0
+        },
+        {
+          "id": "polyglot",
+          "score": 0.0
+        }
+      ]
+    },
+    "features": {
+      "activeDays": 10,
+      "activeWorkDays": 10,
+      "agentStarted": 0,
+      "deepest": 1,
+      "families": [
+        "claude"
+      ],
+      "interruptions": 1,
+      "longestRunMinutes": 10,
+      "medianParallel": 1.0,
+      "medianRunMinutes": 0.3,
+      "minutes": 500,
+      "minutesAlone": 100,
+      "minutesAloneOvernight": 0,
+      "peakParallel": 1,
+      "prompts": 100,
+      "promptsWithSession": 100,
+      "promptsWithoutSession": 0,
+      "runs": 900,
+      "sessions": 20,
+      "sourcesInUse": 1
+    },
+    "name": "the Pit Crew, runs under a minute"
+  },
+  {
+    "archetype": {
+      "evidence": [
+        {
+          "label": "Model families",
+          "value": "claude, gemini, gpt"
+        },
+        {
+          "label": "Sources in steady use",
+          "value": "2"
+        }
+      ],
+      "id": "polyglot",
+      "scores": [
+        {
+          "id": "polyglot",
+          "score": 1.0
+        },
+        {
+          "id": "free-rein",
+          "score": 0.098
+        },
+        {
+          "id": "sprinter",
+          "score": 0.06
+        },
+        {
+          "id": "hawk",
+          "score": 0.05
+        },
+        {
+          "id": "foreman",
+          "score": 0.0
+        },
+        {
+          "id": "night-shift",
+          "score": 0.0
+        },
+        {
+          "id": "delegator",
+          "score": 0.0
+        },
+        {
+          "id": "marathoner",
+          "score": 0.0
+        }
+      ]
+    },
+    "features": {
+      "activeDays": 10,
+      "activeWorkDays": 10,
+      "agentStarted": 0,
+      "deepest": 1,
+      "families": [
+        "claude",
+        "gemini",
+        "gpt"
+      ],
+      "interruptions": 1,
+      "longestRunMinutes": 10,
+      "medianParallel": 1.0,
+      "medianRunMinutes": 3.0,
+      "minutes": 500,
+      "minutesAlone": 100,
+      "minutesAloneOvernight": 0,
+      "peakParallel": 1,
+      "prompts": 100,
+      "promptsWithSession": 100,
+      "promptsWithoutSession": 0,
+      "runs": 30,
+      "sessions": 20,
+      "sourcesInUse": 2
+    },
+    "name": "the Diplomat"
+  },
+  {
+    "archetype": {
+      "evidence": [
+        {
+          "label": "Whole sessions agents started",
+          "value": "100%"
+        },
+        {
+          "label": "Deepest chain",
+          "value": "4"
+        }
+      ],
+      "id": "delegator",
+      "scores": [
+        {
+          "id": "delegator",
+          "score": 1.0
+        },
+        {
+          "id": "foreman",
+          "score": 1.0
+        },
+        {
+          "id": "free-rein",
+          "score": 0.098
+        },
+        {
+          "id": "sprinter",
+          "score": 0.06
+        },
+        {
+          "id": "hawk",
+          "score": 0.05
+        },
+        {
+          "id": "night-shift",
+          "score": 0.0
+        },
+        {
+          "id": "marathoner",
+          "score": 0.0
+        },
+        {
+          "id": "polyglot",
+          "score": 0.0
+        }
+      ]
+    },
+    "features": {
+      "activeDays": 10,
+      "activeWorkDays": 10,
+      "agentStarted": 20,
+      "deepest": 4,
+      "families": [
+        "claude"
+      ],
+      "interruptions": 1,
+      "longestRunMinutes": 10,
+      "medianParallel": 5.0,
+      "medianRunMinutes": 3.0,
+      "minutes": 500,
+      "minutesAlone": 100,
+      "minutesAloneOvernight": 0,
+      "peakParallel": 10,
+      "prompts": 100,
+      "promptsWithSession": 100,
+      "promptsWithoutSession": 0,
+      "runs": 30,
+      "sessions": 20,
+      "sourcesInUse": 1
+    },
+    "name": "a tie at the top, the Dispatcher further past its scale"
+  },
+  {
+    "archetype": {
+      "evidence": [
+        {
+          "label": "Most at once",
+          "value": "30"
+        },
+        {
+          "label": "At once on a typical day",
+          "value": "8"
+        }
+      ],
+      "id": "foreman",
+      "scores": [
+        {
+          "id": "foreman",
+          "score": 1.0
+        },
+        {
+          "id": "delegator",
+          "score": 1.0
+        },
+        {
+          "id": "free-rein",
+          "score": 0.098
+        },
+        {
+          "id": "sprinter",
+          "score": 0.06
+        },
+        {
+          "id": "hawk",
+          "score": 0.05
+        },
+        {
+          "id": "night-shift",
+          "score": 0.0
+        },
+        {
+          "id": "marathoner",
+          "score": 0.0
+        },
+        {
+          "id": "polyglot",
+          "score": 0.0
+        }
+      ]
+    },
+    "features": {
+      "activeDays": 10,
+      "activeWorkDays": 10,
+      "agentStarted": 20,
+      "deepest": 4,
+      "families": [
+        "claude"
+      ],
+      "interruptions": 1,
+      "longestRunMinutes": 10,
+      "medianParallel": 8.0,
+      "medianRunMinutes": 3.0,
+      "minutes": 500,
+      "minutesAlone": 100,
+      "minutesAloneOvernight": 0,
+      "peakParallel": 30,
+      "prompts": 100,
+      "promptsWithSession": 100,
+      "promptsWithoutSession": 0,
+      "runs": 30,
+      "sessions": 20,
+      "sourcesInUse": 1
+    },
+    "name": "a tie at the top, the Conductor further past its scale"
+  },
+  {
+    "archetype": {
+      "evidence": [
+        {
+          "label": "Prompts",
+          "value": "100"
+        },
+        {
+          "label": "Active days",
+          "value": "10"
+        }
+      ],
+      "id": "open-sky",
+      "scores": [
+        {
+          "id": "foreman",
+          "score": 1.0
+        },
+        {
+          "id": "polyglot",
+          "score": 1.0
+        },
+        {
+          "id": "free-rein",
+          "score": 0.098
+        },
+        {
+          "id": "sprinter",
+          "score": 0.06
+        },
+        {
+          "id": "hawk",
+          "score": 0.05
+        },
+        {
+          "id": "night-shift",
+          "score": 0.0
+        },
+        {
+          "id": "delegator",
+          "score": 0.0
+        },
+        {
+          "id": "marathoner",
+          "score": 0.0
+        }
+      ]
+    },
+    "features": {
+      "activeDays": 10,
+      "activeWorkDays": 10,
+      "agentStarted": 0,
+      "deepest": 1,
+      "families": [
+        "claude",
+        "gemini",
+        "gpt"
+      ],
+      "interruptions": 1,
+      "longestRunMinutes": 10,
+      "medianParallel": 5.0,
+      "medianRunMinutes": 3.0,
+      "minutes": 500,
+      "minutesAlone": 100,
+      "minutesAloneOvernight": 0,
+      "peakParallel": 10,
+      "prompts": 100,
+      "promptsWithSession": 100,
+      "promptsWithoutSession": 0,
+      "runs": 30,
+      "sessions": 20,
+      "sourcesInUse": 2
+    },
+    "name": "an exact tie"
+  },
+  {
+    "archetype": {
+      "evidence": [
+        {
+          "label": "Longest run",
+          "value": "1 h 59 min"
+        },
+        {
+          "label": "Prompts stopped mid-turn",
+          "value": "1%"
+        }
+      ],
+      "id": "free-rein",
+      "scores": [
+        {
+          "id": "free-rein",
+          "score": 0.789
+        },
+        {
+          "id": "hawk",
+          "score": 0.05
+        },
+        {
+          "id": "foreman",
+          "score": 0.0
+        },
+        {
+          "id": "night-shift",
+          "score": 0.0
+        },
+        {
+          "id": "delegator",
+          "score": 0.0
+        },
+        {
+          "id": "marathoner",
+          "score": 0.0
+        },
+        {
+          "id": "sprinter",
+          "score": 0.0
+        },
+        {
+          "id": "polyglot",
+          "score": 0.0
+        }
+      ]
+    },
+    "features": {
+      "activeDays": 10,
+      "activeWorkDays": 10,
+      "agentStarted": 0,
+      "deepest": 1,
+      "families": [
+        "claude"
+      ],
+      "interruptions": 1,
+      "longestRunMinutes": 119,
+      "medianParallel": 1.0,
+      "medianRunMinutes": 60.0,
+      "minutes": 500,
+      "minutesAlone": 100,
+      "minutesAloneOvernight": 0,
+      "peakParallel": 1,
+      "prompts": 100,
+      "promptsWithSession": 100,
+      "promptsWithoutSession": 0,
+      "runs": 30,
+      "sessions": 20,
+      "sourcesInUse": 1
+    },
+    "name": "no run of two hours: no Long Haul"
+  },
+  {
+    "archetype": {
+      "evidence": [
+        {
+          "label": "Longest run",
+          "value": "3 h 20 min"
+        },
+        {
+          "label": "Typical run",
+          "value": "25 min"
+        }
+      ],
+      "id": "marathoner",
+      "scores": [
+        {
+          "id": "marathoner",
+          "score": 0.833
+        },
+        {
+          "id": "foreman",
+          "score": 0.0
+        },
+        {
+          "id": "night-shift",
+          "score": 0.0
+        },
+        {
+          "id": "free-rein",
+          "score": 0.0
+        },
+        {
+          "id": "hawk",
+          "score": 0.0
+        },
+        {
+          "id": "delegator",
+          "score": 0.0
+        },
+        {
+          "id": "sprinter",
+          "score": 0.0
+        },
+        {
+          "id": "polyglot",
+          "score": 0.0
+        }
+      ]
+    },
+    "features": {
+      "activeDays": 10,
+      "activeWorkDays": 10,
+      "agentStarted": 0,
+      "deepest": 1,
+      "families": [
+        "claude"
+      ],
+      "interruptions": 0,
+      "longestRunMinutes": 200,
+      "medianParallel": 1.0,
+      "medianRunMinutes": 25.0,
+      "minutes": 500,
+      "minutesAlone": 0,
+      "minutesAloneOvernight": 0,
+      "peakParallel": 1,
+      "prompts": 100,
+      "promptsWithSession": 100,
+      "promptsWithoutSession": 0,
+      "runs": 30,
+      "sessions": 20,
+      "sourcesInUse": 1
+    },
+    "name": "no time alone: no Long Leash"
+  },
+  {
+    "archetype": {
+      "evidence": [
+        {
+          "label": "Most at once",
+          "value": "26"
+        },
+        {
+          "label": "At once on a typical day",
+          "value": "8"
+        }
+      ],
+      "id": "foreman",
+      "scores": [
+        {
+          "id": "foreman",
+          "score": 1.0
+        },
+        {
+          "id": "delegator",
+          "score": 1.0
+        },
+        {
+          "id": "sprinter",
+          "score": 0.84
+        },
+        {
+          "id": "night-shift",
+          "score": 0.762
+        },
+        {
+          "id": "polyglot",
+          "score": 0.75
+        },
+        {
+          "id": "marathoner",
+          "score": 0.632
+        },
+        {
+          "id": "free-rein",
+          "score": 0.396
+        },
+        {
+          "id": "hawk",
+          "score": 0.293
+        }
+      ]
+    },
+    "features": {
+      "activeDays": 240,
+      "activeWorkDays": 200,
+      "agentStarted": 4100,
+      "deepest": 6,
+      "families": [
+        "claude",
+        "gpt"
+      ],
+      "interruptions": 600,
+      "longestRunMinutes": 1100,
+      "medianParallel": 7.5,
+      "medianRunMinutes": 2.4,
+      "minutes": 45000,
+      "minutesAlone": 30000,
+      "minutesAloneOvernight": 8000,
+      "peakParallel": 26,
+      "prompts": 12345,
+      "promptsWithSession": 10245,
+      "promptsWithoutSession": 2100,
+      "runs": 9800,
+      "sessions": 5000,
+      "sourcesInUse": 2
+    },
+    "name": "a heavy year"
+  }
+]

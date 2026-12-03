@@ -1,0 +1,8 @@
+page/
+score/
+vendor/
+dist/
+node_modules/
+link/
+__pycache__/
+copy/

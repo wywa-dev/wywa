@@ -1,0 +1,10 @@
+# Windows: the C runtime linked in, so the binary starts on a Windows without the Visual C++ Redistributable.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+# macOS: the oldest the package supports, as Node 18 does (Apple silicon starts at 11.0 whatever this says).
+# Below 10.14.4 the SDK's CoreMedia stub (MacOSX 27.2) names its library @rpath/libswiftCoreMedia.dylib, the Swift
+# overlay apps once had to bundle, so an x86_64 build at Rust's default of 10.12 linked CoreMedia through an @rpath
+# it carried no LC_RPATH for, and dyld refused to start it. From 10.15 it links CoreMedia.framework itself.
+[env]
+MACOSX_DEPLOYMENT_TARGET = "10.15"

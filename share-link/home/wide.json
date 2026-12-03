@@ -1,0 +1,17 @@
+{
+  "from": "fixtures/recap.sample.json",
+  "recapSha256": "6553c80ca321939d8ea2b3322c82ed7e3bacd9ab70580d4755281be92f8716f1",
+  "renderedBy": "wywo-render cards",
+  "year": 2026,
+  "archetype": "foreman",
+  "lead": [
+    {
+      "key": "aloneMinutes",
+      "value": 11282
+    },
+    {
+      "key": "peakParallel",
+      "value": 21
+    }
+  ]
+}

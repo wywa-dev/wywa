@@ -1,0 +1,4 @@
+{"type":"session","version":3,"id":"pi-worker-0","timestamp":"2026-03-02T15:00:00Z","cwd":"/Users/test/myapp"}
+{"type":"message","id":"child-u0","timestamp":"2026-03-02T15:00:00Z","message":{"role":"user","content":"Check the result"}}
+{"type":"message","id":"child-a0","timestamp":"2026-03-02T15:01:00Z","message":{"role":"assistant","model":"fixture","stopReason":"aborted","content":[{"type":"toolCall","name":"read","arguments":{"path":"sample.txt"}}]}}
+{"type":"message","id":"child-followup","timestamp":"2026-03-02T15:02:00Z","message":{"role":"user","content":"One more check"}}

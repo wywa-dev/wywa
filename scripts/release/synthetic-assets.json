@@ -1,0 +1,12 @@
+{
+  "share-link/home/wide.png": {
+    "from": "fixtures/recap.sample.json",
+    "make": ["wywo-render", "cards", "fixtures/recap.sample.json", "--out-dir", "{out}"],
+    "output": "card-1200x675.png"
+  },
+  "render-native/tests/marks/golden.json": {
+    "from": "fixtures/recap.sample.json, fixtures/edge/ and render-native/tests/marks/recaps/",
+    "make": ["bun", "story/scripts/marks.ts", "--set", "--out", "{out}/golden.json"],
+    "output": "golden.json"
+  }
+}
