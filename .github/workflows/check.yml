@@ -312,7 +312,7 @@ jobs:
         run: bun install --frozen-lockfile
       - name: npx whileyouwereout end to end, then its story in Chrome
         if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.playwright.outcome == 'success' }}
-        run: node cli/scripts/measure/e2e.mjs --engine cli/vendor/win32-x64/wrapped.exe --clip --tab --headed cli/dist/wywo-[0-9]*.tgz cli/dist/wywo-win32-x64-*.tgz -- "$RUNNER_TEMP/e2e"
+        run: node cli/scripts/measure/e2e.mjs --engine cli/vendor/win32-x64/wrapped.exe --clip --tab --headed cli/dist/whileyouwereout-[0-9]*.tgz cli/dist/wywo-win32-x64-*.tgz -- "$RUNNER_TEMP/e2e"
       - name: The command's Windows unit tests
         if: ${{ !cancelled() }}
         run: node --test cli/test/platform.test.mjs

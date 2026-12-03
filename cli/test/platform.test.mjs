@@ -354,8 +354,9 @@ test("Windows identifies this machine and boot for output recovery", windowsOnly
   const { machine, firmware, boot } = await localOwner();
   assert.ok(machine, "Windows provides MachineGuid");
   assert.match(boot ?? "", /^0x[0-9a-f]+$/i, "Windows provides the BootId counter");
+  // Hosted runners do not always expose a firmware UUID; output-owner.js then uses MachineGuid and BootId,
+  // and output-lock.test.mjs covers both shapes with a stubbed probe.
   t.diagnostic(firmware ? "Firmware UUID and MachineGuid" : "MachineGuid only");
-  if (process.env.GITHUB_ACTIONS === "true") assert.ok(firmware, "the Windows runner provides a firmware UUID");
 });
 
 async function holdPage(t, share) {
