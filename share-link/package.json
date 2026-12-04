@@ -3,7 +3,7 @@
   "license": "MIT",
   "private": true,
   "type": "module",
-  "description": "The optional link for while you were out: upload client, server handler, public page, host adapters.",
+  "description": "The optional link for while you were away: upload client, server handler, public page, host adapters.",
   "engines": { "node": ">=18" },
   "scripts": {
     "test": "node --test test/*.test.mjs",

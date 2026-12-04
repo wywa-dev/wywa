@@ -48,8 +48,8 @@ export function readingState(r: Reading, now: number): "reading" | "failed" | "s
 }
 
 function lines(r: Reading, state: ReturnType<typeof readingState>): [string, string, string] {
-  if (state === "failed") return ["The read stopped.", "Your terminal says why.", "Run npx whileyouwereout to try again."];
-  if (state === "stopped") return ["The read was stopped before it finished.", "", "Run npx whileyouwereout to start again."];
+  if (state === "failed") return ["The read stopped.", "Your terminal says why.", "Run npx wywa to try again."];
+  if (state === "stopped") return ["The read was stopped before it finished.", "", "Run npx wywa to start again."];
   const kinds = SOURCES.map((s) => ({ s, n: count(r.homes?.[s.key]) })).filter((x) => x.n > 0);
   const total = kinds.reduce((a, x) => a + x.n, 0);
   const head = total ? `Reading ${int(total)} agent ${total === 1 ? "home" : "homes"}` : "Reading your agents' history";
@@ -111,9 +111,10 @@ export class ReadingScreen {
    * largest point this GPU draws: there the screen keeps the density at which it still fits.
    */
   resize(width: number, height: number) {
-    const fit = Math.min(1, this.renderer.maxPointSize / YOU.glow / (height / this.H));
+    const scale = Math.min(width / this.W, height / this.H);
+    const fit = Math.min(1, this.renderer.maxPointSize / YOU.glow / scale);
     this.renderer.resize(Math.max(1, Math.round(width * fit)), Math.max(1, Math.round(height * fit)));
-    const [w, h] = [this.renderer.canvas.width, this.renderer.canvas.height];
+    const [w, h] = this.renderer.textSize;
     if (w === this.text.width && h === this.text.height) return;
     this.text.width = w;
     this.text.height = h;
@@ -157,7 +158,7 @@ export class ReadingScreen {
 
   /** What the screen says, as text: its title and lines, for screen readers. */
   words(): string[] {
-    return ["while you were out", ...lines(this.reading, this.status())].filter(Boolean);
+    return ["while you were away", ...lines(this.reading, this.status())].filter(Boolean);
   }
 
   update(reading: Reading) {
@@ -290,7 +291,7 @@ export class ReadingScreen {
       const x = wide ? COL.x : 540;
       const align: CanvasTextAlign = wide ? "left" : "center";
       const maxW = wide ? COL.w : 960;
-      const title = wide ? T.fitLine(ctx, "while you were out", Math.round(84 * COL.k), 59, 300, COL.w) : { s: "while you were out", size: 84 };
+      const title = wide ? T.fitLine(ctx, "while you were away", Math.round(84 * COL.k), 59, 300, COL.w) : { s: "while you were away", size: 84 };
       T.text(ctx, title.s, x, wide ? 420 : 330, { size: title.size, weight: 300, alpha: 0.5, tracking: 0.01, align });
       const fl = T.fitLine(ctx, head, 36, 26, 400, maxW);
       T.text(ctx, fl.s, x, wide ? 500 : 410, { size: fl.size, weight: 400, alpha: 0.75 * intro, color: C_DIM, align });

@@ -10,7 +10,7 @@ repo=$(cd "$(dirname "$0")/../.." && pwd)
 sh "$repo/cli/scripts/build.sh" "$@"
 dist="$repo/cli/dist"
 made=0
-for f in "$dist"/wywo-*-*-[0-9]*.tgz; do
+for f in "$dist"/wywa-*-*-[0-9]*.tgz; do
   [ -f "$f" ] && made=$((made + 1))
 done
 if grep -q failed "$dist/build-times.tsv" || [ "$made" -ne $# ]; then

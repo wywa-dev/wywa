@@ -5,6 +5,7 @@
 
 import { createHandler } from "../../server/handler.mjs";
 import { homeSite } from "../../server/home.mjs";
+import { LEGACY_HOST, PUBLIC_ORIGIN } from "../../shared/origin.mjs";
 import { bindingLimiter, r2Store } from "./r2.mjs";
 
 let handler;
@@ -12,7 +13,7 @@ function handlerFor(env) {
   handler ??= createHandler({
     store: r2Store(env.LINKS),
     limiter: bindingLimiter({ create: env.CREATE_LIMIT, upload: env.UPLOAD_LIMIT, delete: env.DELETE_LIMIT }),
-    origin: env.PUBLIC_ORIGIN || undefined,
+    origin: env.PUBLIC_ORIGIN || PUBLIC_ORIGIN,
     clientAddress: (request) => request.headers.get("cf-connecting-ip"),
     salt: env.LIMIT_SALT || undefined,
     linkTtlDays: Number(env.LINK_TTL_DAYS ?? 365),
@@ -25,6 +26,15 @@ function handlerFor(env) {
 
 export default {
   fetch(request, env) {
+    const url = new URL(request.url);
+    if (url.hostname === LEGACY_HOST && !/^\/+api(?:\/|$)/.test(url.pathname)) {
+      const target = new URL(env.PUBLIC_ORIGIN || PUBLIC_ORIGIN);
+      if (target.hostname !== url.hostname) {
+        target.pathname = url.pathname;
+        target.search = url.search;
+        return Response.redirect(target, 301);
+      }
+    }
     return handlerFor(env).fetch(request);
   },
   scheduled(_event, env, ctx) {

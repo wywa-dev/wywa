@@ -56,20 +56,20 @@ test("the home page sets its words for every reader and hides the sky from them,
     assert.doesNotMatch(html, /<script[^>]+src=|<link[^>]+rel="(stylesheet|preconnect)"|<iframe/i, "no script, style or frame loads from anywhere");
 
     assert.match(html, /<div class="sky" aria-hidden="true"><canvas><\/canvas><p class="name"><\/p><\/div>/);
-    assert.ok(html.includes(`<h1><span>${esc(HERO.h1[0])}</span> <span class="end">${esc(HERO.h1[1]).replace(" were out", " were&nbsp;out")}</span></h1>`), "were out stays on one line");
+    assert.ok(html.includes(`<h1><span>${esc(HERO.h1[0])}</span> <span class="end">${esc(HERO.h1[1]).replace(" were away", " were&nbsp;away")}</span></h1>`), "were away stays on one line");
     for (const line of HERO.lede) assert.ok(html.replace(/<span class="nw">([^<]*)<\/span>/g, "$1").includes(`<span>${esc(line)}</span>`), line);
     assert.ok(html.includes('<span class="nw">one-minute</span>') && styles[0].includes(".lede .nw{display:inline;white-space:nowrap}"), "a phone never breaks one-minute at its hyphen");
     assert.ok(styles[0].includes(".sky [hidden]{display:none}"), "a sky that gives up hides its canvas and name, which display:block would otherwise keep");
     assert.ok(HERO.lede[0].includes("Claude Code, Codex, T3 Code and Pi"), "the source list includes Pi");
     for (const line of [DEEP.h2, ...DEEP.lines, DEEP.close]) assert.ok(html.includes(esc(line)), line);
     const codes = [...html.matchAll(/<code>([^<]*)<\/code>/g)].map((m) => m[1]);
-    assert.deepEqual(codes, ["npx whileyouwereout", "npx whileyouwereout"]);
-    assert.equal([...html.matchAll(/<button class="copy[^"]*" type="button" data-copy="npx whileyouwereout" aria-label="Copy the command npx whileyouwereout">/g)].length, 2, "each command is a copy button");
+    assert.deepEqual(codes, ["npx wywa", "npx wywa"]);
+    assert.equal([...html.matchAll(/<button class="copy[^"]*" type="button" data-copy="npx wywa" aria-label="Copy the command npx wywa">/g)].length, 2, "each command is a copy button");
     assert.match(styles[0], /\.copy code\{[^}]*font-variant-ligatures:none;font-feature-settings:"liga" 0,"clig" 0,"calt" 0/);
     const external = [...html.matchAll(/<a [^>]*href="([^"#][^"]*)"/g)].map((m) => m[1]);
     assert.deepEqual([...new Set(external)], [GITHUB_URL], "the only link off the page is the source");
     assert.ok(!/WYWO/.test(html), "the brand is never WYWO");
-    assert.equal(metaOf(html).tags["og:site_name"], "while you were out", "meta tags keep plain spaces");
+    assert.equal(metaOf(html).tags["og:site_name"], "while you were away", "meta tags keep plain spaces");
   }));
 
 test("the home page's promise keeps the SPEC's three facts, and the README and terminal keep the full smarter-mode promise", () => {
@@ -123,15 +123,15 @@ test("the home page unfurls as a large card of the sample, and search engines ma
     const { tags, headBytes } = metaOf(html);
     assert.ok(headBytes < 16_384, `head ${headBytes} bytes`);
     assert.ok(!("robots" in tags), "no noindex on the home page");
-    assert.equal(tags["og:title"], "while you were out");
+    assert.equal(tags["og:title"], "while you were away");
     assert.equal(tags["og:url"], `${server.url}/`);
     assert.equal(tags["og:image"], `${server.url}${CARD_PATH}`);
     assert.equal(tags["og:image:width"], "1200");
     assert.equal(tags["og:image:height"], "675");
     assert.equal(tags["twitter:card"], "summary_large_image");
     assert.equal(tags["twitter:image"], tags["og:image"]);
-    assert.ok(tags["og:description"].includes("npx whileyouwereout") && tags["og:description"].length <= 200);
-    assert.equal(tags["og:image:alt"], `A made-up developer's 2026 constellation, ${ARCHETYPE_NAMES.foreman}: 188 hours their agents worked without them; 21 agents at once, at their peak. while you were out, npx whileyouwereout`);
+    assert.ok(tags["og:description"].includes("npx wywa") && tags["og:description"].length <= 200);
+    assert.equal(tags["og:image:alt"], `A made-up developer's 2026 constellation, ${ARCHETYPE_NAMES.foreman}: 188 hours their agents worked without them; 21 agents at once, at their peak. while you were away, npx wywa`);
 
     const img = await fetch(tags["og:image"], { headers: { "user-agent": "Twitterbot/1.0" } });
     assert.equal(img.status, 200);

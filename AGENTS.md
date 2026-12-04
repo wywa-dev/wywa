@@ -1,6 +1,6 @@
-# while you were out
+# while you were away
 
-One local command, `npx whileyouwereout`, that reads a person's coding-agent history and plays an animated story of what their agents ran while they were out. The brand is always the full phrase "while you were out"; `whileyouwereout` is the npm package and `wywo` the short command a global install adds; neither is a brand. Read `docs/SPEC.md` before any work. `schema/recap.ts` is the contract between the engine and the story.
+One local command, `npx wywa`, that reads a person's coding-agent history and plays an animated story of what their agents ran while they were away from the keyboard. Use the full phrase "while you were away" for the product. The npm package and command are both `wywa`. Global installs also provide the `wywo` compatibility alias. Read `docs/SPEC.md` before any work. `schema/recap.ts` is the contract between the engine and the story.
 
 ## Real histories are private
 
@@ -22,7 +22,7 @@ The machine you work on may hold a real agent history, yours or someone else's: 
 
 ## Trunk-based development
 
-`main` is the trunk. Every commit on it must build, pass its checks and keep `npx whileyouwereout` safe to run.
+`main` is the trunk. Every commit on it must build, pass its checks and keep `npx wywa` safe to run.
 
 - **Your own checkout.** Work in your own clone or worktree, on a branch made from `origin/main`. Never work in another person's or agent's checkout.
 - **Small and often.** Commit one finished step at a time and land it straight away: `git pull --rebase origin main`, then `git push origin HEAD:main` where you may push to `main`, or a pull request from your branch where you may not. A branch for a short experiment, such as a CI change that must run in CI before it lands, lives hours, not days.
@@ -37,7 +37,7 @@ The machine you work on may hold a real agent history, yours or someone else's: 
 
   Every job runs on a GitHub-hosted runner unless a repo variable names another: `CI_RUNS_ON` for `scope`, `linux` and `linux-clip` (and release's `plan`, `linux`, `check` and `dry-run`), `CI_MAC_RUNS_ON` for `mac` (unset, `mac` is skipped). Never name a self-hosted runner in a public repo, where a pull request from a fork can run its own code on it, nor one on a machine that holds a real history. Before you hand back, check that your SHA's run passed (`gh run list -c <sha>`).
 - **Red trunk.** Run `gh run list -b main -L 1` before starting work. If `main` is red, your next commit fixes it, or you `git revert` the breaking commit. Never stack unrelated work on a red trunk.
-- **Unfinished work ships dark.** A user-visible change built over several commits stays off by default, behind an environment variable (`WYWO_TRY_<NAME>=1`) or a CLI flag left out of `--help`, until its last step removes the switch. `npx whileyouwereout` with no flags shows only finished work.
+- **Unfinished work ships dark.** A user-visible change built over several commits stays off by default, behind an environment variable (`WYWO_TRY_<NAME>=1`) or a CLI flag left out of `--help`, until its last step removes the switch. `npx wywa` with no flags shows only finished work.
 - **Repo settings are the maintainers'.** Only maintainers change branch rules, repo variables (`CI_RUNS_ON`, `CI_MAC_RUNS_ON`, `CI_SCOPE`), secrets, runners, collaborators or visibility. If CI routing looks wrong, stop and tell one.
 
 ## A shared machine

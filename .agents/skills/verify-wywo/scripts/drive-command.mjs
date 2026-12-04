@@ -8,10 +8,10 @@ import { EXIT, PLATFORM, Refusal, appEnv, captureDir, checker, envGuard, loadRun
 
 const HELP = `drive-command.mjs --run ID [--only nontty,numbers,link-refused,offline,sources,codex-dir,pi-dir,recap,from,to] [--before]
 
-Runs wywo with stdout a pipe and stdin empty on the run's synthetic home, each sub-feature in a fresh
+Runs wywa with stdout a pipe and stdin empty on the run's synthetic home, each sub-feature in a fresh
 output folder, and checks what it printed and wrote. offline runs the built tarball through
 npx --offline inside sandbox-exec with a profile that kills any process on its first network use,
-after a canary proves the profile kills. sources runs with no --only-dirs, so wywo finds the home's
+after a canary proves the profile kills. sources runs with no --only-dirs, so wywa finds the home's
 five homes itself (Claude Code twice, Codex, Pi, T3 Code's database); pi-dir, codex-dir, recap, from and to each
 add their flag to the usual --only-dirs --claude-dir <home>/.claude run. --before runs nontty's final
 checks on a fresh output folder before the command runs, and each flag's final check on the same
@@ -41,7 +41,7 @@ function args(argv) {
 const FLAGS = [
   {
     name: "sources",
-    what: "with no --only-dirs, wywo finds Claude Code (two homes), Codex, Pi and T3 Code by itself",
+    what: "with no --only-dirs, wywa finds Claude Code (two homes), Codex, Pi and T3 Code by itself",
     args: () => [],
     base: (home) => ["--only-dirs", "--claude-dir", join(home, ".claude")],
     homes: ["claude", "claude-golden", "codex", "pi", "t3"],
@@ -132,7 +132,7 @@ function main(argv) {
   envGuard(paths);
   const cli = join(paths.src, "cli");
   const wywo = join(cli, "bin", "wywo.js");
-  const cap = captureDir(run, o.before ? "command-before" : "command", "wywo with stdout a pipe and stdin empty");
+  const cap = captureDir(run, o.before ? "command-before" : "command", "wywa with stdout a pipe and stdin empty");
   const home = ["--only-dirs", "--claude-dir", join(paths.home, ".claude")];
   const c = checker();
 
@@ -183,7 +183,7 @@ function main(argv) {
     const post = r.stdout.slice(r.stdout.indexOf("\n\n") + 2).trim();
     c.check("numbers: exit 0", r.status === 0, `exit ${r.status ?? r.signal}`);
     c.check("numbers: --numbers adds the one-line count", Boolean(count), count ?? "no count line");
-    c.check("numbers: and the post, ending with npx whileyouwereout", post.endsWith("npx whileyouwereout") && post.includes("while you were out"), JSON.stringify(post));
+    c.check("numbers: and the post, ending with npx wywa", post.endsWith("npx wywa") && post.includes("while you were away"), JSON.stringify(post));
     writeFileSync(join(cap, "post.txt"), post + "\n");
     c.read("numbers", paths, join(out, "recap.json"));
   }
@@ -206,7 +206,7 @@ function main(argv) {
     const out = outDir(paths, "command-offline");
     const npmCache = join(paths.npm, "offline");
     rmSync(npmCache, { recursive: true, force: true });
-    const cmd = ["sandbox-exec", "-p", KILL, "npx", "--yes", "--offline", `--package=${meta.tarball}`, "whileyouwereout", ...home, "--out-dir", out];
+    const cmd = ["sandbox-exec", "-p", KILL, "npx", "--yes", "--offline", `--package=${meta.tarball}`, "wywa", ...home, "--out-dir", out];
     const { r, calls } = run1("offline", cmd, { npm_config_cache: npmCache });
     c.check("offline: npx from the tarball exits 0 under the kill profile, nothing killed", r.status === 0 && r.signal === null, `exit ${r.status ?? r.signal}`);
     c.check("offline: nothing on stderr", r.stderr === "", r.stderr.trim().split("\n")[0]);

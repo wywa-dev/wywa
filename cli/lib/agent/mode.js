@@ -40,7 +40,7 @@ export function smarterMode(options, home, onChange, interrupt) {
   function warnSettings() {
     if (warned) return;
     warned = true;
-    process.stderr.write("wywo: could not read or save the smarter mode choice in settings.json.\n");
+    process.stderr.write("wywa: could not read or save the smarter mode choice in settings.json.\n");
   }
 
   function choose(value) {

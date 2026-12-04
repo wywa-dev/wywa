@@ -1,7 +1,7 @@
-// npx whileyouwereout end to end from its tarballs on a synthetic home, then its story in Chrome. Windows, macOS or Linux.
+// npx wywa end to end from its tarballs on a synthetic home, then its story in Chrome. Windows, macOS or Linux.
 //
 // The home is the engine's golden fixtures: .claude, .codex and T3 Code's database made from t3.sql, in a folder
-// whose name has a space. wywo runs through npx --offline with stdin empty and stdout a pipe, as when an agent
+// whose name has a space. wywa runs through npx --offline with stdin empty and stdout a pipe, as when an agent
 // runs it, and finds the homes itself twice: where each client keeps them by default (the profile folder on
 // Windows, with no HOME set, as in PowerShell and cmd), then through CLAUDE_CONFIG_DIR, CODEX_HOME and T3CODE_HOME. Each run
 // must exit 0, print only paths of files that exist, write the recap, the story, the three cards and, with
@@ -89,9 +89,9 @@ function envFor(profile, extra = {}) {
 
 const cmdQuote = (a) => (/[\s"&|<>^()%!]/.test(a) ? `"${a}"` : a);
 
-/** `npx whileyouwereout` from the tarballs. On Windows through cmd, as a person types it there. */
+/** `npx wywa` from the tarballs. On Windows through cmd, as a person types it there. */
 function wywo(args, env) {
-  const full = ["--yes", "--offline", ...tarballs.map((t) => `--package=${t}`), "whileyouwereout", ...args];
+  const full = ["--yes", "--offline", ...tarballs.map((t) => `--package=${t}`), "wywa", ...args];
   const o = { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 300_000, maxBuffer: 16 << 20 };
   const t0 = Date.now();
   const r = win ? spawnSync(["npx", ...full].map(cmdQuote).join(" "), { ...o, shell: true }) : spawnSync("npx", full, o);
@@ -128,7 +128,7 @@ function run(name, args, env, outDir) {
   const strays = lines.filter((l) => !isAbsolute(l) || !existsSync(l));
   check(`${name}: stdout holds only paths of files that exist`, lines.length > 0 && !strays.length, `${lines.length} lines${strays.length ? `; not files: ${strays.join(" | ")}` : ""}`);
   const errLines = r.err.split(/\r?\n/).filter(Boolean);
-  const stray = flag("--clip") ? errLines : errLines.filter((l) => !l.startsWith("wywo: no clip:"));
+  const stray = flag("--clip") ? errLines : errLines.filter((l) => !l.startsWith("wywa: no clip:"));
   check(`${name}: nothing on stderr${flag("--clip") ? "" : " but why there is no clip"}`, !stray.length, stray.join(" | "));
 
   const recapFile = join(outDir, "recap.json");
@@ -273,6 +273,10 @@ async function plays(browser, storyFile, mode) {
   const { page, log } = t;
   const started = await stamped(page, "storyFrameAt", 60_000);
   check(`${mode}: the story starts`, started, started ? await drawing(page) : await keep(`story-${mode}`, t));
+  // The story opens on its Play screen and waits for a press. A real click also asks for fullscreen, and headed Chrome
+  // on the Windows runner never hands control back to Playwright from that, so press it from the page: the film plays,
+  // and fullscreen and sound take their no-gesture fallback (story/scripts/local-page.ts covers the real gesture).
+  if (started) await page.evaluate(() => document.getElementById("play-start")?.click());
   const samples = [];
   for (let i = 0; started && i < 6; i++) {
     await page.waitForTimeout(1000);

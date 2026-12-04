@@ -218,7 +218,7 @@ test("the reading page carries counts and no recap; the story page carries the r
   const reading = fillPage(template, { reading: { state: "reading", writtenAt: 1, homes: { claude: 3, codex: 2, t3: 1 } } });
   assert.equal(slotOf(reading, "recap"), "");
   assert.deepEqual(JSON.parse(slotOf(reading, "wywo-reading")).homes, { claude: 3, codex: 2, t3: 1 });
-  const story = fillPage(template, { recap: { schema: 1 }, share: { dir: "~/Downloads/while-you-were-out-2026", clip: "pending" } });
+  const story = fillPage(template, { recap: { schema: 1 }, share: { dir: "~/Downloads/while-you-were-away-2026", clip: "pending" } });
   assert.deepEqual(JSON.parse(slotOf(story, "recap")), { schema: 1 });
   assert.equal(JSON.parse(slotOf(story, "wywo-share")).clip, "pending");
   assert.equal(slotOf(story, "wywo-reading"), "");
@@ -227,8 +227,8 @@ test("the reading page carries counts and no recap; the story page carries the r
 test("every fixture's post carries the phrase and the command and fits on X", () => {
   for (const [name, r] of recaps()) {
     const text = postText(facts(r));
-    assert.match(text, /while you were out/, name);
-    assert.match(text, /npx whileyouwereout/, name);
+    assert.match(text, /while you were away/, name);
+    assert.match(text, /npx wywa/, name);
     assert.doesNotMatch(text, /WYWO|undefined|NaN|null/, name);
     assert.ok(text.length <= 280, `${name}: ${text.length} characters`);
   }
@@ -238,7 +238,7 @@ test("the post names the constellation and gives the time alone and peak concurr
   const sample = recaps()[0][1];
   assert.equal(
     postText(facts({ ...sample, agentWork: { ...sample.agentWork, minutes: 9000, minutesAlone: 5000 }, fleet: { ...sample.fleet, peakParallel: { sessions: 21 } }, archetype: { id: "foreman" } })),
-    "While I was out, my agents worked 83 hours without me, 21 at once at their peak.\nMy constellation: The Conductor.\n\nWhat did yours run while you were out? npx whileyouwereout",
+    "While I was AFK, my agents worked 83 hours without me, 21 at once at their peak.\nMy constellation: The Conductor.\n\nWhat did yours run while you were away? npx wywa",
   );
 });
 
@@ -249,11 +249,11 @@ test("the ready post includes total hours when agents ran concurrently with no t
 
 test("one agent at a time is not posted as 'at once'", () => {
   const f = facts({ schema: 1, totals: { prompts: 10 }, agentWork: { minutes: 40, minutesAlone: 30 }, fleet: { peakParallel: { sessions: 1 } }, coverage: { partial: false }, period: { to: "2026-11-24" } });
-  assert.equal(postText(f).split("\n")[0], "While I was out, my agents worked 30 minutes without me.");
+  assert.equal(postText(f).split("\n")[0], "While I was AFK, my agents worked 30 minutes without me.");
 });
 
 test("the post leads with the shared lead's first number, and every kind of lead occurs in the fixtures", () => {
-  const first = { aloneMinutes: /^While I was out, my agents worked .* without me/, peakParallel: /^My agents ran [\d,]+ at once/, prompts: /^[\d,]+ prompts to my coding agents\.$/ };
+  const first = { aloneMinutes: /^While I was AFK, my agents worked .* without me/, peakParallel: /^My agents ran [\d,]+ at once/, prompts: /^[\d,]+ prompts to my coding agents\.$/ };
   const seen = new Set();
   for (const [name, r] of recaps()) {
     const f = facts(r);

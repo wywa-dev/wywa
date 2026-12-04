@@ -1,6 +1,6 @@
 # score
 
-This folder makes the music for "while you were out" from each person's recap. A recap and a list of scene cues go in, and stereo PCM comes out at −16 LUFS integrated with the true peak at or under −1 dBTP. Every sound is synthesised: additive pads, FM bells, sine grains, plucks, a gliding tone, a drone, filtered air and a Freeverb-style reverb. It uses no samples and has no dependencies. The same recap and cues give the same bytes in Bun, Node and Chrome.
+This folder makes the music for "while you were away" from each person's recap. A recap and a list of scene cues go in, and stereo PCM comes out at −16 LUFS integrated with the true peak at or under −1 dBTP. Every sound is synthesised: additive pads, FM bells, sine grains, plucks, a gliding tone, a drone, filtered air and a Freeverb-style reverb. It uses no samples and has no dependencies. The same recap and cues give the same bytes in Bun, Node and Chrome.
 
 ```sh
 bun test                                   # behaviour tests

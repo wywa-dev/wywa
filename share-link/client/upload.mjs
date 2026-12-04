@@ -1,4 +1,4 @@
-// The only code in wywo that opens a network connection. The command imports
+// The only code in wywa that opens a network connection. The command imports
 // it after the person has seen the list of files and said yes.
 //
 //   const { createLink } = await import("./share-link/client/upload.mjs");

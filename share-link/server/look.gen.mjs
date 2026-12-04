@@ -99,8 +99,8 @@ export const LOOK = {
     }
   },
   "brand": {
-    "name": "while you were out",
-    "command": "npx whileyouwereout"
+    "name": "while you were away",
+    "command": "npx wywa"
   }
 };
 export const ARCHETYPES = {

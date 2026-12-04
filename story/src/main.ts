@@ -3,8 +3,10 @@ import type { Recap } from "../../schema/recap";
 import sample from "../../fixtures/recap.sample.json";
 import { Sound } from "./audio";
 import { CHIP, FRAMES, type Shape } from "./beats";
+import { Fullscreen } from "./fullscreen";
 import { drawerOf, notesFor, slotOf, type AgentInsights, type InsightsSlot } from "./insights";
 import { Renderer, WEBGL_FAILED } from "./gl";
+import { PLAY_STILL_MS, PlayScreen } from "./play-screen";
 import { ReadingScreen, type Reading } from "./reading";
 import { createStory, loadFonts, storyWords, type Cue, type Story } from "./story";
 import { canvasName, Narrator, textOf, Transcript, writeText, type Told } from "./access";
@@ -24,6 +26,7 @@ declare global {
       position: () => number;
       playing: () => boolean;
       sound: () => { state: string; error: string; unlocked: boolean; muted: boolean; renderMs: number; score: string };
+      fullscreen: () => { supported: boolean; active: boolean };
     };
     __recap?: Recap;
     __recapIdentity?: { generatedAt?: string; hash?: string };
@@ -50,9 +53,14 @@ const q = new URLSearchParams(location.search);
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const canvas = $<HTMLCanvasElement>("story");
 const stage = $<HTMLDivElement>("stage");
+const frameEl = $<HTMLDivElement>("frame");
 const progress = $<HTMLDivElement>("progress");
+const playScreenEl = $<HTMLDivElement>("play-screen");
+const playLineEl = $<HTMLParagraphElement>("play-line");
+const playStartBtn = $<HTMLButtonElement>("play-start");
 const hideBox = $<HTMLInputElement>("hide");
 const muteBtn = $<HTMLButtonElement>("mute");
+const fsBtn = $<HTMLButtonElement>("fullscreen");
 const playmark = $<HTMLButtonElement>("playmark");
 const playStatus = $<HTMLDivElement>("play-status");
 const replayBtn = $<HTMLButtonElement>("replay");
@@ -82,11 +90,21 @@ const textClose = $<HTMLButtonElement>("text-view-close");
 
 const motionQuery = matchMedia("(prefers-reduced-motion: reduce)");
 const reduced = () => (q.has("rm") ? q.get("rm") !== "0" : motionQuery.matches);
+stage.dataset.reducedMotion = String(reduced());
 const sound = new Sound();
+const playScreen = new PlayScreen(playScreenEl, playLineEl, playStartBtn);
+const fullscreen = new Fullscreen(stage, fsBtn, () => {
+  measureStage();
+  fit();
+  if (!FIXED_FRAME) void reshape();
+  if (notesOpen()) placeNotes();
+});
+const openOnPlayScreen = () => !q.has("paused") && !q.has("t");
+const frameTime = () => (playScreen.active ? PLAY_STILL_MS : pos);
 
 let story: Story | null = null;
 let pos = 0;
-let playing = !q.has("paused");
+let playing = !q.has("paused") && !openOnPlayScreen();
 let held = false;
 let dirty = true;
 let last = 0;
@@ -123,6 +141,7 @@ let fills: HTMLElement[] = [];
  * contact sheet compare those frames.
  */
 const FIXED_FRAME = q.has("frame");
+if (FIXED_FRAME) stage.dataset.fixed = "true";
 /** Windows wider than tall get the wide 16:9 stage; phones and narrow windows keep portrait. `?frame=` pins one. */
 const shapeOfWindow = (): Shape => (FIXED_FRAME ? (q.get("frame") === "wide" ? "wide" : "portrait") : innerWidth > innerHeight ? "wide" : "portrait");
 let shape: Shape = shapeOfWindow();
@@ -143,7 +162,8 @@ function measureStage() {
 function backingFor(frame: [number, number], max = gpuMax): [number, number] {
   const [w, h] = device;
   if (FIXED_FRAME || !w || !h) return [frame[0], frame[1]];
-  const k = Math.min(1, (MAX_DENSITY * frame[0]) / w, (MAX_DENSITY * frame[1]) / h, max / Math.max(w, h));
+  const scale = Math.min(w / frame[0], h / frame[1]);
+  const k = Math.min(1, MAX_DENSITY / Math.max(scale, 1e-6), max / Math.max(w, h));
   return [Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k))];
 }
 
@@ -157,7 +177,7 @@ function fit() {
     const [w, h] = backingFor(story.frame, story.maxBacking);
     if (w !== story.canvas.width || h !== story.canvas.height) {
       story.resize(w, h);
-      story.renderAt(pos);
+      story.renderAt(frameTime());
     }
   }
   if (readingScreen) readingScreen.resize(...backingFor(FRAMES[readingScreen.shape]));
@@ -352,9 +372,9 @@ notesSheet.addEventListener("close", () => {
   notesBtn.setAttribute("aria-expanded", "false");
   if (!notesBtn.hidden) notesBtn.focus();
 });
-/** The top layer sits on the window, so the drawer is set on the stage: a sheet at its foot, or on the wide stage its right half. */
+/** The top layer sits on the window, so the drawer is set on the frame: a sheet at its foot, or on the wide stage its right half. */
 function placeNotes() {
-  const r = stage.getBoundingClientRect();
+  const r = frameEl.getBoundingClientRect();
   const [vw, vh] = [document.documentElement.clientWidth, document.documentElement.clientHeight];
   const px = (v: number) => `${Math.round(v)}px`;
   const wide = stage.dataset.shape === "wide";
@@ -536,22 +556,27 @@ function updateChrome() {
   scenes.forEach((s, i) => {
     fills[i].style.transform = `scaleX(${Math.min(1, Math.max(0, (pos - s.startMs) / (s.endMs - s.startMs)))})`;
   });
-  const paused = held || !playing;
-  const state = paused ? "paused" : "playing";
-  if (playmark.dataset.state !== state) {
-    const announce = !!playmark.dataset.state;
-    playmark.dataset.state = state;
-    playmark.setAttribute("aria-pressed", String(paused));
-    if (announce) playStatus.textContent = paused ? "Paused" : "Playing";
+  progress.hidden = playScreen.active;
+  if (playScreen.active) {
+    playmark.hidden = true;
+  } else {
+    const paused = held || !playing;
+    const state = paused ? "paused" : "playing";
+    if (playmark.dataset.state !== state) {
+      const announce = !!playmark.dataset.state;
+      playmark.dataset.state = state;
+      playmark.setAttribute("aria-pressed", String(paused));
+      if (announce) playStatus.textContent = paused ? "Paused" : "Playing";
+    }
+    playmark.hidden = pos >= duration();
   }
-  playmark.hidden = pos >= duration();
-  replayBtn.hidden = pos < duration();
+  replayBtn.hidden = playScreen.active || pos < duration();
   const card = scenes.length && scenes[scenes.length - 1].id === "card" ? scenes[scenes.length - 1] : null;
   // With reduced motion the card's words are all there from commandAt(true), so the share actions come with them.
-  const showShare = !!card && pos >= card.startMs + (reduced() ? commandAt(true) : 1200);
+  const showShare = !playScreen.active && !!card && pos >= card.startMs + (reduced() ? commandAt(true) : 1200);
   if (shareEl.hidden === showShare) shareEl.hidden = !showShare;
   if (!showShare && notesOpen()) setNotesOpen(false);
-  const showCmd = !!card && pos > card.startMs + commandAt(reduced());
+  const showCmd = !playScreen.active && !!card && pos > card.startMs + commandAt(reduced());
   if (cmdBtn.hidden === showCmd) cmdBtn.hidden = !showCmd;
 }
 
@@ -569,7 +594,7 @@ function frame(now: number) {
     drewAt = 0;
   }
   if (story && dirty && !reshaping && !holdForPoll()) {
-    story.renderAt(pos);
+    story.renderAt(frameTime());
     updateChrome();
     dirty = false;
     drewAt = now;
@@ -608,10 +633,16 @@ async function load(recap: Recap, fromSample: boolean, again?: { at: number; can
     return false;
   }
   const startAt = clampTime(again?.at ?? Number(q.get("t") ?? 0), built.durationMs);
+  const showPlay =
+    drop !== undefined
+      ? !q.has("paused") && (playScreen.active || !sound.unlocked)
+      : !again
+        ? openOnPlayScreen()
+        : playScreen.active;
   try {
     built.setNotes(again ? again.notes : latestNotes, -1);
     if (again && drop === undefined) built.setNotes(latestNotes, startAt);
-    built.renderAt(startAt);
+    built.renderAt(showPlay ? PLAY_STILL_MS : startAt);
   } catch (error) {
     built.dispose();
     throw error;
@@ -627,7 +658,13 @@ async function load(recap: Recap, fromSample: boolean, again?: { at: number; can
     readingScreen = null;
     insightsSlot = identity = latestNotes = share = null;
     clearShareFeedback();
-    playing = true;
+  }
+  if (showPlay) {
+    playing = false;
+    playScreen.show(built.durationMs);
+  } else {
+    playScreen.hide();
+    if (drop !== undefined) playing = true;
   }
   if (again) {
     (story?.canvas ?? canvas).replaceWith(built.canvas);
@@ -644,7 +681,7 @@ async function load(recap: Recap, fromSample: boolean, again?: { at: number; can
   sampleEl.hidden = !fromSample;
   placeCommand();
   buildProgress();
-  pos = startAt;
+  pos = showPlay ? 0 : startAt;
   const firstFrameMs = performance.now();
   document.documentElement.dataset.storyFrameAt = String(Date.now());
   window.story = Object.assign(story, {
@@ -655,8 +692,10 @@ async function load(recap: Recap, fromSample: boolean, again?: { at: number; can
     position: () => pos,
     playing: () => playing && !held,
     sound: () => ({ state: sound.state, error: sound.error, unlocked: sound.unlocked, muted: sound.muted, renderMs: sound.renderMs, score: __SCORE__ }),
+    fullscreen: () => fullscreen.state(),
   });
   updateChrome();
+  showSound();
   showNotes();
   retell();
   dirty = false;
@@ -669,7 +708,7 @@ async function load(recap: Recap, fromSample: boolean, again?: { at: number; can
     if ("requestIdleCallback" in window) requestIdleCallback(start, { timeout: 1500 });
     else setTimeout(start, 300);
   }
-  showHint();
+  if (!playScreen.active) showHint();
   return true;
 }
 
@@ -701,12 +740,17 @@ function setMuted(m: boolean) {
 }
 
 /**
- * The Sound button says what is true: "Tap for sound" until a gesture lets the page play sound, then "Sound on" only once
- * the score is ready and not muted. Its first tap turns sound on; only later taps turn it off.
+ * The Sound button says what is true: on the Play screen it shows "Sound on" or "Sound off" without unlocking audio yet;
+ * elsewhere "Tap for sound" until a gesture lets the page play sound, then "Sound on" once the score is ready and not muted.
  */
 let soundShown = "";
 function showSound() {
-  const key = !sound.unlocked ? "Tap for sound" : sound.state === "failed" || (sound.state === "idle" && q.has("nosound")) ? "No sound" : sound.muted ? "Sound off" : sound.state === "ready" ? "Sound on" : "Sound loading";
+  let key: string;
+  if (sound.state === "failed" || (sound.state === "idle" && q.has("nosound"))) key = "No sound";
+  else if (playScreen.active && !sound.unlocked) key = sound.muted ? "Sound off" : "Sound on";
+  else if (!sound.unlocked) key = "Tap for sound";
+  else if (sound.muted) key = "Sound off";
+  else key = sound.state === "ready" ? "Sound on" : "Sound loading";
   if (key === soundShown) return;
   soundShown = key;
   muteBtn.setAttribute("aria-pressed", String(key === "Sound on"));
@@ -726,13 +770,34 @@ notesHide.addEventListener("change", () => {
   hideBox.dispatchEvent(new Event("change"));
 });
 motionQuery.addEventListener("change", () => {
+  stage.dataset.reducedMotion = String(reduced());
   story?.setOptions({ reducedMotion: reduced() });
   retell();
 });
 muteBtn.addEventListener("click", () => {
-  if (!startSound()) setMuted(!sound.muted);
+  if (playScreen.active && !sound.unlocked) setMuted(!sound.muted);
+  else if (!startSound()) setMuted(!sound.muted);
   showSound();
 });
+fsBtn.addEventListener("click", () => {
+  void fullscreen.toggle();
+});
+let startedPlayAt = -Infinity;
+function startFromPlay(fromKeyboard = false) {
+  if (!playScreen.active || !story) return;
+  startedPlayAt = performance.now();
+  playScreen.dismiss(reduced(), fromKeyboard);
+  pos = 0;
+  playing = true;
+  dirty = true;
+  startSound();
+  showSound();
+  void fullscreen.enter();
+  showHint();
+  updateChrome();
+  if (fromKeyboard && !playmark.hidden) playmark.focus({ preventScroll: true });
+}
+playScreenEl.addEventListener("click", (e) => startFromPlay(e.detail === 0));
 playmark.addEventListener("click", () => {
   startSound();
   fadeHint();
@@ -744,11 +809,11 @@ playmark.addEventListener("click", () => {
  * is heard wherever it happens, over a control or outside the window. Holding pauses while held; a release always lets
  * go. A short press is a tap, judged by where it went down.
  */
-const interactive = (e: Event) => !!(e.target as HTMLElement).closest(".chrome, .replay, .share, .cmd, .playmark, .notes-sheet, .read-skip, .text-view");
+const interactive = (e: Event) => !!(e.target as HTMLElement).closest(".chrome, .play-screen, .replay, .share, .cmd, .playmark, .notes-sheet, .read-skip, .text-view");
 let press: { id: number; x: number } | null = null;
 let holdTimer = 0;
 stage.addEventListener("pointerdown", (e) => {
-  if (press || e.button !== 0 || !e.isPrimary || interactive(e)) return;
+  if (press || e.button !== 0 || !e.isPrimary || interactive(e) || playScreen.active || performance.now() - startedPlayAt < 450) return;
   window.clearTimeout(holdTimer);
   press = { id: e.pointerId, x: e.clientX };
   try {
@@ -775,7 +840,8 @@ const release = (e: PointerEvent, tap: boolean) => {
   if (wasHeld || !tap) return;
   startSound();
   fadeHint();
-  const r = stage.getBoundingClientRect();
+  const fr = frameEl.getBoundingClientRect();
+  const r = fr.width > 0 ? fr : stage.getBoundingClientRect();
   const x = (at - r.left) / r.width;
   if (x < 1 / 3) prev();
   else if (x > 2 / 3) next();
@@ -800,6 +866,22 @@ window.addEventListener("keydown", (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   if ((e.target as HTMLElement).closest?.("button, input")) {
     if (e.key === " " || e.key === "Enter") return;
+  }
+  if (e.key === "f" || e.key === "F") {
+    if (!e.repeat) void fullscreen.toggle();
+    return;
+  }
+  if (playScreen.active) {
+    if (e.key === " " || e.key === "Enter") {
+      e.preventDefault();
+      if (!e.repeat) startFromPlay(true);
+    } else if (e.key === "m" || e.key === "M") {
+      setMuted(!sound.muted);
+    } else if (e.key === "h" || e.key === "H") {
+      hideBox.checked = !hideBox.checked;
+      hideBox.dispatchEvent(new Event("change"));
+    }
+    return;
   }
   if (e.key === " " && e.repeat) {
     e.preventDefault();
@@ -834,7 +916,7 @@ function showShare() {
   linkNote.hidden = !(share?.linksEnabled && clip && cards);
   if (!linkNote.hidden) {
     if (terminalActive()) linkNote.replaceChildren("For a link others can open, press ", linkKey, " in your terminal (or run ", linkCommand, ").");
-    else if (share?.interactive) linkNote.replaceChildren("If wywo is still open in your terminal, press ", linkKey, " there. Otherwise run ", linkCommand, ".");
+    else if (share?.interactive) linkNote.replaceChildren("If wywa is still open in your terminal, press ", linkKey, " there. Otherwise run ", linkCommand, ".");
     else linkNote.replaceChildren("For a link others can open, run ", linkCommand, ".");
   }
 }
@@ -864,14 +946,14 @@ $<HTMLButtonElement>("copy").addEventListener("click", async () => {
     if (generation !== loadGeneration) return;
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = `while-you-were-out-${year()}.png`;
+    a.download = `while-you-were-away-${year()}.png`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
     say("This browser would not copy an image, so the card was saved instead.");
   }
 });
 
-/** Puts the copy button over the npx whileyouwereout the card scene draws (beats.ts, the card: T.chip at CHIP's place for the shape). */
+/** Puts the copy button over the npx wywa the card scene draws (beats.ts, the card: T.chip at CHIP's place for the shape). */
 function placeCommand() {
   const ctx = document.createElement("canvas").getContext("2d")!;
   const chip = CHIP[shape];
@@ -1154,6 +1236,7 @@ async function play(recap: Recap, fromSample: boolean) {
     if (!await load(recap, fromSample) || generation !== loadGeneration) return false;
   } catch (err) {
     if (generation === loadGeneration) {
+      playScreen.hide();
       showError(`This story could not start: ${(err as Error).message}`);
       void offerText(recap, generation);
     }

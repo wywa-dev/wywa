@@ -103,7 +103,7 @@ test("offline means no address beyond loopback and link-local", () => {
 test("the question names what, how big, from where and why, says it is the only download and what no means, and carries Cisco's text", () => {
   const want = { file: "libopenh264-2.7.0-linux64.8.so", sha256: "0".repeat(64), url: "https://ciscobinary.openh264.org/libopenh264-2.7.0-linux64.8.so.bz2", bytes: 628_667 };
   const text = question(want, "/home/p/.cache/wywo/openh264", "x64").join("\n");
-  for (const want of ["Cisco's OpenH264 2.7.0 for Linux x64", "about 0.6 MB", "Cisco's own server, ciscobinary.openh264.org", "can't ship one", "patent", "only thing wywo ever downloads", "the story and the cards, just no clip", CISCO_NOTICE]) {
+  for (const want of ["Cisco's OpenH264 2.7.0 for Linux x64", "about 0.6 MB", "Cisco's own server, ciscobinary.openh264.org", "can't ship one", "patent", "only thing wywa ever downloads", "the story and the cards, just no clip", CISCO_NOTICE]) {
     assert.ok(text.includes(want), want);
   }
   assert.ok(HELP.includes(CISCO_NOTICE));

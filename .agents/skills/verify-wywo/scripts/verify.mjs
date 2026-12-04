@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Launch, doctor, guards, exec and cleanup for one verify run of "while you were out".
+// Launch, doctor, guards, exec and cleanup for one verify run of "while you were away".
 import { spawnSync } from "node:child_process";
 import { chmodSync, closeSync, cpSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statfsSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -9,7 +9,7 @@ import {
   readGuard, readJson, releaseLock, runPaths, runProcs, sha256, sleep, startGroup, stopGroup, waitForLoad, writeJson,
 } from "./lib.mjs";
 
-const HELP = `verify.mjs: one isolated verify run of while you were out (npx whileyouwereout)
+const HELP = `verify.mjs: one isolated verify run of while you were away (npx wywa)
 
   verify.mjs id
       print a fresh run id
@@ -191,7 +191,7 @@ async function launch(o) {
   const cli = join(paths.src, "cli");
   const version = readJson(join(cli, "package.json")).version;
   const vendor = join(cli, "vendor", PLATFORM);
-  const tarball = join(cli, "dist", "local", `whileyouwereout-${version}.tgz`);
+  const tarball = join(cli, "dist", "local", `wywa-${version}.tgz`);
   for (const f of [join(vendor, "wrapped"), join(vendor, "wywo-render"), tarball, join(cli, "page", "story.html")]) {
     if (!existsSync(f)) throw new Refusal(`the build did not make ${f}`, EXIT.failed);
   }

@@ -6,7 +6,7 @@
 import { ratioText, runText, yearOf } from "../../share-link/shared/year.mjs";
 
 /** Words that make a line a claim about time alone, the night, the fleet, delegation, records or trust. */
-const TOPICAL = /alone|without you|no word from you|throughout|while you slept|while you were out|latest night|at once|at a time|overlap|started by|agents started|chain|subagent|records|step in|stepping in|stepped in|correction|interruption|overnight|tool calls|shipped|grew|held steady|eased off|hour you were there|^hours in |^[\d.]+ h in /i;
+const TOPICAL = /alone|without you|no word from you|throughout|while you slept|while you were away|latest night|at once|at a time|overlap|started by|agents started|chain|subagent|records|step in|stepping in|stepped in|correction|interruption|overnight|tool calls|shipped|grew|held steady|eased off|hour you were there|^hours in |^[\d.]+ h in /i;
 
 /**
  * Lines that claim or imply the person never stepped in. Corrections are known only as the smarter mode's sampled
@@ -104,7 +104,7 @@ const smallHours = (h, half) => half === "a.m." && (Number(h) === 12 || Number(h
  * (copy/archetypes.json, engine/src/archetype.rs) has a row, so the name a year ends on is held to that year.
  */
 const LINES = [
-  [/^while you were out$/, {}],
+  [/^while you were away$/, {}],
   [/^of those .+, without you\.$/, { alone: "some" }],
   [/^of them without you\. You were there throughout\.$/, { alone: "none" }],
   [/^The bright ones ran with no word from you for \d+ minutes or more\.$/, { alone: "some" }],
@@ -112,7 +112,7 @@ const LINES = [
   [/^theirs, without you$/, { alone: "some" }],
   [/^They never$/, { alone: "none" }],
   [/^worked alone\.$/, { alone: "none" }],
-  [/^While you were out$/, {}],
+  [/^While you were away$/, {}],
   [/^Their longest run$/, {}],
   [/^The longest an agent worked without you\.$/, { alone: "some", runAlone: "most" }],
   [/^The longest an agent (worked with no prompt from you|ran on one prompt from you)\.$/, {}],
@@ -130,7 +130,7 @@ const LINES = [
   [/^No overnight agent work on record\.$/, {}],
   [/^They never worked alone\.$/, { alone: "none" }],
   [/^(\d{2}):\d\d on .+: your latest night\.$/, (m) => (Number(m[1]) < 6 ? { night: "some" } : {})],
-  [/^(An agent kept working|kept an agent running), unbroken, while you were out\.$/, { alone: "some", runAlone: "most" }],
+  [/^(An agent kept working|kept an agent running), unbroken, while you were away\.$/, { alone: "some", runAlone: "most" }],
   [/^Nothing ran overnight\.$/, { overnight: "none", night: "none" }],
   [/^Nothing ran overnight without you\.$/, { overnight: "none" }],
   [/^(\d{1,2}):\d\d (a\.m\.|p\.m\.) on .+: your latest night\.$/, (m) => (smallHours(m[1], m[2]) ? { night: "some" } : {})],
@@ -145,7 +145,7 @@ const LINES = [
   [/^(hour|hours|minute|minutes) without you$/, { alone: "some" }],
   [/^(hour|hours|minute|minutes) your agents worked$/, { alone: "none" }],
   [/^prompts? you sent$/, {}],
-  [/^while you were out · (?:\d{1,2} [A-Z][a-z]{2} )?\d{4}$/, {}],
+  [/^while you were away · (?:\d{1,2} [A-Z][a-z]{2} )?\d{4}$/, {}],
   [/^You sent ([\d,]+) prompts?\.(?: They worked ([\d,]+) (hour|hours|minute|minutes) in all\.)?$/, (m) => ({ prompts: String(num(m[1])), ...(m[2] ? { worked: worked(m[2], m[3]) } : {}) })],
   [/^They worked ([\d,]+) (hour|hours|minute|minutes) in all\.$/, (m) => ({ worked: worked(m[1], m[2]) })],
   [/^.+'s records (before .+ )?are gone\.$/, { coverage: "partial" }],

@@ -1,14 +1,14 @@
-# while you were out
+# while you were away
 
-Your coding agents keep a history on your machine. `npx whileyouwereout` reads it and plays a short animated story in your browser: what your agents ran while you were out, not what you typed. While the story plays, it makes two 14-second clips and three cards for sharing, and stays in your terminal with keys to post them.
+Your coding agents keep a history on your machine. `npx wywa` reads it and plays a short animated story in your browser: what your agents ran while you were away from the keyboard. While the story plays, it makes two 14-second clips and three cards for sharing, and stays in your terminal with keys to post them.
 
-By default, `wywo` keeps your history and recap on your machine. You can approve an upload to [make a link](#a-link) or turn on [the smarter mode](#the-smarter-mode). On Linux, `wywo` asks before downloading [Cisco's H.264 encoder](#the-clip-on-linux-ciscos-openh264) to make the clips.
+By default, `wywa` keeps your history and recap on your machine. You can approve an upload to [make a link](#a-link) or turn on [the smarter mode](#the-smarter-mode). On Linux, `wywa` asks before downloading [Cisco's H.264 encoder](#the-clip-on-linux-ciscos-openh264) to make the clips.
 
 ```sh
-npx whileyouwereout
+npx wywa
 ```
 
-It reads Claude Code, Codex, Pi and T3 Code. It needs Node 18 or later on macOS (Apple silicon or Intel), Linux (x64 or arm64) or Windows (x64). Anywhere else it says so in one line, such as `wywo: while you were out doesn't run on Windows arm64 yet.`, and exits 1.
+It reads Claude Code, Codex, Pi and T3 Code. It needs Node 18 or later on macOS (Apple silicon or Intel), Linux (x64 or arm64) or Windows (x64). Anywhere else it says so in one line, such as `wywa: while you were away doesn't run on Windows arm64 yet.`, and exits 1.
 
 [Source on GitHub](https://github.com/whileyouwereout/wywo)
 
@@ -16,7 +16,7 @@ It reads Claude Code, Codex, Pi and T3 Code. It needs Node 18 or later on macOS 
 
 1. It finds your agent homes and opens `story.html` in your browser at once. While it reads them, the tab shows a reading screen: your agent homes lighting up and their history streaming in. A large history takes a few seconds.
 2. When the read is done it prints one line, prompts, sessions, homes and how long the read took, and writes your numbers into the same `story.html`. The tab notices within a fifth of a second and the story begins there, with no reload. The page is one file. It makes no network request, and its content security policy allows none.
-3. A moment after the story starts, it makes the clips and the cards. They are made with your project names hidden. On Linux, it first asks whether to download Cisco's OpenH264 for the clips, unless a checked copy is already there. Where this machine cannot make the clip, `wywo` says why in one line, makes the cards and the story anyway, and the story and the keys below then offer the cards and no clip or link. On Linux that line is in `wywo`'s words and names what to do, such as `Cisco's OpenH264 is off. Turn it on with npx whileyouwereout --openh264 on.`; `--verbose` adds the renderer's own reason. Elsewhere it is the renderer's reason.
+3. A moment after the story starts, it makes the clips and the cards. They are made with your project names hidden. On Linux, it first asks whether to download Cisco's OpenH264 for the clips, unless a checked copy is already there. Where this machine cannot make the clip, `wywa` says why in one line, makes the cards and the story anyway, and the story and the keys below then offer the cards and no clip or link. On Linux that line is in `wywa`'s words and names what to do, such as `Cisco's OpenH264 is off. Turn it on with npx wywa --openh264 on.`; `--verbose` adds the renderer's own reason. Elsewhere it is the renderer's reason.
 4. It stays open with these keys:
 
 | Key | |
@@ -31,10 +31,10 @@ It reads Claude Code, Codex, Pi and T3 Code. It needs Node 18 or later on macOS 
 
 The post it writes is the same one the story's last card offers:
 
-> While I was out, my agents worked 188 hours without me, 21 at once at their peak.
+> While I was AFK, my agents worked 188 hours without me, 21 at once at their peak.
 > My constellation: The Conductor.
 >
-> What did yours run while you were out? npx whileyouwereout
+> What did yours run while you were away? npx wywa
 
 ## Options
 
@@ -59,40 +59,40 @@ The post it writes is the same one the story's last card offers:
 
 ## The files
 
-They go to `~/Downloads/while-you-were-out-2026/`, or to `~/while-you-were-out-2026/` when there is no Downloads folder. On Linux, your XDG download folder is used. On Windows, `~` is your profile folder, `%USERPROFILE%`.
+They go to `~/Downloads/while-you-were-away-2026/`, or to `~/while-you-were-away-2026/` when there is no Downloads folder. On Linux, your XDG download folder is used. On Windows, `~` is your profile folder, `%USERPROFILE%`.
 
 | File | |
 |---|---|
 | `story.html` | The story. Open it again any time |
 | `recap.json` | The numbers the story is drawn from. It names your project folders, so it is for you, not for sharing |
-| `while-you-were-out-2026.mp4` | 4:5 feed clip at 1080 × 1350 and 60 fps |
-| `while-you-were-out-2026-vertical.mp4` | 9:16 clip for X at 1008 × 1792 and 30 fps |
-| `while-you-were-out-2026-wide.png` | 1200 × 675, for X, Bluesky and LinkedIn |
-| `while-you-were-out-2026-story.png` | 1080 × 1920 |
-| `while-you-were-out-2026-feed.png` | 1080 × 1350 |
-| `while-you-were-out-2026-then-and-now-wide.png`, `-story.png`, `-feed.png` | How your year changed: your first month against your last, at the same three sizes. Only when the story shows that part, and never uploaded with a link |
+| `while-you-were-away-2026.mp4` | 4:5 feed clip at 1080 × 1350 and 60 fps |
+| `while-you-were-away-2026-vertical.mp4` | 9:16 clip for X at 1008 × 1792 and 30 fps |
+| `while-you-were-away-2026-wide.png` | 1200 × 675, for X, Bluesky and LinkedIn |
+| `while-you-were-away-2026-story.png` | 1080 × 1920 |
+| `while-you-were-away-2026-feed.png` | 1080 × 1350 |
+| `while-you-were-away-2026-then-and-now-wide.png`, `-story.png`, `-feed.png` | How your year changed: your first month against your last, at the same three sizes. Only when the story shows that part, and never uploaded with a link |
 
 Both clips run for 14 seconds with the same score. Each is at most 19 MB.
 
 ## What it reads
 
-Homes are found, not assumed: `CLAUDE_CONFIG_DIR`, `~/.claude` and every `~/.claude-*` that holds `projects/` or `history.jsonl`; `CODEX_HOME`, `~/.codex` and every `~/.codex-*` that holds `sessions/`; and T3 Code's own database, read-only, in `userdata/` under `T3CODE_HOME` when that holds one, as T3 Code keeps it, or else under `~/.t3`. On Windows `~` is your profile folder (`%USERPROFILE%`), where Claude Code, Codex and T3 Code keep them: `%USERPROFILE%\.claude`, `%USERPROFILE%\.codex` and `%USERPROFILE%\.t3\userdata\statev2.sqlite`. An agent you run inside WSL keeps its history in that Linux system's home; run `npx whileyouwereout` inside WSL to read it.
+Homes are found, not assumed: `CLAUDE_CONFIG_DIR`, `~/.claude` and every `~/.claude-*` that holds `projects/` or `history.jsonl`; `CODEX_HOME`, `~/.codex` and every `~/.codex-*` that holds `sessions/`; and T3 Code's own database, read-only, in `userdata/` under `T3CODE_HOME` when that holds one, as T3 Code keeps it, or else under `~/.t3`. On Windows `~` is your profile folder (`%USERPROFILE%`), where Claude Code, Codex and T3 Code keep them: `%USERPROFILE%\.claude`, `%USERPROFILE%\.codex` and `%USERPROFILE%\.t3\userdata\statev2.sqlite`. An agent you run inside WSL keeps its history in that Linux system's home; run `npx wywa` inside WSL to read it.
 
 Pi reads `~/.pi/agent/sessions` by default. `PI_CODING_AGENT_DIR` moves the agent home. The scan also reads the folder named by `--session-dir`, `PI_CODING_AGENT_SESSION_DIR` or `sessionDir` in the agent home's `settings.json`, in that order. Each `--pi-dir` adds the sessions in the home or folder you name. It also reads the headless subagent sessions in a Pi extension's subagent folders, `state/<extension>/subagents/` under the agent home.
 
 ## The smarter mode
 
-Fixed rules count your prompts and keep none of their text. The smarter mode is off until you say yes. On your first run in a terminal with `claude` or `codex` signed in, `wywo` asks while it scans. Press `v` to see what it would send. It remembers your answer and skips the question when an agent runs it.
+Fixed rules count your prompts and keep none of their text. The smarter mode is off until you say yes. On your first run in a terminal with `claude` or `codex` signed in, `wywa` asks while it scans. Press `v` to see what it would send. It remembers your answer and skips the question when an agent runs it.
 
 > With the smarter mode on, your own claude or codex reads a summary of your numbers and a sample of your messages. Each message goes back only to the service that already received it. Nothing goes to a service you don't already use.
 
 Your agent writes notes for the story from the summary. You can choose to include project names, stacks, tool use and shipping counts. Each name goes only to an agent that worked on that project. The agent reviews a sample of about 300 messages to check who wrote them and estimate how often you corrected an agent. It uses the preceding reply as context when judging corrections. The story starts while this work runs, and the clips, cards and link omit the agent's notes.
 
-Press `a` in the terminal to change the setting, use `--agent claude` or `--agent codex` to choose the agent, or run `npx whileyouwereout --agent off` to turn the mode off.
+Press `a` in the terminal to change the setting, use `--agent claude` or `--agent codex` to choose the agent, or run `npx wywa --agent off` to turn the mode off.
 
 ## A whole year next time
 
-Claude Code deletes session transcripts after 30 days by default, while it keeps your prompt history much longer. So your prompts can cover the year while your agents' work covers only the last month. When that happens, `wywo` says so in one line. To keep a full year, set this in `~/.claude/settings.json`:
+Claude Code deletes session transcripts after 30 days by default, while it keeps your prompt history much longer. So your prompts can cover the year while your agents' work covers only the last month. When that happens, `wywa` says so in one line. To keep a full year, set this in `~/.claude/settings.json`:
 
 ```json
 { "cleanupPeriodDays": 365 }
@@ -100,29 +100,29 @@ Claude Code deletes session transcripts after 30 days by default, while it keeps
 
 ## In the terminal
 
-`--here` plays the clip in the terminal as pixels, over the Kitty graphics protocol or iTerm2's inline images: Ghostty, Kitty, WezTerm and iTerm2 draw it. When no browser can be shown, as over SSH or on Linux with no display, `wywo` tries this by itself. When the terminal cannot draw images either, it writes the files and prints where they are. Windows Terminal and the Windows console draw neither, so on Windows `--here` opens the story in your browser.
+`--here` plays the clip in the terminal as pixels, over the Kitty graphics protocol or iTerm2's inline images: Ghostty, Kitty, WezTerm and iTerm2 draw it. When no browser can be shown, as over SSH or on Linux with no display, `wywa` tries this by itself. When the terminal cannot draw images either, it writes the files and prints where they are. Windows Terminal and the Windows console draw neither, so on Windows `--here` opens the story in your browser.
 
-Press `q` during playback to go to the share menu while the command makes your files. Ctrl-C stops the command, including playback, the score and any share render in progress. It restores the terminal and exits with status 130. Run `npx whileyouwereout` again to make your share files.
+Press `q` during playback to go to the share menu while the command makes your files. Ctrl-C stops the command, including playback, the score and any share render in progress. It restores the terminal and exits with status 130. Run `npx wywa` again to make your share files.
 
 ## When an agent runs it
 
-When its output is not a terminal, as when you ask Claude Code or Codex to run `npx whileyouwereout`, it asks nothing, opens the tab, and prints only the paths of the files it wrote. Your numbers stay out of the agent's context, because that context goes to the agent's model provider with its next turn. `--numbers` prints them as well, if you want the agent to see them. On Linux it downloads nothing, so there is a clip only if you said yes to Cisco's OpenH264 in a terminal before and have not turned it off; otherwise one line on stderr says why there is none.
+When its output is not a terminal, as when you ask Claude Code or Codex to run `npx wywa`, it asks nothing, opens the tab, and prints only the paths of the files it wrote. Your numbers stay out of the agent's context, because that context goes to the agent's model provider with its next turn. `--numbers` prints them as well, if you want the agent to see them. On Linux it downloads nothing, so there is a clip only if you said yes to Cisco's OpenH264 in a terminal before and have not turned it off; otherwise one line on stderr says why there is none.
 
 ## The clip on Linux: Cisco's OpenH264
 
-The clip is H.264, and H.264 is patented. `wywo` never ships an H.264 encoder it built itself. On macOS it uses Apple's encoder. Linux has none, so it uses Cisco's OpenH264, whose patent licence Cisco pays, but only for Cisco's own binary, downloaded straight from Cisco to your machine.
+The clip is H.264, and H.264 is patented. `wywa` never ships an H.264 encoder it built itself. On macOS it uses Apple's encoder. Linux has none, so it uses Cisco's OpenH264, whose patent licence Cisco pays, but only for Cisco's own binary, downloaded straight from Cisco to your machine.
 
-The first time `wywo` makes a clip on Linux in a terminal, it asks:
+The first time `wywa` makes a clip on Linux in a terminal, it asks:
 
 ```
-  The clip needs an H.264 encoder, and wywo can't ship one. H.264 is patented, and Cisco
+  The clip needs an H.264 encoder, and wywa can't ship one. H.264 is patented, and Cisco
   pays the patent fees only for copies people download from Cisco themselves.
 
-  So wywo can download Cisco's OpenH264 2.7.0 for Linux arm64 (about 0.6 MB) once, from
+  So wywa can download Cisco's OpenH264 2.7.0 for Linux arm64 (about 0.6 MB) once, from
   Cisco's own server, ciscobinary.openh264.org. It is checked against its SHA-256 and kept
-  in ~/.cache/wywo/openh264. It is the only thing wywo ever downloads. If you say no,
+  in ~/.cache/wywo/openh264. It is the only thing wywa ever downloads. If you say no,
   you still get the story and the cards, just no clip.
-  You can turn it off any time with npx whileyouwereout --openh264 off, and back on with --openh264 on.
+  You can turn it off any time with npx wywa --openh264 off, and back on with --openh264 on.
 
   OpenH264 Video Codec provided by Cisco Systems, Inc.
 
@@ -130,7 +130,7 @@ The first time `wywo` makes a clip on Linux in a terminal, it asks:
 ```
 
 - **Yes:** it fetches `libopenh264-2.7.0-linux-arm64.8.so.bz2` (or `linux64` on x64) from `https://ciscobinary.openh264.org/`, decompresses it, and keeps it only if its SHA-256 is the one built into `wywo-render` (`wywo-render openh264` prints the file, hash, address and size). The connection is not trusted; the hash is. It goes to `$XDG_CACHE_HOME/wywo/openh264/`, or `~/.cache/wywo/openh264/`, with Cisco's licence beside it as `BINARY_LICENSE.txt`, and later runs use it without asking.
-- **No:** nothing is downloaded, and you get the story and the cards. It asks again next run; `npx whileyouwereout --openh264 off` stops the question.
+- **No:** nothing is downloaded, and you get the story and the cards. It asks again next run; `npx wywa --openh264 off` stops the question.
 - **It downloads nothing** when output is not a terminal, when the machine has no network address beyond loopback, after a no, or with `--no-download`. **It keeps nothing** when the download fails or does not match the hash, and says so in one line. A file in the cache whose hash does not match is deleted, with one line saying so, and nothing is downloaded that run. In each case the story and the cards are made, and one line says why there is no clip and what to do about it.
 - **What Cisco sees:** the download request from your IP address. Nothing from your history is sent.
 
@@ -138,16 +138,16 @@ The sound in the Linux clip is MP3, whose patents have expired; there is no lice
 
 ### Turning it off and on
 
-Cisco's licence asks that you can turn its binary off and back on. `wywo` keeps the choice in `$XDG_CONFIG_HOME/wywo/settings.json`, or `~/.config/wywo/settings.json`, written beside the file and renamed over it:
+Cisco's licence asks that you can turn its binary off and back on. `wywa` keeps the choice in `$XDG_CONFIG_HOME/wywo/settings.json`, or `~/.config/wywo/settings.json`, written beside the file and renamed over it:
 
 | Command | |
 |---|---|
-| `npx whileyouwereout --openh264 off` | Off: `wywo` never loads the downloaded copy and never asks to download it, even with `--yes-download`, so there is no clip. The copy stays in the cache |
-| `npx whileyouwereout --openh264 on` | On again: the copy in the cache makes the clip, or `wywo` asks before downloading it |
-| `npx whileyouwereout --openh264 status` | Whether it is on and where that is saved, and whether the cache holds Cisco's copy, checked against its SHA-256. It changes nothing |
-| `npx whileyouwereout --openh264 remove` | Off, and the downloaded copy and its licence deleted |
+| `npx wywa --openh264 off` | Off: `wywa` never loads the downloaded copy and never asks to download it, even with `--yes-download`, so there is no clip. The copy stays in the cache |
+| `npx wywa --openh264 on` | On again: the copy in the cache makes the clip, or `wywa` asks before downloading it |
+| `npx wywa --openh264 status` | Whether it is on and where that is saved, and whether the cache holds Cisco's copy, checked against its SHA-256. It changes nothing |
+| `npx wywa --openh264 remove` | Off, and the downloaded copy and its licence deleted |
 
-Each prints what it did and how to undo it, ending with `OpenH264 Video Codec provided by Cisco Systems, Inc.`; then it exits without reading your history. While it is off, a run says so in one line, as `Clip   Cisco's OpenH264 is off. Turn it on with npx whileyouwereout --openh264 on.` in a terminal and `wywo: no clip: Cisco's OpenH264 is off. …` on stderr otherwise. A settings file that cannot be read counts as off, and that line names the file. On macOS and Windows the switch says in one line that Cisco's OpenH264 is used only on Linux.
+Each prints what it did and how to undo it, ending with `OpenH264 Video Codec provided by Cisco Systems, Inc.`; then it exits without reading your history. While it is off, a run says so in one line, as `Clip   Cisco's OpenH264 is off. Turn it on with npx wywa --openh264 on.` in a terminal and `wywa: no clip: Cisco's OpenH264 is off. …` on stderr otherwise. A settings file that cannot be read counts as off, and that line names the file. On macOS and Windows the switch says in one line that Cisco's OpenH264 is used only on Linux.
 
 Cisco's licence for the binary, reproduced in full as condition 4 requires (also in this package as `OPENH264-LICENSE.txt`):
 
@@ -220,9 +220,9 @@ In addition, the Cisco-provided binary of this Software is licensed under Cisco'
 
 ## A link
 
-`--link`, or `l` in the terminal, makes a page with your default clip and cards that you can post as a link. Before it uploads, it lists the default clip, the clip's first frame (a small JPEG the link page shows until the clip plays, made from the clip with your project names hidden and removed again once the link is made or refused), the three cards and the numbers printed on them. It uploads only after you type `y`. Keep the `npx whileyouwereout --delete <link> <code>` command it prints. The code appears only once. Once a post shows the link's preview, X, Bluesky and LinkedIn keep their own copy of the wide card.
+`--link`, or `l` in the terminal, makes a page with your default clip and cards that you can post as a link. Before it uploads, it lists the default clip, the clip's first frame (a small JPEG the link page shows until the clip plays, made from the clip with your project names hidden and removed again once the link is made or refused), the three cards and the numbers printed on them. It uploads only after you type `y`. Keep the `npx wywa --delete <link> <code>` command it prints. The code appears only once. Once a post shows the link's preview, X, Bluesky and LinkedIn keep their own copy of the wide card.
 
-The command uses `https://whileyouwereout.dev` to create links and to delete them by ID. Set `WYWO_LINK_ENDPOINT` to use a different host. A full URL passed to `--delete` uses the host in that URL. Set `WYWO_LINK_ENDPOINT=off` to disable creation and deletion and hide the `l` key from the terminal menu.
+The command uses `https://whileyouwereaway.dev` to create links and to delete them by ID. Set `WYWO_LINK_ENDPOINT` to use a different host. A full URL passed to `--delete` uses the host in that URL. Set `WYWO_LINK_ENDPOINT=off` to disable creation and deletion and hide the `l` key from the terminal menu.
 
 ## Measured
 
@@ -230,7 +230,7 @@ On an Apple M6 Mac (macOS 27), Node 26.13.1 and npm 11.19.1, 24 November 2026, o
 
 ### Enter to the first frame and to the story, cold through `npx`
 
-`scripts/measure/ttff.sh`. Each run empties npm's cache, installs from `cli/dist/local/whileyouwereout-0.1.0.tgz` and runs `whileyouwereout`, with Chrome standing in for `open`. The first frame is the reading screen while the engine reads, or the story when the read ended before the page loaded. The scan ends when the engine has written `recap.json`; the story should start within 1 s of that. Each run is in a terminal unless it says otherwise. "Chrome started for each run" launches a fresh headless Chrome, its own start-up included, and headless Chrome draws WebGL on the CPU. "Chrome already running" keeps one Chrome open with the measuring script attached, as a person's browser is; "GPU" means it draws in a window.
+`scripts/measure/ttff.sh`. Each run empties npm's cache, installs from `cli/dist/local/wywa-0.1.0.tgz` and runs `wywa`, with Chrome standing in for `open`. The first frame is the reading screen while the engine reads, or the story when the read ended before the page loaded. The scan ends when the engine has written `recap.json`; the story should start within 1 s of that. Each run is in a terminal unless it says otherwise. "Chrome started for each run" launches a fresh headless Chrome, its own start-up included, and headless Chrome draws WebGL on the CPU. "Chrome already running" keeps one Chrome open with the measuring script attached, as a person's browser is; "GPU" means it draws in a window.
 
 | History | Browser | Enter to first frame: median, min to max | Within 3 s | Scan end to story: median, min to max | Within 1 s |
 |---|---|---|---|---|---|
@@ -276,7 +276,7 @@ Checked on the binaries in the rebuilt packages on 24 November. The link's clien
 
 ### No clip on this machine
 
-`scripts/measure/no-clip.sh`, with a stand-in renderer that exits 4 for `clip` with a one-line reason and runs the real one for everything else. Without a terminal: exit 0, the story and three cards on stdout and no clip, stderr exactly `wywo: no clip: <reason>`, and `story.html` told there is no clip. In a terminal (`keys.py` with `WYWO_EXPECT_NO_CLIP=1`): the reason printed, the keys reading `c copy card  f show cards  x post on X  b Bluesky  q quit`, `f` showing the cards, `l` saying a link needs the clip, and the other keys as with a clip. Every file of a run is its own: a folder under `$TMPDIR` (or `/tmp`), kept only when a check fails, and the terminal step's output folder inside the home, `out/noclip-<that folder's name>/`, removed at the end; it no longer deletes the home's `while-you-were-out-*` folders, so two runs at once, even on one home, share nothing. Arguments after the home go to `wywo` (the verify skill passes `--only-dirs --claude-dir <home>/.claude`). `WYWO_NOCLIP_CONTROL=1` lets the real renderer make the clip, and its checks fail: the control. 21 of 21 in each of five runs in a row on 24 November, 13 to 15 s each.
+`scripts/measure/no-clip.sh`, with a stand-in renderer that exits 4 for `clip` with a one-line reason and runs the real one for everything else. Without a terminal: exit 0, the story and three cards on stdout and no clip, stderr exactly `wywa: no clip: <reason>`, and `story.html` told there is no clip. In a terminal (`keys.py` with `WYWO_EXPECT_NO_CLIP=1`): the reason printed, the keys reading `c copy card  f show cards  x post on X  b Bluesky  q quit`, `f` showing the cards, `l` saying a link needs the clip, and the other keys as with a clip. Every file of a run is its own: a folder under `$TMPDIR` (or `/tmp`), kept only when a check fails, and the terminal step's output folder inside the home, `out/noclip-<that folder's name>/`, removed at the end; it no longer deletes the home's `while-you-were-away-*` folders, so two runs at once, even on one home, share nothing. Arguments after the home go to `wywa` (the verify skill passes `--only-dirs --claude-dir <home>/.claude`). `WYWO_NOCLIP_CONTROL=1` lets the real renderer make the clip, and its checks fail: the control. 21 of 21 in each of five runs in a row on 24 November, 13 to 15 s each.
 
 One of three earlier runs failed its last check, a renderer still running after `q`. That check ran `pgrep` once over the whole Mac for `wywo-render` or `wrapped scan` followed by the home's path, so another run on the machine could fail it, even one on a home whose path only starts with this one's. With a stand-in renderer for another home running, the old check failed and the new one passed. This run's own renderers had all exited about 2 s before `q`, in a process list taken ten times a second. The check now waits, for up to 10 s, until this run's processes are gone: wywo's process group, which the pseudo-terminal gives it alone, and anything it started that was still alive at `q`. They were gone 35 to 80 ms after wywo exited. A child the run leaves behind on purpose, ignoring SIGHUP and SIGTERM, still fails it, named.
 
@@ -288,27 +288,27 @@ One of three earlier runs failed its last check, a renderer still running after 
 
 ### Cisco's OpenH264 on Linux
 
-`scripts/measure/openh264.sh`, 24 November 2026, in Docker on an Apple silicon Mac (an arm64 Linux VM that mounts the home folder). Each step is a fresh `node:22-bookworm-slim` arm64 container with python3 added for a pseudo-terminal, installing the published layout offline from `whileyouwereout-0.1.0.tgz` and `wywo-linux-arm64-0.1.0.tgz`, on a synthetic home with `--only-dirs`. Its containers, image and network carry the run's name and are removed at the end; the VM's containers, images, networks and volumes were the same afterwards as before. 25 of 25 in each of two runs, after the switch:
+`scripts/measure/openh264.sh`, 24 November 2026, in Docker on an Apple silicon Mac (an arm64 Linux VM that mounts the home folder). Each step is a fresh `node:22-bookworm-slim` arm64 container with python3 added for a pseudo-terminal, installing the published layout offline from `wywa-0.1.0.tgz` and `wywa-linux-arm64-0.1.0.tgz`, on a synthetic home with `--only-dirs`. Its containers, image and network carry the run's name and are removed at the end; the VM's containers, images, networks and volumes were the same afterwards as before. 25 of 25 in each of two runs, after the switch:
 
 | Step | Network | Result |
 |---|---|---|
-| Stdout a pipe | none | exit 0; the story and three cards on stdout, no clip, nothing in the cache. Stderr, one line: `wywo: no clip: On Linux the clip needs Cisco's OpenH264, which wywo downloads only after you say yes in a terminal. Run npx whileyouwereout in one.` |
-| The same with `--verbose` | none | a second line: `wywo: the renderer said: wywo-render clip: no H.264 encoder: the clip needs Cisco's OpenH264 2.7.0 library, given with --openh264 PATH` |
+| Stdout a pipe | none | exit 0; the story and three cards on stdout, no clip, nothing in the cache. Stderr, one line: `wywa: no clip: On Linux the clip needs Cisco's OpenH264, which wywa downloads only after you say yes in a terminal. Run npx wywa in one.` |
+| The same with `--verbose` | none | a second line: `wywa: the renderer said: wywo-render clip: no H.264 encoder: the clip needs Cisco's OpenH264 2.7.0 library, given with --openh264 PATH` |
 | A terminal, with and without `--yes-download` | none | exit 0; no question, one line that the machine is offline, the story and cards, no clip, nothing downloaded |
 | A terminal, `y` | an internal network: an address, no way out | the question, then `Could not download it: ciscobinary.openh264.org …`; exit 0, cards, no clip, nothing in the cache |
-| A terminal, `y` | the default bridge | the question, with `You can turn it off any time with npx whileyouwereout --openh264 off, and back on with --openh264 on.`; the download, the SHA-256 check; the cache holds `libopenh264-2.7.0-linux-arm64.8.so` (`9ac664b0…1ffd82`, Cisco's) and `BINARY_LICENSE.txt`, byte for byte `OPENH264-LICENSE.txt`. The clip: `ffprobe` gives H.264 Constrained Baseline 1080 × 1920 at 60/1 and MP3 at 48 kHz, 14.016 s, 5,648,189 bytes |
+| A terminal, `y` | the default bridge | the question, with `You can turn it off any time with npx wywa --openh264 off, and back on with --openh264 on.`; the download, the SHA-256 check; the cache holds `libopenh264-2.7.0-linux-arm64.8.so` (`9ac664b0…1ffd82`, Cisco's) and `BINARY_LICENSE.txt`, byte for byte `OPENH264-LICENSE.txt`. The clip: `ffprobe` gives H.264 Constrained Baseline 1080 × 1920 at 60/1 and MP3 at 48 kHz, 14.016 s, 5,648,189 bytes |
 | A terminal, again | the default bridge | no question; the clip from the cached copy |
 | Stdout a pipe, again | none | the clip from the cached copy; nothing on stderr |
 | `--openh264 status` | none | `Cisco's OpenH264 is on (the default).`, the copy checked against Cisco's SHA-256, how to turn it off or delete it, Cisco's text; nothing saved |
 | `--openh264 off` | none | `"openh264": "off"` in `~/.config/wywo/settings.json`; the copy kept; how to delete it and turn it back on |
-| A terminal, off, with and without `--yes-download` | the default bridge | no question and no clip, with Cisco's copy in the cache and a network; the copy unchanged; one line, `Clip   Cisco's OpenH264 is off. Turn it on with npx whileyouwereout --openh264 on.` |
-| Stdout a pipe, off | the default bridge | the story, no clip; stderr exactly `wywo: no clip: Cisco's OpenH264 is off. Turn it on with npx whileyouwereout --openh264 on.` |
-| `--openh264 status`, then `on` | none | `Cisco's OpenH264 is off, saved in ~/.config/wywo/settings.json.`; then `Cisco's OpenH264 is on. wywo makes the clip with the checked copy in ~/.cache/wywo/openh264.` |
+| A terminal, off, with and without `--yes-download` | the default bridge | no question and no clip, with Cisco's copy in the cache and a network; the copy unchanged; one line, `Clip   Cisco's OpenH264 is off. Turn it on with npx wywa --openh264 on.` |
+| Stdout a pipe, off | the default bridge | the story, no clip; stderr exactly `wywa: no clip: Cisco's OpenH264 is off. Turn it on with npx wywa --openh264 on.` |
+| `--openh264 status`, then `on` | none | `Cisco's OpenH264 is off, saved in ~/.config/wywo/settings.json.`; then `Cisco's OpenH264 is on. wywa makes the clip with the checked copy in ~/.cache/wywo/openh264.` |
 | Stdout a pipe, on again | none | the clip from the kept copy; nothing on stderr |
-| A terminal, after one byte of the cached library was changed | the default bridge | `The OpenH264 library in ~/.cache/wywo/openh264 was not Cisco's (its SHA-256 did not match), so it was deleted. npx whileyouwereout asks to download it again next time.`; no question, the file gone, cards, no clip |
+| A terminal, after one byte of the cached library was changed | the default bridge | `The OpenH264 library in ~/.cache/wywo/openh264 was not Cisco's (its SHA-256 did not match), so it was deleted. npx wywa asks to download it again next time.`; no question, the file gone, cards, no clip |
 | `--openh264 remove`, with Cisco's copy put back | none | `Cisco's OpenH264 is off, and its downloaded copy in ~/.cache/wywo/openh264 is deleted.`; the folder gone, the setting off |
 | A terminal, after remove | the default bridge | no question, the off line, nothing downloaded |
-| `--openh264 on`, then a terminal, `n` | none, then the default bridge | `Cisco's OpenH264 is on. wywo asks before downloading it from Cisco the next time it makes a clip.`; then the question again, `Nothing downloaded.`, and `Clip   You said no to Cisco's OpenH264, which the clip needs on Linux. npx whileyouwereout asks again next time; npx whileyouwereout --openh264 off stops the question.` |
+| `--openh264 on`, then a terminal, `n` | none, then the default bridge | `Cisco's OpenH264 is on. wywa asks before downloading it from Cisco the next time it makes a clip.`; then the question again, `Nothing downloaded.`, and `Clip   You said no to Cisco's OpenH264, which the clip needs on Linux. npx wywa asks again next time; npx wywa --openh264 off stops the question.` |
 
 Each of `on`, `off`, `status` and `remove` ends with `OpenH264 Video Codec provided by Cisco Systems, Inc.` The settings file was `0600` in a `0700` folder, with nothing left beside it.
 
@@ -318,7 +318,7 @@ On macOS nothing of this runs: the clip uses VideoToolbox, `wywo-render openh264
 
 ### On Windows
 
-On 25 November 2026, `scripts/measure/e2e.mjs` passed 33 of 33 checks in the `windows-e2e` job on GitHub's `windows-latest`, which has no GPU. The job builds the packages there for `x86_64-pc-windows-msvc` with `build.sh` in Git Bash (165 s for `wrapped`, 91 s for `wywo-render`, cold), then `npx --yes --offline` installs the published layout from `whileyouwereout-0.1.0.tgz` and `wywo-win32-x64-0.1.0.tgz` through `cmd`, with stdin empty and stdout a pipe, on a synthetic home (the engine's golden fixtures, and T3 Code's database made from `t3.sql`) in a folder whose name has a space.
+On 25 November 2026, `scripts/measure/e2e.mjs` passed 33 of 33 checks in the `windows-e2e` job on GitHub's `windows-latest`, which has no GPU. The job builds the packages there for `x86_64-pc-windows-msvc` with `build.sh` in Git Bash (165 s for `wrapped`, 91 s for `wywo-render`, cold), then `npx --yes --offline` installs the published layout from `wywa-0.1.0.tgz` and `wywa-win32-x64-0.1.0.tgz` through `cmd`, with stdin empty and stdout a pipe, on a synthetic home (the engine's golden fixtures, and T3 Code's database made from `t3.sql`) in a folder whose name has a space.
 
 | Step | Result |
 |---|---|
@@ -340,21 +340,21 @@ The unit tests (`node --test cli/test/`, 17 of 17) pass on Node 18.20.8 and 26.1
 
 ### Packages
 
-The platform packages carry the SPEC's names. `wywo-win32-x64` is built on GitHub's `windows-latest` for `x86_64-pc-windows-msvc`, with the C runtime linked in, so it needs no Visual C++ Redistributable, and is checked end to end there (see [On Windows](#on-windows)).
+The platform packages carry the SPEC's names. `wywa-win32-x64` is built on GitHub's `windows-latest` for `x86_64-pc-windows-msvc`, with the C runtime linked in, so it needs no Visual C++ Redistributable, and is checked end to end there (see [On Windows](#on-windows)).
 
 | Package | `npm pack` size |
 |---|---|
-| `whileyouwereout` (measured as `wywo`, before the rename) | 157,035 bytes |
-| `wywo-darwin-arm64` | 2,651,224 bytes |
-| `wywo-darwin-x64` | 2,894,662 bytes |
-| `wywo-linux-arm64` | 2,762,492 bytes |
-| `wywo-linux-x64` | 2,943,279 bytes |
-| `wywo-win32-x64` | 2,762,160 bytes (25 November, in CI) |
-| `dist/local/whileyouwereout-0.1.0.tgz`, one file for darwin-arm64 | 2,808,960 bytes |
+| `wywa` (measured as `wywo`, before the rename) | 157,035 bytes |
+| `wywa-darwin-arm64` | 2,651,224 bytes |
+| `wywa-darwin-x64` | 2,894,662 bytes |
+| `wywa-linux-arm64` | 2,762,492 bytes |
+| `wywa-linux-x64` | 2,943,279 bytes |
+| `wywa-win32-x64` | 2,762,160 bytes (25 November, in CI) |
+| `dist/local/wywa-0.1.0.tgz`, one file for darwin-arm64 | 2,808,960 bytes |
 
 Built on 24 November with render-native at `2819bb1`. The platform packages are smaller than before because render-native no longer compiles OpenH264 in. None of them holds Cisco's library.
 
-Both layouts install cold and offline: the single file with `npx --yes --package=./whileyouwereout-0.1.0.tgz whileyouwereout`, and the published layout with `npx --yes --offline --package=./whileyouwereout-0.1.0.tgz --package=./wywo-darwin-arm64-0.1.0.tgz whileyouwereout`, where npm skips the other platforms' packages.
+Both layouts install cold and offline: the single file with `npx --yes --package=./wywa-0.1.0.tgz wywa`, and the published layout with `npx --yes --offline --package=./wywa-0.1.0.tgz --package=./wywa-darwin-arm64-0.1.0.tgz wywa`, where npm skips the other platforms' packages.
 
 ### Cross builds
 
@@ -376,7 +376,7 @@ After a source change, each crate rebuilds in 2 to 52 s; the rebuild of the four
 From a checkout of this repo:
 
 ```sh
-sh cli/scripts/build.sh                     # this machine's binaries, the packages, and cli/dist/local/whileyouwereout-<v>.tgz
+sh cli/scripts/build.sh                     # this machine's binaries, the packages, and cli/dist/local/wywa-<v>.tgz
 sh cli/scripts/build.sh aarch64-apple-darwin x86_64-apple-darwin \
   x86_64-unknown-linux-gnu.2.17 aarch64-unknown-linux-gnu.2.17
 node --test cli/test/
@@ -388,16 +388,16 @@ The checks, each on a synthetic home under `/tmp`:
 
 ```sh
 (cd cli/scripts/measure && bun install)
-T=cli/dist/local/whileyouwereout-0.1.0.tgz
+T=cli/dist/local/wywa-0.1.0.tgz
 sh cli/scripts/measure/ttff.sh $PWD/$T -- /tmp/home 12 tty      # Enter to first frame and to the story, cold through npx
 WARM=1 HEADED=1 sh cli/scripts/measure/ttff.sh $PWD/$T -- real 3 tty   # the same on your own history, with a browser open: timings only
 sh cli/scripts/measure/non-tty.sh $PWD/$T -- /tmp/home           # what an agent sees
 sh cli/scripts/measure/net-block.sh $PWD/$T -- /tmp/home         # the default path with the network blocked
 sh cli/scripts/measure/symbols.sh cli/vendor/*/*                 # socket symbols in the binaries
 python3 cli/scripts/measure/keys.py /tmp/home -- node cli/bin/wywo.js   # the terminal and its keys
-sh cli/scripts/measure/no-clip.sh /tmp/home [wywo args]          # a machine whose renderer cannot make the clip
+sh cli/scripts/measure/no-clip.sh /tmp/home [wywa args]          # a machine whose renderer cannot make the clip
 sh cli/scripts/measure/openh264.sh ~/.cache/agent-wrapped/oh264  # Linux arm64 in Docker: Cisco's OpenH264 asked, fetched, checked, reused, switched off and on, removed, refused
-node cli/scripts/measure/e2e.mjs --engine cli/vendor/<platform>/wrapped --clip cli/dist/whileyouwereout-0.1.0.tgz cli/dist/wywo-<platform>-0.1.0.tgz -- <work dir>   # npx from the tarballs on a synthetic home, then the story in Chrome (CI's windows-e2e)
+node cli/scripts/measure/e2e.mjs --engine cli/vendor/<platform>/wrapped --clip cli/dist/wywa-0.1.0.tgz cli/dist/wywa-<platform>-0.1.0.tgz -- <work dir>   # npx from the tarballs on a synthetic home, then the story in Chrome (CI's windows-e2e)
 node cli/scripts/measure/slow-frames.mjs --cost 200 main=story/dist/index.html   # the page's polls of its own file when each drawn frame holds the main thread 200 ms more, as on a machine drawing in software
 ```
 

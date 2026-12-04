@@ -1,9 +1,9 @@
 import { resolve } from "node:path";
 import { isCalendarDate } from "./date.js";
 
-export const HELP = `while you were out: what your coding agents ran without you
+export const HELP = `while you were away: what your coding agents ran while you were AFK
 
-Usage: npx whileyouwereout [options]
+Usage: npx wywa [options]
 
   --from YYYY-MM-DD     start of the period (default: 1 January of the end date's year)
   --to YYYY-MM-DD       end of the period (default: today)
@@ -19,7 +19,7 @@ Usage: npx whileyouwereout [options]
   --delete LINK-OR-ID CODE
                         delete a share link using its delete code
   --no-open             write the story but leave the browser alone
-  --out-dir DIR         where the files go (default ~/Downloads/while-you-were-out-<year>)
+  --out-dir DIR         where the files go (default ~/Downloads/while-you-were-away-<year>)
   --recap FILE          play this recap instead of reading your history
   --agent MODE         use your signed-in claude or codex for notes, or turn it off
   --facts-out          write the facts and JSON schema for the calling agent
@@ -27,7 +27,7 @@ Usage: npx whileyouwereout [options]
   --numbers             also print the numbers when output is not a terminal
   --no-download         Linux: skip downloads and use a verified cached copy if available
   --yes-download        Linux, in a terminal: download it without asking
-  --openh264 off        Linux: disable Cisco's OpenH264 so wywo makes no clips
+  --openh264 off        Linux: disable Cisco's OpenH264 so wywa makes no clips
   --openh264 on         Linux: use it again, asking before any download
   --openh264 status     Linux: whether it is on, and what is downloaded
   --openh264 remove     Linux: turn it off and delete the downloaded copy
@@ -38,10 +38,10 @@ Usage: npx whileyouwereout [options]
 It reads the history Claude Code, Codex, Pi and T3 Code keep on this machine.
 Nothing leaves it unless you turn on smarter mode or say yes to a share link.
 
-On Linux the clips are encoded by Cisco's OpenH264, which wywo downloads once from
-Cisco after you say yes, and keeps in ~/.cache/wywo/openh264. npx whileyouwereout --openh264 off
+On Linux the clips are encoded by Cisco's OpenH264, which wywa downloads once from
+Cisco after you say yes, and keeps in ~/.cache/wywo/openh264. npx wywa --openh264 off
 turns it off, and --openh264 on turns it back on; the setting is kept in
-~/.config/wywo/settings.json. Its licence is in wywo's README and beside the library.
+~/.config/wywo/settings.json. Its licence is in wywa's README and beside the library.
 OpenH264 Video Codec provided by Cisco Systems, Inc.`;
 
 export class UsageError extends Error {}
@@ -104,7 +104,7 @@ export function parseArgs(argv) {
       case "--verbose": o.verbose = true; break;
       case "-h": case "--help": o.help = true; break;
       case "-v": case "--version": o.version = true; break;
-      default: throw new UsageError(`unknown option ${a.replace(/[\r\n]+/g, " ")}\nRun npx whileyouwereout --help to see the options.`);
+      default: throw new UsageError(`unknown option ${a.replace(/[\r\n]+/g, " ")}\nRun npx wywa --help to see the options.`);
     }
   }
   o.to ??= today();

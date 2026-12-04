@@ -23,7 +23,7 @@ never reaches the captures or the output.
 home reads the home page, its preview card and its preloaded fonts over HTTP, then opens the home
 page in Playwright's Chromium from the run's story/ at 390 x 844 (touch) and 1440 x 900, with every
 request off the stand-in blocked and logged: the headline is set in Instrument Serif, the sky alone
-(the words hidden) lights the page, the copy button puts npx whileyouwereout on the clipboard and says
+(the words hidden) lights the page, the copy button puts npx wywa on the clipboard and says
 "copied", and nothing breaks the content security policy.
 --before reads a link page that does not exist yet, where the page check must fail, and runs the home
 page's browser checks with no click or key press, checked at once on load, after the page tries a
@@ -32,7 +32,7 @@ Captures: <run>/captures/link/. Exit 0 when every check passed, 1 when one faile
 3 a guard refused.`;
 
 const mask = (s, secret = "") => {
-  let out = s.replace(/((?:shown only once:|npx whileyouwereout --delete \S+) )[A-Za-z0-9_-]{43}/g, "$1<delete token, 43 characters, not kept>");
+  let out = s.replace(/((?:shown only once:|npx wywa --delete \S+) )[A-Za-z0-9_-]{43}/g, "$1<delete token, 43 characters, not kept>");
   if (secret) out = out.replaceAll(secret, "<delete token, 43 characters, not kept>");
   return out;
 };
@@ -104,7 +104,7 @@ async function driveLink(o, run, endpoint, cap, c) {
   const pageCheck = async (url) => {
     const page = await get(url);
     const html = page.body.toString("utf8");
-    c.check("the link's page answers with its card in the unfurl tags", page.status === 200 && /<meta property="og:image" content="[^"]+wide\.png"/.test(html) && html.includes("npx whileyouwereout"), `status ${page.status}`);
+    c.check("the link's page answers with its card in the unfurl tags", page.status === 200 && /<meta property="og:image" content="[^"]+wide\.png"/.test(html) && html.includes("npx wywa"), `status ${page.status}`);
     return { page, html };
   };
   if (o.before) return pageCheck(`${endpoint}/aaaaaaaaaaaaaaaa`);
@@ -112,7 +112,7 @@ async function driveLink(o, run, endpoint, cap, c) {
   const out = outDir(paths, "link");
   const r = spawnSync("python3", [join(paths.src, "cli", "scripts", "measure", "keys.py"), paths.home, "--", "node", join(paths.src, "cli", "bin", "wywo.js"), "--only-dirs", "--claude-dir", join(paths.home, ".claude"), "--out-dir", out], { env: appEnv(paths, { WYWO_LINK_ENDPOINT: endpoint }), encoding: "utf8", timeout: 300_000 });
   const text = `${r.stdout}${r.stderr}`;
-  const command = /npx whileyouwereout --delete (\S+) ([A-Za-z0-9_-]{43})/.exec(text);
+  const command = /npx wywa --delete (\S+) ([A-Za-z0-9_-]{43})/.exec(text);
   const token = command?.[2] ?? /shown only once: ([A-Za-z0-9_-]{43})/.exec(text)?.[1];
   const url = new RegExp(`${endpoint.replace(/[.]/g, "\\.")}/([A-Za-z0-9_-]{16})\\b`).exec(text)?.[0];
   writeFileSync(join(cap, "keys.txt"), mask(`${text}exit ${r.status ?? r.signal}\n`, token));
@@ -127,14 +127,14 @@ async function driveLink(o, run, endpoint, cap, c) {
   const { page: pageRes, html } = await pageCheck(url);
   writeFileSync(join(cap, "page.html"), html);
   const unescape = (t) => t.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
-  const post = text.split("\n").map((l) => l.replace(/\r/g, "").trim()).find((l) => /^(While I was out, my agents worked |My agents ran [\d,]+ at once\b|[\d,]+ prompts to my coding agents\.)/.test(l)) ?? "";
+  const post = text.split("\n").map((l) => l.replace(/\r/g, "").trim()).find((l) => /^(While I was AFK, my agents worked |My agents ran [\d,]+ at once\b|[\d,]+ prompts to my coding agents\.)/.test(l)) ?? "";
   const big = [...html.matchAll(/<dt>([^<]*)<\/dt><dd class="[a-z]+">([^<]*)<\/dd>/g)].map((m) => ({ label: unescape(m[1]), value: unescape(m[2]) }));
   const unfurl = unescape(/<meta property="og:description" content="([^"]*)"/.exec(html)?.[1] ?? "");
-  const said = `${big.map((b) => `${b.value} ${b.label}.`).join(" ")} See yours: npx whileyouwereout`;
+  const said = `${big.map((b) => `${b.value} ${b.label}.`).join(" ")} See yours: npx wywa`;
   const postNumbers = post.match(/\d[\d,]*/g) ?? [];
   const cmdRule = /\.cmd code\{([^}]*)\}/.exec(html)?.[1] ?? "";
   const codes = [...html.matchAll(/<code>([^<]*)<\/code>/g)].map((m) => unescape(m[1]));
-  c.check("the page's commands read npx whileyouwereout and are set with ligatures off", codes.length > 0 && codes.every((t) => t === "npx whileyouwereout") && /font-variant-ligatures:none/.test(cmdRule) && /"liga" 0/.test(cmdRule) && /"calt" 0/.test(cmdRule), `${codes.length} commands; .cmd code{${cmdRule}}`);
+  c.check("the page's commands read npx wywa and are set with ligatures off", codes.length > 0 && codes.every((t) => t === "npx wywa") && /font-variant-ligatures:none/.test(cmdRule) && /"liga" 0/.test(cmdRule) && /"calt" 0/.test(cmdRule), `${codes.length} commands; .cmd code{${cmdRule}}`);
   c.check("the page leads with the numbers the post leads with, and its unfurl says the same", post !== "" && postNumbers.length > 0 && postNumbers.every((n, i) => big[i]?.value === n) && big.every((b) => b.value !== "0") && unfurl === said, `post ${JSON.stringify(post)}; page ${JSON.stringify(said)}; unfurl ${JSON.stringify(unfurl)}`);
   const homeHtml = (await get(`${endpoint}/`)).body.toString("utf8");
   const githubUrl = /<a [^>]*href="(https:\/\/github\.com\/[^"]+)"/.exec(homeHtml)?.[1] ?? "";
@@ -142,7 +142,7 @@ async function driveLink(o, run, endpoint, cap, c) {
   const pageCsp = exactLinkCsp(html, pageRes.headers.get("content-security-policy"));
   c.check(
     "the page's CTA links to / and GitHub, tells the maker how to delete it, and keeps the exact strict CSP",
-    alsoHrefs.length === 2 && alsoHrefs[0] === "/" && Boolean(githubUrl) && alsoHrefs[1] === githubUrl && /Made this link\? Delete it with the command wywo printed\./.test(html) && pageCsp.ok && pageRes.headers.get("referrer-policy") === "no-referrer",
+    alsoHrefs.length === 2 && alsoHrefs[0] === "/" && Boolean(githubUrl) && alsoHrefs[1] === githubUrl && /Made this link\? Delete it with the command wywa printed\./.test(html) && pageCsp.ok && pageRes.headers.get("referrer-policy") === "no-referrer",
     `also ${JSON.stringify(alsoHrefs)}, github ${githubUrl || "none"}, csp ${pageCsp.detail}, referrer ${pageRes.headers.get("referrer-policy")}`,
   );
   await withBrowser(paths, "chromium for the link page", async (browser) => {
@@ -185,7 +185,7 @@ async function driveLink(o, run, endpoint, cap, c) {
       const violations = await page.evaluate(() => window.__csp);
       c.check(
         `link ${p.name}: CTA home/GitHub links and delete note are visible, copy works, no third-party request or CSP error`,
-        homeVisible && ghVisible && makerVisible && saidCopy === "copied" && clipText === "npx whileyouwereout" && off.length === 0 && violations.length === 0 && errors.length === 0,
+        homeVisible && ghVisible && makerVisible && saidCopy === "copied" && clipText === "npx wywa" && off.length === 0 && violations.length === 0 && errors.length === 0,
         `home ${homeVisible}, gh ${ghVisible}, maker ${makerVisible}, copy ${JSON.stringify(saidCopy)}/${JSON.stringify(clipText)}, ${off.length} off-host, ${violations.length} csp, ${errors.length} errors`,
       );
       await ctx.close();
@@ -269,8 +269,8 @@ async function driveHome(run, endpoint, cap, c, before = false) {
   const codes = [...html.matchAll(/<code>([^<]*)<\/code>/g)].map((m) => m[1]);
   const source = /<a class="src" href="(https:\/\/github\.com\/[^"]+)"/.exec(html)?.[1];
   check(
-    "home: / sets the headline over the sky and gives npx whileyouwereout, three promise lines and the source, under a policy of hashes",
-    home.status === 200 && html.includes('<div class="sky" aria-hidden="true"><canvas>') && /<h1><span>The world your agents built<\/span>/.test(html) && promise.length === 3 && codes.length > 0 && codes.every((t) => t === "npx whileyouwereout") && Boolean(source) && /^default-src 'none'/.test(csp) && !/unsafe-inline|data:/.test(csp),
+    "home: / sets the headline over the sky and gives npx wywa, three promise lines and the source, under a policy of hashes",
+    home.status === 200 && html.includes('<div class="sky" aria-hidden="true"><canvas>') && /<h1><span>The world your agents built<\/span>/.test(html) && promise.length === 3 && codes.length > 0 && codes.every((t) => t === "npx wywa") && Boolean(source) && /^default-src 'none'/.test(csp) && !/unsafe-inline|data:/.test(csp),
     `status ${home.status}; ${promise.length} promise lines; commands ${JSON.stringify(codes)}; source ${source ?? "none"}`,
   );
   const image = /<meta property="og:image" content="([^"]+)"/.exec(html)?.[1] ?? "";
@@ -317,7 +317,7 @@ async function driveHome(run, endpoint, cap, c, before = false) {
       await page.waitForTimeout(150);
       const said = await copy.locator(".hint").textContent();
       const clip = await page.evaluate(() => navigator.clipboard.readText());
-      c.check(`home ${p.name}: the copy button puts npx whileyouwereout on the clipboard and says copied`, said === "copied" && clip === "npx whileyouwereout", `${JSON.stringify(said)}, clipboard ${JSON.stringify(clip)}`);
+      c.check(`home ${p.name}: the copy button puts npx wywa on the clipboard and says copied`, said === "copied" && clip === "npx wywa", `${JSON.stringify(said)}, clipboard ${JSON.stringify(clip)}`);
       const violations = await page.evaluate(() => window.__csp);
       c.check(`home ${p.name}: no request left the stand-in, nothing broke the policy, no page error`, off.length === 0 && violations.length === 0 && errors.length === 0, `${off.length} off the stand-in, ${violations.length} violations${violations.length ? `: ${violations.slice(0, 3).join("; ")}` : ""}, ${errors.length} errors`);
       await ctx.close();

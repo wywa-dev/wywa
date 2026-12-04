@@ -1,5 +1,5 @@
 //! The three cards: the constellation inside a faint ring of the year, its name,
-//! the two biggest numbers, "while you were out" and `npx whileyouwereout`. Coordinates
+//! the two biggest numbers, "while you were away" and `npx wywa`. Coordinates
 //! are the card's own pixels.
 
 use crate::clip::{coverage_line, time_unit};
@@ -334,7 +334,7 @@ pub fn render(r: &Recap, look: &Look, shape: Shape) -> Pixmap {
     pix
 }
 
-/// `npx whileyouwereout` in the warm accent, inside a thin rounded outline. `baseline` is the text's.
+/// `npx wywa` in the warm accent, inside a thin rounded outline. `baseline` is the text's.
 #[allow(clippy::too_many_arguments)]
 pub fn command(f: &mut Fonts, pix: &mut Pixmap, look: &Look, x: f32, baseline: f32, size: f32, c: [u8; 3], align: Align) {
     let st = Style::new(look.w_title, size).track(look.track_brand).literal();
@@ -415,14 +415,14 @@ mod tests {
     fn the_title_line_carries_the_recaps_own_year() {
         let look = crate::look::Look::bundled();
         let mut r = Recap::load(repo().join("fixtures/edge/multi-year.json").to_str().unwrap()).unwrap();
-        assert_eq!(super::brand_and_period(&r, &look), "while you were out \u{b7} 2026");
+        assert_eq!(super::brand_and_period(&r, &look), "while you were away \u{b7} 2026");
         r.period.to = "2031-01-02".into();
-        assert_eq!(super::brand_and_period(&r, &look), "while you were out \u{b7} 2031");
+        assert_eq!(super::brand_and_period(&r, &look), "while you were away \u{b7} 2031");
         r.period.to = "2026".into();
-        assert_eq!(super::brand_and_period(&r, &look), "while you were out \u{b7} 2026");
+        assert_eq!(super::brand_and_period(&r, &look), "while you were away \u{b7} 2026");
         for missing in ["", "0000-01-01", "0000", "12345", "2026x", "26-01-01"] {
             r.period.to = missing.into();
-            assert_eq!(super::brand_and_period(&r, &look), "while you were out", "{missing:?}");
+            assert_eq!(super::brand_and_period(&r, &look), "while you were away", "{missing:?}");
         }
     }
 
@@ -458,7 +458,7 @@ mod tests {
     #[test]
     fn a_command_is_shaped_one_glyph_per_character() {
         let mut f = Fonts::new(1.0);
-        for text in ["npx whileyouwereout", "npx whileyouwereout --link"] {
+        for text in ["npx wywa", "npx wywa --link"] {
             let lit = f.width(&Style::new(400.0, 100.0).literal(), text);
             assert!(lit > 0.0);
             assert_eq!(f.glyph_count(&Style::new(400.0, 100.0).literal(), text), text.chars().count(), "{text}");

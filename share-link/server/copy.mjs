@@ -37,11 +37,11 @@ export const NUMBER_LABELS = {
 
 /** The file names the "Exactly what was uploaded" list gives each slot. */
 export const UPLOADED_NAMES = {
-  clip: "while-you-were-out.mp4",
-  still: "while-you-were-out-first-frame.jpg",
-  wide: "while-you-were-out-wide.png",
-  story: "while-you-were-out-story.png",
-  feed: "while-you-were-out-feed.png",
+  clip: "while-you-were-away.mp4",
+  still: "while-you-were-away-first-frame.jpg",
+  wide: "while-you-were-away-wide.png",
+  story: "while-you-were-away-story.png",
+  feed: "while-you-were-away-feed.png",
 };
 
 export const SLOT_CAPTIONS = {

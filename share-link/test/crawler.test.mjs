@@ -50,17 +50,17 @@ test("the link unfurls as a large image card for every crawler", async () => {
       const { tags, title, headBytes } = readMeta(html);
       assert.ok(headBytes < 16_384, `the head is ${headBytes} bytes; some crawlers stop reading early`);
 
-      assert.equal(title, `${ARCHETYPE_NAMES.foreman} · while you were out`);
+      assert.equal(title, `${ARCHETYPE_NAMES.foreman} · while you were away`);
       assert.equal(tags["og:title"], title);
       assert.equal(tags["og:type"], "website");
-      assert.equal(tags["og:site_name"], "while you were out");
+      assert.equal(tags["og:site_name"], "while you were away");
       assert.equal(tags["og:url"], link.url);
-      assert.equal(tags["og:description"], "188 hours their agents worked without them. 21 agents at once, at their peak. See yours: npx whileyouwereout");
+      assert.equal(tags["og:description"], "188 hours their agents worked without them. 21 agents at once, at their peak. See yours: npx wywa");
       assert.equal(tags["og:image"], `${link.url}/wide.png`);
       assert.equal(tags["og:image:width"], "1200");
       assert.equal(tags["og:image:height"], "675");
       assert.equal(tags["og:image:type"], "image/png");
-      assert.ok(tags["og:image:alt"].includes("npx whileyouwereout"));
+      assert.ok(tags["og:image:alt"].includes("npx wywa"));
       assert.equal(tags["twitter:card"], "summary_large_image");
       assert.equal(tags["twitter:image"], tags["og:image"]);
       assert.equal(tags["twitter:title"], title);
@@ -88,10 +88,10 @@ test("the page and its unfurl lead as the post does: agents at once with no time
   day.agentWork.minutes = day.agentWork.minutesAlone = 0;
   await withServer({}, async (server) => {
     for (const [f, want, note] of [
-      ["one-day", "1 prompt they sent. See yours: npx whileyouwereout", "No agent work was measured."],
-      ["zero-alone", "17 agents at once, at their peak. 417 hours their agents worked. See yours: npx whileyouwereout", "Agent work on record since 17 Aug 2026."],
-      ["single-prompt", "7 minutes their agents worked without them. 1 prompt they sent. See yours: npx whileyouwereout", null],
-      ["prompts-only", "6,064 prompts they sent. See yours: npx whileyouwereout", "No agent work was measured."],
+      ["one-day", "1 prompt they sent. See yours: npx wywa", "No agent work was measured."],
+      ["zero-alone", "17 agents at once, at their peak. 417 hours their agents worked. See yours: npx wywa", "Agent work on record since 17 Aug 2026."],
+      ["single-prompt", "7 minutes their agents worked without them. 1 prompt they sent. See yours: npx wywa", null],
+      ["prompts-only", "6,064 prompts they sent. See yours: npx wywa", "No agent work was measured."],
     ]) {
       const link = await createLink({ endpoint: server.url, files: syntheticFiles(), share: shareFromRecap(f === "one-day" ? day : edge(f)) });
       const html = await (await fetch(link.url, { headers: { "user-agent": CRAWLERS.x } })).text();
@@ -99,9 +99,9 @@ test("the page and its unfurl lead as the post does: agents at once with no time
       assert.equal(tags["og:description"], want, f);
       assert.equal(tags["twitter:description"], want, f);
       const big = [...html.matchAll(/<dt>([^<]*)<\/dt><dd class="[a-z]+">([^<]*)<\/dd>/g)].map((m) => `${decode(m[2])} ${decode(m[1])}.`).join(" ");
-      assert.equal(`${big} See yours: npx whileyouwereout`, want, `${f}: the page's big numbers`);
+      assert.equal(`${big} See yours: npx wywa`, want, `${f}: the page's big numbers`);
       assert.equal(/<p class="note">([^<]*)<\/p>/.exec(html)?.[1] ?? null, note, `${f}: the coverage note matches the story's`);
-      assert.ok(html.slice(html.indexOf("<body>")).includes("while you were&nbsp;out") && !/ were out/.test(html.slice(html.indexOf("<body>"))), `${f}: "were out" never wraps apart`);
+      assert.ok(html.slice(html.indexOf("<body>")).includes("while you were&nbsp;away") && !/ were out/.test(html.slice(html.indexOf("<body>"))), `${f}: "were away" never wraps apart`);
       await deleteLink(link);
     }
   });

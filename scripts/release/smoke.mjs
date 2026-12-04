@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Installs whileyouwereout and one platform package from their tarballs as npx would from the registry, with an empty npm cache
-// and no registry to fall back on, then runs `whileyouwereout --help` and a full run on a synthetic home copied from
+// Installs wywa and one platform package from their tarballs as npx would from the registry, with an empty npm cache
+// and no registry to fall back on, then runs `wywa --help` and a full run on a synthetic home copied from
 // engine/fixtures. It passes when both exit 0 and the full run writes the story page, the recap and the three cards.
 // The home is both HOME and, on Windows, USERPROFILE, where Node finds it; npx runs through the shell there, as a
 // person types it in cmd.
@@ -18,11 +18,11 @@ if (!dirArg || !platform) {
   process.exit(2);
 }
 const dir = resolve(dirArg);
-const main = readdirSync(dir).find((f) => /^whileyouwereout-\d.*\.tgz$/.test(f));
-const version = main?.slice("whileyouwereout-".length, -".tgz".length);
-const plat = `wywo-${platform}-${version}.tgz`;
+const main = readdirSync(dir).find((f) => /^wywa-\d.*\.tgz$/.test(f));
+const version = main?.slice("wywa-".length, -".tgz".length);
+const plat = `wywa-${platform}-${version}.tgz`;
 if (!main || !existsSync(join(dir, plat))) {
-  console.error(`smoke: need whileyouwereout-<version>.tgz and ${plat} in ${dir}`);
+  console.error(`smoke: need wywa-<version>.tgz and ${plat} in ${dir}`);
   process.exit(2);
 }
 
@@ -50,9 +50,9 @@ const env = {
 };
 const quote = (a) => (/[\s"&|<>^()%!]/.test(a) ? `"${a}"` : a);
 
-function wywo(args) {
+function runWywa(args) {
   const homes = ["--only-dirs", "--claude-dir", join(home, ".claude"), "--codex-dir", join(home, ".codex")];
-  const full = ["--yes", "--offline", `--package=${join(dir, main)}`, `--package=${join(dir, plat)}`, "whileyouwereout", ...homes, ...args];
+  const full = ["--yes", "--offline", `--package=${join(dir, main)}`, `--package=${join(dir, plat)}`, "wywa", ...homes, ...args];
   const o = { env, cwd: work, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 600_000, maxBuffer: 16 << 20 };
   const t0 = Date.now();
   const r = win ? spawnSync(["npx", ...full].map(quote).join(" "), { ...o, shell: true }) : spawnSync("npx", full, o);
@@ -61,18 +61,18 @@ function wywo(args) {
 
 const node = spawnSync(process.execPath, ["--version"], { encoding: "utf8" }).stdout.trim();
 const npm = spawnSync(win ? "npm --version" : "npm", win ? [] : ["--version"], { encoding: "utf8", shell: win }).stdout.trim();
-console.log(`== node ${node}, npm ${npm}, whileyouwereout ${version} with wywo-${platform}`);
+console.log(`== node ${node}, npm ${npm}, wywa ${version} with wywa-${platform}`);
 let fails = 0;
 const tail = (s) => s.trim().split(/\r?\n/).slice(-20).map((l) => `  ${l}`).join("\n");
 
-const help = wywo(["--help"]);
-if (help.code === 0 && /whileyouwereout/.test(help.out + help.err)) console.log("PASS --help");
+const help = runWywa(["--help"]);
+if (help.code === 0 && /^while you were away:/m.test(help.out + help.err)) console.log("PASS --help");
 else {
   console.log(`FAIL --help: exit ${help.code}\n${tail(help.out + help.err)}`);
   fails = 1;
 }
 
-const run = wywo(["--agent", "off", "--no-open", "--out-dir", out]);
+const run = runWywa(["--agent", "off", "--no-open", "--out-dir", out]);
 const written = existsSync(out) ? readdirSync(out) : [];
 const cards = written.filter((f) => /-(wide|story|feed)\.png$/.test(f)).length;
 if (run.code === 0 && written.includes("story.html") && written.includes("recap.json") && cards === 3) {

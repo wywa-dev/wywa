@@ -7,10 +7,11 @@ import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { crc32, deflateSync } from 'node:zlib';
+import { brotliCompressSync, crc32, deflateSync, gzipSync } from 'node:zlib';
 import { clearGitRepoEnv } from '../git-env.mjs';
 import { checkPackages, readPackages } from '../release/check-packages.mjs';
 import { publish } from '../release/publish.mjs';
+import { BUDGET, binaryText } from '../release/media-text.mjs';
 import { scan } from '../release/scan-public.mjs';
 import { GITHUB_URL } from '../../share-link/server/copy.mjs';
 
@@ -49,27 +50,27 @@ function tarball(dir, name, version, files) {
   execFileSync('tar', ['-czf', join(dir, `${name}-${version}.tgz`), '-C', src, 'package']);
 }
 
-/** A release of whileyouwereout with linux-x64, darwin-arm64 and win32-x64; change() edits each package's parts before packing. */
+/** A release of wywa with linux-x64, darwin-arm64 and win32-x64; change() edits each package's parts before packing. */
 function release({ licensed = true, change = (_name, parts) => parts } = {}) {
   const dir = scratch();
   const common = licensed ? { license: 'MIT', repository: { type: 'git', url: `git+https://github.com/${REPO}.git` } } : { license: NO_LICENCE };
   const platforms = { 'linux-x64': ['linux', 'x64'], 'darwin-arm64': ['darwin', 'arm64'], 'win32-x64': ['win32', 'x64'] };
   for (const [platform, [os, cpu]] of Object.entries(platforms)) {
-    const name = `wywo-${platform}`;
+    const name = `wywa-${platform}`;
     const parts = change(name, {
       manifest: { name, version: VERSION, ...common, os: [os], cpu: [cpu], files: ['bin/'] },
       files: ['wrapped', 'wywo-render'].map((b) => [`bin/${b}${os === 'win32' ? '.exe' : ''}`, executable(os, cpu), os === 'win32' ? 0o644 : 0o755]),
     });
     tarball(dir, parts.manifest.name, parts.manifest.version, [['package.json', JSON.stringify(parts.manifest)], ...parts.files, ...(licensed ? [['LICENSE', 'MIT']] : [])]);
   }
-  const parts = change('whileyouwereout', {
+  const parts = change('wywa', {
     manifest: {
-      name: 'whileyouwereout', version: VERSION, ...common, type: 'module', bin: { whileyouwereout: 'bin/wywo.js', wywo: 'bin/wywo.js' },
-      optionalDependencies: { 'wywo-darwin-arm64': VERSION, 'wywo-linux-x64': VERSION, 'wywo-win32-x64': VERSION },
+      name: 'wywa', version: VERSION, ...common, type: 'module', bin: { wywa: 'bin/wywo.js', wywo: 'bin/wywo.js' },
+      optionalDependencies: { 'wywa-darwin-arm64': VERSION, 'wywa-linux-x64': VERSION, 'wywa-win32-x64': VERSION },
     },
     files: [['bin/wywo.js', '#!/usr/bin/env node\n'], ['lib/bins.js', 'export const SUPPORTED = ["darwin-arm64", "linux-x64", "win32-x64"];\n']],
   });
-  tarball(dir, 'whileyouwereout', VERSION, [['package.json', JSON.stringify(parts.manifest)], ...parts.files, ...(licensed ? [['LICENSE', 'MIT']] : [])]);
+  tarball(dir, 'wywa', VERSION, [['package.json', JSON.stringify(parts.manifest)], ...parts.files, ...(licensed ? [['LICENSE', 'MIT']] : [])]);
   return dir;
 }
 
@@ -114,30 +115,30 @@ test('one consistent release has no problems, and an unlicensed one is only held
   const ok = await check(release(), { repo: REPO, tag: `v${VERSION}` });
   assert.deepEqual(ok.problems, []);
   assert.deepEqual(ok.blockers, []);
-  assert.deepEqual(ok.order.map((p) => p.manifest.name), ['wywo-darwin-arm64', 'wywo-linux-x64', 'wywo-win32-x64', 'whileyouwereout']);
+  assert.deepEqual(ok.order.map((p) => p.manifest.name), ['wywa-darwin-arm64', 'wywa-linux-x64', 'wywa-win32-x64', 'wywa']);
 
   const unlicensed = await check(release({ licensed: false }), {});
   assert.deepEqual(unlicensed.problems, []);
   assert.ok(unlicensed.blockers.some((b) => b.includes(`licence is ${NO_LICENCE}`)));
-  assert.ok(unlicensed.blockers.some((b) => /whileyouwereout has no LICENSE/.test(b)));
+  assert.ok(unlicensed.blockers.some((b) => /wywa has no LICENSE/.test(b)));
   assert.ok(unlicensed.blockers.some((b) => /repository\.url/.test(b)));
 });
 
 test('each way a release can disagree with itself is named', async () => {
   const cases = [
-    [/wywo-linux-x64 is 1\.2\.4/, (n, p) => (n === 'wywo-linux-x64' ? { ...p, manifest: { ...p.manifest, version: '1.2.4' } } : p)],
-    [/asks for wywo-linux-x64@\^1\.2\.3/, (n, p) => (n === 'whileyouwereout' ? { ...p, manifest: { ...p.manifest, optionalDependencies: { ...p.manifest.optionalDependencies, 'wywo-linux-x64': `^${VERSION}` } } } : p)],
-    [/wywo-win32-x64: bin\/wywo-render is built for win32-arm64/, (n, p) => (n === 'wywo-win32-x64' ? { ...p, files: [p.files[0], ['bin/wywo-render.exe', executable('win32', 'arm64'), 0o644]] } : p)],
-    [/wywo-win32-x64 has no bin\/wrapped/, (n, p) => (n === 'wywo-win32-x64' ? { ...p, files: [['bin/wrapped', executable('win32', 'x64'), 0o755], p.files[1]] } : p)],
-    [/wywo-darwin-arm64 has cpu \["x64"\]/, (n, p) => (n === 'wywo-darwin-arm64' ? { ...p, manifest: { ...p.manifest, cpu: ['x64'] } } : p)],
-    [/wywo-darwin-arm64: bin\/wrapped is built for darwin-x64/, (n, p) => (n === 'wywo-darwin-arm64' ? { ...p, files: [['bin/wrapped', executable('darwin', 'x64'), 0o755], p.files[1]] } : p)],
-    [/bin\/wywo-render is not executable/, (n, p) => (n === 'wywo-linux-x64' ? { ...p, files: [p.files[0], ['bin/wywo-render', executable('linux', 'x64'), 0o644]] } : p)],
-    [/no package for wywo-linux-arm64/, (n, p) => (n === 'whileyouwereout' ? { ...p, manifest: { ...p.manifest, optionalDependencies: { ...p.manifest.optionalDependencies, 'wywo-linux-arm64': VERSION } } } : p)],
-    [/lib\/bins\.js supports darwin-arm64; optionalDependencies list darwin-arm64, linux-x64, win32-x64/, (n, p) => (n === 'whileyouwereout' ? { ...p, files: [p.files[0], ['lib/bins.js', 'export const SUPPORTED = ["darwin-arm64"];\n']] } : p)],
-    [/wywo-linux-x64 names a different repository/, (n, p) => (n === 'wywo-linux-x64' ? { ...p, manifest: { ...p.manifest, repository: { type: 'git', url: 'git+https://github.com/other/thing.git' } } } : p)],
-    [/whileyouwereout carries vendor\//, (n, p) => (n === 'whileyouwereout' ? { ...p, files: [...p.files, ['vendor/linux-x64/wrapped', 'x']] } : p)],
-    [/whileyouwereout's bins are wywo, not whileyouwereout and wywo/, (n, p) => (n === 'whileyouwereout' ? { ...p, manifest: { ...p.manifest, bin: { wywo: 'bin/wywo.js' } } } : p)],
-    [/whileyouwereout's bins whileyouwereout and wywo do not share one entry/, (n, p) => (n === 'whileyouwereout' ? { ...p, manifest: { ...p.manifest, bin: { whileyouwereout: 'bin/wywo.js', wywo: 'bin/other.js' } } } : p)],
+    [/wywa-linux-x64 is 1\.2\.4/, (n, p) => (n === 'wywa-linux-x64' ? { ...p, manifest: { ...p.manifest, version: '1.2.4' } } : p)],
+    [/asks for wywa-linux-x64@\^1\.2\.3/, (n, p) => (n === 'wywa' ? { ...p, manifest: { ...p.manifest, optionalDependencies: { ...p.manifest.optionalDependencies, 'wywa-linux-x64': `^${VERSION}` } } } : p)],
+    [/wywa-win32-x64: bin\/wywo-render is built for win32-arm64/, (n, p) => (n === 'wywa-win32-x64' ? { ...p, files: [p.files[0], ['bin/wywo-render.exe', executable('win32', 'arm64'), 0o644]] } : p)],
+    [/wywa-win32-x64 has no bin\/wrapped/, (n, p) => (n === 'wywa-win32-x64' ? { ...p, files: [['bin/wrapped', executable('win32', 'x64'), 0o755], p.files[1]] } : p)],
+    [/wywa-darwin-arm64 has cpu \["x64"\]/, (n, p) => (n === 'wywa-darwin-arm64' ? { ...p, manifest: { ...p.manifest, cpu: ['x64'] } } : p)],
+    [/wywa-darwin-arm64: bin\/wrapped is built for darwin-x64/, (n, p) => (n === 'wywa-darwin-arm64' ? { ...p, files: [['bin/wrapped', executable('darwin', 'x64'), 0o755], p.files[1]] } : p)],
+    [/bin\/wywo-render is not executable/, (n, p) => (n === 'wywa-linux-x64' ? { ...p, files: [p.files[0], ['bin/wywo-render', executable('linux', 'x64'), 0o644]] } : p)],
+    [/no package for wywa-linux-arm64/, (n, p) => (n === 'wywa' ? { ...p, manifest: { ...p.manifest, optionalDependencies: { ...p.manifest.optionalDependencies, 'wywa-linux-arm64': VERSION } } } : p)],
+    [/lib\/bins\.js supports darwin-arm64; optionalDependencies list darwin-arm64, linux-x64, win32-x64/, (n, p) => (n === 'wywa' ? { ...p, files: [p.files[0], ['lib/bins.js', 'export const SUPPORTED = ["darwin-arm64"];\n']] } : p)],
+    [/wywa-linux-x64 names a different repository/, (n, p) => (n === 'wywa-linux-x64' ? { ...p, manifest: { ...p.manifest, repository: { type: 'git', url: 'git+https://github.com/other/thing.git' } } } : p)],
+    [/wywa carries vendor\//, (n, p) => (n === 'wywa' ? { ...p, files: [...p.files, ['vendor/linux-x64/wrapped', 'x']] } : p)],
+    [/wywa's bins are wywo, not wywa and wywo/, (n, p) => (n === 'wywa' ? { ...p, manifest: { ...p.manifest, bin: { wywo: 'bin/wywo.js' } } } : p)],
+    [/wywa's bins wywa and wywo do not share one entry/, (n, p) => (n === 'wywa' ? { ...p, manifest: { ...p.manifest, bin: { wywa: 'bin/wywo.js', wywo: 'bin/other.js' } } } : p)],
   ];
   for (const [want, change] of cases) {
     const { problems } = await check(release({ change }));
@@ -157,7 +158,7 @@ test('packages that all name a fork fail the release check', async () => {
   }) });
   for (const options of [{}, { repo: fork }]) {
     const { problems } = await check(dir, options);
-    assert.ok(problems.some((problem) => problem.includes('git+https://github.com/whileyouwereout/wywo.git')), problems.join('\n'));
+    assert.ok(problems.some((problem) => problem.includes(`git+https://github.com/${REPO}.git`)), problems.join('\n'));
   }
 });
 
@@ -196,19 +197,19 @@ async function withNpm(npm, fn) {
   }
 }
 
-test('publishing goes platform packages first and whileyouwereout last, and a re-run skips what is already up', async () => {
+test('publishing goes platform packages first and wywa last, and a re-run skips what is already up', async () => {
   const dir = release();
-  const npm = fakeNpm({ published: [`wywo-darwin-arm64@${VERSION}`] });
+  const npm = fakeNpm({ published: [`wywa-darwin-arm64@${VERSION}`] });
   await withNpm(npm.npm, () => publish({ dir, repo: REPO, tag: `v${VERSION}` }, () => {}));
-  assert.deepEqual(npm.publishes(), [`wywo-linux-x64-${VERSION}.tgz`, `wywo-win32-x64-${VERSION}.tgz`, `whileyouwereout-${VERSION}.tgz`]);
+  assert.deepEqual(npm.publishes(), [`wywa-linux-x64-${VERSION}.tgz`, `wywa-win32-x64-${VERSION}.tgz`, `wywa-${VERSION}.tgz`]);
   assert.match(npm.calls(), /--access public --tag latest/);
 });
 
-test('a failed platform publish stops before whileyouwereout', async () => {
+test('a failed platform publish stops before wywa', async () => {
   const dir = release();
-  const npm = fakeNpm({ failOn: `wywo-linux-x64-${VERSION}` });
+  const npm = fakeNpm({ failOn: `wywa-linux-x64-${VERSION}` });
   await withNpm(npm.npm, () => assert.rejects(publish({ dir, repo: REPO }, () => {}), /run again to continue/));
-  assert.deepEqual(npm.publishes(), [`wywo-darwin-arm64-${VERSION}.tgz`, `wywo-linux-x64-${VERSION}.tgz`]);
+  assert.deepEqual(npm.publishes(), [`wywa-darwin-arm64-${VERSION}.tgz`, `wywa-linux-x64-${VERSION}.tgz`]);
 });
 
 /** npm as each Node the release workflow may name bundles it: the real-npm test must run the same major. */
@@ -234,7 +235,7 @@ test('the real npm gets each tarball as a path: publish.mjs given a relative fol
     child.stderr.on('data', (d) => (out += d));
     const code = await new Promise((ok) => child.on('close', ok));
     assert.equal(code, 0, out);
-    for (const name of ['wywo-darwin-arm64', 'wywo-linux-x64', 'wywo-win32-x64', 'whileyouwereout']) assert.match(out, new RegExp(`${name}@${VERSION} would be published`));
+    for (const name of ['wywa-darwin-arm64', 'wywa-linux-x64', 'wywa-win32-x64', 'wywa']) assert.match(out, new RegExp(`${name}@${VERSION} would be published`));
     assert.doesNotMatch(out, /ls-remote/);
   } finally {
     registry.close();
@@ -334,14 +335,14 @@ test('a listed synthetic asset counts only when its command remakes it byte for 
 // The private-data scan, with the synthetic term "firstname". Every encoded value is made at run time, so this file,
 // which the public export carries, holds none of them itself.
 const TERM = 'firstname';
-const scanTree = () => {
+const scanTree = (terms = [TERM]) => {
   const tree = scratch();
   const cache = scratch();
   const put = (path, content) => {
     mkdirSync(join(tree, path, '..'), { recursive: true });
     writeFileSync(join(tree, path), content);
   };
-  return { tree, cache, put, run: () => scan(tree, { username: 'ownername', terms: [TERM], cache, ownHome: 'ownhomedir' }) };
+  return { tree, cache, put, run: () => scan(tree, { username: 'ownername', terms, cache, ownHome: 'ownhomedir' }) };
 };
 const label = (f) => `${f.path}:${f.line ?? '-'} ${f.kind}${f.decoded ? ` in ${f.decoded}` : ''}`;
 const pins = (put, entries) => put('scripts/release/pinned-binaries.json', JSON.stringify(Object.fromEntries(entries.map(([path, bytes]) => [path, { sha256: createHash('sha256').update(bytes).digest('hex'), licence: 'MIT', source: 'made by this test' }]))));
@@ -450,24 +451,25 @@ test('encoded names and home paths are found in any text file: quotes, base64url
   ]);
 });
 
+/** A PNG chunk. */
+const chunk = (type, data) => {
+  const head = Buffer.alloc(4);
+  head.writeUInt32BE(data.length);
+  const body = Buffer.concat([Buffer.from(type, 'latin1'), data]);
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(crc32(body));
+  return Buffer.concat([head, body, crc]);
+};
+/** A 1 × 1 PNG with the given chunks between its header and its pixels. */
+const pngOf = (...chunks) => Buffer.concat([
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+  chunk('IHDR', Buffer.from([0, 0, 0, 1, 0, 0, 0, 1, 8, 0, 0, 0, 0])),
+  ...chunks,
+  chunk('IDAT', deflateSync(Buffer.from([0, 0]))),
+  chunk('IEND', Buffer.alloc(0)),
+]);
 /** A 1 × 1 PNG with a compressed text chunk, so the words are in the file but not in its bytes as text. */
-function pngWithComment(text) {
-  const chunk = (type, data) => {
-    const head = Buffer.alloc(4);
-    head.writeUInt32BE(data.length);
-    const body = Buffer.concat([Buffer.from(type, 'latin1'), data]);
-    const crc = Buffer.alloc(4);
-    crc.writeUInt32BE(crc32(body));
-    return Buffer.concat([head, body, crc]);
-  };
-  return Buffer.concat([
-    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-    chunk('IHDR', Buffer.from([0, 0, 0, 1, 0, 0, 0, 1, 8, 0, 0, 0, 0])),
-    chunk('zTXt', Buffer.concat([Buffer.from('Comment\0\0', 'latin1'), deflateSync(Buffer.from(text))])),
-    chunk('IDAT', deflateSync(Buffer.from([0, 0]))),
-    chunk('IEND', Buffer.alloc(0)),
-  ]);
-}
+const pngWithComment = (text) => pngOf(chunk('zTXt', Buffer.concat([Buffer.from('Comment\0\0', 'latin1'), deflateSync(Buffer.from(text))])));
 
 /** A JPEG of the given segments ([marker, bytes]) and entropy-coded scan data, as a camera or encoder lays one out. */
 function jpegOf(segments, scan) {
@@ -506,6 +508,218 @@ test('a binary is read where it can hold words, segments, chunks, boxes and name
     'media/text.png:- private term',
     'media/title.mp4:- private term',
   ], 'the term in a COM segment, in EXIF as UTF-16, in a zTXt chunk and in an MP4 title is found; the address in JPEG scan data and in mdat is not');
+});
+
+/** A full box: version and flags, then the payload. */
+const fullBox = (type, ...payload) => box(type, Buffer.alloc(4), ...payload);
+/** An MP4 track whose handler is `handler` and whose one sample entry is `entry`. */
+const track = (handler, entry) => box('trak', box('mdia',
+  fullBox('hdlr', Buffer.alloc(4), Buffer.from(handler, 'latin1'), Buffer.alloc(13)),
+  box('minf', box('stbl', fullBox('stsd', Buffer.from([0, 0, 0, 1]), box(entry, Buffer.alloc(8))))),
+));
+
+/** A WOFF2 of the given tables ([tag, bytes]), with an optional metadata block (XML) and private block. */
+function woff2Of(tables, { xml, priv, compressed, surplus } = {}) {
+  const base128 = (n) => {
+    const out = [n & 0x7f];
+    for (n >>>= 7; n; n >>>= 7) out.unshift(0x80 | (n & 0x7f));
+    return Buffer.from(out);
+  };
+  const dir = Buffer.concat(tables.map(([tag, data]) => Buffer.concat([Buffer.from([63]), Buffer.from(tag, 'latin1'), base128(data.length)])));
+  const stream = brotliCompressSync(Buffer.concat([...tables.map(([, data]) => data), surplus ?? Buffer.alloc(0)]));
+  const meta = xml === undefined ? Buffer.alloc(0) : brotliCompressSync(Buffer.from(xml));
+  const head = Buffer.alloc(48);
+  const metaAt = 48 + dir.length + stream.length;
+  const privAt = metaAt + meta.length;
+  const length = privAt + (priv?.length ?? 0);
+  head.write('wOF2', 0, 'latin1');
+  head.writeUInt32BE(0x00010000, 4);
+  head.writeUInt32BE(length, 8);
+  head.writeUInt16BE(tables.length, 12);
+  head.writeUInt32BE(compressed ?? stream.length, 20);
+  if (xml !== undefined) [metaAt, meta.length, Buffer.byteLength(xml)].forEach((v, k) => head.writeUInt32BE(v, 28 + 4 * k));
+  if (priv) [privAt, priv.length].forEach((v, k) => head.writeUInt32BE(v, 40 + 4 * k));
+  return Buffer.concat([head, dir, stream, meta, priv ?? Buffer.alloc(0)]);
+}
+
+test('compressed text is decompressed only within a per-file budget, and a file that would outgrow it is a binary format finding', () => {
+  const t = scanTree();
+  const zeros = (mib) => deflateSync(Buffer.alloc(mib << 20));
+  t.put('media/bomb-iccp.png', pngOf(chunk('iCCP', Buffer.concat([Buffer.from('icc\0\0', 'latin1'), zeros(9)]))));
+  t.put('media/bomb-split.png', pngOf(...[1, 2].map(() => chunk('zTXt', Buffer.concat([Buffer.from('Comment\0\0', 'latin1'), zeros(5)])))));
+  t.put('media/bomb-meta.woff2', woff2Of([['name', Buffer.alloc(6)]], { xml: ' '.repeat(9 << 20) }));
+  t.put('media/small.png', pngOf(chunk('iCCP', Buffer.concat([Buffer.from('icc\0\0', 'latin1'), zeros(1)]))));
+  const got = t.run().findings.filter((f) => f.kind !== 'unproven binary').map(label).sort();
+  assert.deepEqual(got, [
+    'media/bomb-iccp.png:- binary format',
+    'media/bomb-meta.woff2:- binary format',
+    'media/bomb-split.png:- binary format',
+  ], 'one iCCP past the budget, two zTXt that pass it only together and a WOFF2 metadata block past it are refused; a 1 MiB profile is not');
+});
+
+test('an MP4 with a text, subtitle or timed-metadata track is a finding, plain or fragmented, since its words in mdat are not read', () => {
+  const t = scanTree();
+  const words = Buffer.concat([Buffer.from([0, 17]), Buffer.from('made by Firstname', 'latin1')]);
+  const ftyp = box('ftyp', Buffer.from('isom', 'latin1'));
+  t.put('media/subtitles.mp4', Buffer.concat([ftyp, box('moov', track('sbtl', 'tx3g')), box('mdat', words)]));
+  t.put('media/timed.mp4', Buffer.concat([ftyp, box('moov', box('mvex', box('trex', Buffer.alloc(24))), track('meta', 'mett')), box('moof', box('traf', box('tfhd', Buffer.alloc(8)))), box('mdat', words)]));
+  t.put('media/video.mp4', Buffer.concat([ftyp, box('moov', track('vide', 'avc1'), track('soun', 'mp4a')), box('mdat', words)]));
+  const got = t.run().findings.filter((f) => f.kind !== 'unproven binary').map(label).sort();
+  assert.deepEqual(got, [
+    'media/subtitles.mp4:- media text track',
+    'media/timed.mp4:- media text track',
+  ], 'a tx3g subtitle track and a fragmented timed-metadata track are reported; a video and sound track are not, and mdat is not read');
+});
+
+test('a WOFF2 is read in its metadata block, its private block and its text tables, and one that does not parse is a finding', () => {
+  const t = scanTree();
+  const term = Buffer.from('made by Firstname', 'latin1');
+  const name = Buffer.from([0, 0, 0, 0, 0, 6]);
+  t.put('fonts/meta-block.woff2', woff2Of([['name', name]], { xml: '<metadata><vendor name="made by Firstname"/></metadata>' }));
+  t.put('fonts/private.woff2', woff2Of([['name', name]], { priv: term }));
+  t.put('fonts/meta-table.woff2', woff2Of([['name', name], ['meta', term]]));
+  t.put('fonts/clean.woff2', woff2Of([['name', name], ['GSUB', Buffer.alloc(4)]], { xml: '<metadata/>' }));
+  t.put('fonts/truncated.woff2', Buffer.concat([Buffer.from('wOF2', 'latin1'), Buffer.from([0, 1, 0, 0, 0, 0])]));
+  t.put('fonts/huge-stream.woff2', woff2Of([['name', name]], { compressed: 0xffffffff }));
+  t.put('fonts/long-name.woff2', woff2Of([['name', Buffer.from([0, 0, 0, 1, 0, 18, 0, 3, 0, 1, 4, 9, 0, 1, 0, 200, 0, 0])]]));
+  const got = t.run().findings.filter((f) => f.kind !== 'unproven binary').map(label).sort();
+  assert.deepEqual(got, [
+    'fonts/huge-stream.woff2:- binary format',
+    'fonts/long-name.woff2:- binary format',
+    'fonts/meta-block.woff2:- private term',
+    'fonts/meta-table.woff2:- private term',
+    'fonts/private.woff2:- private term',
+    'fonts/truncated.woff2:- binary format',
+  ], 'the term is found in the metadata XML, the private block and a meta table; a cut-short header, a stream past the end and a name past its table are refused');
+});
+
+test('JPEG fill bytes, metadata between scans and text after EOI or IEND are read as a decoder reads them', () => {
+  const t = scanTree();
+  const term = Buffer.from('made by Firstname', 'latin1');
+  const sos = Buffer.from([0xff, 0xda, 0, 8, 1, 1, 0, 0, 63, 0]);
+  const com = Buffer.concat([Buffer.from([0xff, 0xfe, 0, term.length + 2]), term]);
+  t.put('media/fill.jpg', jpegOf([], Buffer.from([1, 0xff, 0xff, 0xff, 0xd0, 2, 0xff, 0x00, 3, 0xff, 0xff])));
+  t.put('media/between.jpg', Buffer.concat([Buffer.from([0xff, 0xd8]), sos, Buffer.from([1, 2]), com, sos, Buffer.from([3, 4, 0xff, 0xd9])]));
+  t.put('media/after-eoi.jpg', Buffer.concat([jpegOf([], Buffer.from([1, 2, 3])), term]));
+  t.put('media/after-iend.png', Buffer.concat([pngOf(), term]));
+  const got = t.run().findings.filter((f) => f.kind !== 'unproven binary').map(label).sort();
+  assert.deepEqual(got, [
+    'media/after-eoi.jpg:- private term',
+    'media/after-iend.png:- private term',
+    'media/between.jpg:- private term',
+  ], 'a run of FF fill bytes before a restart or the end is no format error; a comment between two scans and words after EOI and IEND are found');
+});
+
+test('a PNG iTXt chunk is read as UTF-8, so an accented name in its text or translated keyword is found', () => {
+  const accented = 'firstnamé';
+  const t = scanTree([accented]);
+  const itxt = (translated, text, compressed = false) => chunk('iTXt', Buffer.concat([
+    Buffer.from(`Comment\0${compressed ? '\x01' : '\0'}\0en\0`, 'latin1'), Buffer.from(`${translated}\0`), compressed ? deflateSync(Buffer.from(text)) : Buffer.from(text),
+  ]));
+  t.put('media/itxt-text.png', pngOf(itxt('Kommentar', `made by ${accented}`)));
+  t.put('media/itxt-zipped.png', pngOf(itxt('Kommentar', `made by ${accented}`, true)));
+  t.put('media/itxt-keyword.png', pngOf(itxt(`${accented}s note`, 'hello')));
+  const got = t.run().findings.filter((f) => f.kind !== 'unproven binary').map(label).sort();
+  assert.deepEqual(got, [
+    'media/itxt-keyword.png:- private term',
+    'media/itxt-text.png:- private term',
+    'media/itxt-zipped.png:- private term',
+  ], 'the accented term is found in plain and compressed iTXt text and in the translated keyword');
+});
+
+/** A WOFF2 with its header's word at `offset` set to `value`. */
+const patched = (font, ...edits) => {
+  const out = Buffer.from(font);
+  for (const [offset, value] of edits) out.writeUInt32BE(value, offset);
+  return out;
+};
+/** An SVG table of the given documents ([bytes] or [offset, length] spans, relative to the document list). */
+function svgTable(docs) {
+  const list = Buffer.alloc(2 + 12 * docs.length);
+  list.writeUInt16BE(docs.length);
+  let at = list.length;
+  const bodies = [];
+  docs.forEach((d, k) => {
+    const [offset, length] = Buffer.isBuffer(d) ? [at, d.length] : d;
+    list.writeUInt16BE(k, 2 + 12 * k);
+    list.writeUInt16BE(k, 4 + 12 * k);
+    list.writeUInt32BE(offset, 6 + 12 * k);
+    list.writeUInt32BE(length, 10 + 12 * k);
+    if (Buffer.isBuffer(d)) {
+      bodies.push(d);
+      at += d.length;
+    }
+  });
+  const head = Buffer.alloc(10);
+  head.writeUInt32BE(10, 2);
+  return Buffer.concat([head, list, ...bodies]);
+}
+
+test('a WOFF2 is held to its own layout: gzipped SVG documents are read, and surplus stream bytes, misplaced blocks, a bare signature and repeated name records are handled', () => {
+  const t = scanTree();
+  const name = Buffer.from([0, 0, 0, 0, 0, 6]);
+  const doc = (text) => Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg"><title>${text}</title></svg>`);
+  t.put('fonts/svg-gzip.woff2', woff2Of([['name', name], ['SVG ', svgTable([gzipSync(doc('made by Firstname'))])]]));
+  t.put('fonts/svg-span.woff2', woff2Of([['name', name], ['SVG ', svgTable([doc('hello'), [0, 4096]])]]));
+  t.put('fonts/svg-clean.woff2', woff2Of([['name', name], ['SVG ', svgTable([gzipSync(doc('hello')), doc('hi')])]]));
+  t.put('fonts/surplus.woff2', woff2Of([['name', name]], { surplus: Buffer.from('trailing words') }));
+  const both = woff2Of([['name', name]], { xml: '<metadata/>', priv: Buffer.from('private words') });
+  const metaAt = both.readUInt32BE(28);
+  t.put('fonts/meta-in-stream.woff2', patched(both, [28, 48]));
+  t.put('fonts/blocks-overlap.woff2', patched(both, [40, metaAt]));
+  t.put('fonts/bare.woff2', Buffer.from('wOF2', 'latin1'));
+  // 4,000 records that all point at one 4 KiB string, and 2,500 that each point at a different 4 KiB one.
+  const names = (count, offsetOf) => {
+    const table = Buffer.alloc(6 + 12 * count + 4096 + count);
+    table.writeUInt16BE(count, 2);
+    table.writeUInt16BE(6 + 12 * count, 4);
+    for (let r = 0; r < count; r++) {
+      table.writeUInt16BE(3, 6 + 12 * r);
+      table.writeUInt16BE(4096, 14 + 12 * r);
+      table.writeUInt16BE(offsetOf(r), 16 + 12 * r);
+    }
+    Buffer.from('made by Firstname', 'utf16le').swap16().copy(table, 6 + 12 * count);
+    return table;
+  };
+  t.put('fonts/names-repeated.woff2', woff2Of([['name', names(4000, () => 0)]]));
+  t.put('fonts/names-distinct.woff2', woff2Of([['name', names(2500, (r) => r)]]));
+  const got = t.run().findings.filter((f) => f.kind !== 'unproven binary').map(label).sort();
+  assert.deepEqual(got, [
+    'fonts/bare.woff2:- binary format',
+    'fonts/blocks-overlap.woff2:- binary format',
+    'fonts/meta-in-stream.woff2:- binary format',
+    'fonts/names-distinct.woff2:- binary format',
+    'fonts/names-repeated.woff2:- private term',
+    'fonts/surplus.woff2:- binary format',
+    'fonts/svg-gzip.woff2:- private term',
+    'fonts/svg-span.woff2:- binary format',
+  ], 'the term in a gzipped SVG document and in one name string pointed at 4,000 times is found once each; a document past its table, stream bytes no table claims, a block inside the stream or over another, a bare signature and 10 MB of distinct name strings are refused');
+});
+
+test('uncompressed SVG documents are read once, as part of their table, however many overlapping spans point into it', () => {
+  const count = 200;
+  const start = 2 + 12 * count;
+  const body = Buffer.from('<svg>hello</svg>'.repeat(2048));
+  const table = svgTable([body, ...Array.from({ length: count - 1 }, (_, k) => [start + k + 1, body.length - k - 1])]);
+  const { error, text } = binaryText(woff2Of([['name', Buffer.from([0, 0, 0, 0, 0, 6])], ['SVG ', table]]));
+  assert.equal(error, null);
+  assert.ok(text.length < 8 * table.length, `${text.length} characters read from a ${table.length}-byte table`);
+});
+
+test('a malformed iTXt chunk written as latin1 is still read as latin1', () => {
+  const accented = 'firstnamé';
+  const t = scanTree([accented]);
+  const itxt = (translated, text) => chunk('iTXt', Buffer.concat([Buffer.from('Comment\0\0\0en\0', 'latin1'), Buffer.from(`${translated}\0`, 'latin1'), Buffer.from(text, 'latin1')]));
+  t.put('media/latin1-text.png', pngOf(itxt('Kommentar', `made by ${accented}`)));
+  t.put('media/latin1-keyword.png', pngOf(itxt(`${accented}s note`, 'hello')));
+  const got = t.run().findings.filter((f) => f.kind !== 'unproven binary').map(label).sort();
+  assert.deepEqual(got, ['media/latin1-keyword.png:- private term', 'media/latin1-text.png:- private term']);
+});
+
+test('the decompression budget allows exactly its size and refuses one byte more', () => {
+  const profile = (size) => pngOf(chunk('iCCP', Buffer.concat([Buffer.from('icc\0\0', 'latin1'), deflateSync(Buffer.alloc(size))])));
+  assert.equal(binaryText(profile(BUDGET)).error, null, 'a profile of exactly the budget is read');
+  assert.match(binaryText(profile(BUDGET + 1)).error, /budget/, 'one byte more is refused');
 });
 
 test('a binary must be remade or pinned, its contents are still scanned, and a copy of it in the cache counts under any name and at any path', () => {
@@ -560,7 +774,7 @@ function exportRepo({ licensed }) {
   cpSync(join(root, 'scripts/release'), join(repo, 'scripts/release'), { recursive: true });
   for (const f of ['git-env.sh', 'git-env.mjs']) cpSync(join(root, 'scripts', f), join(repo, 'scripts', f));
   mkdirSync(join(repo, 'cli'));
-  writeFileSync(join(repo, 'cli/package.json'), JSON.stringify({ name: 'whileyouwereout', version: VERSION, license: 'MIT' }));
+  writeFileSync(join(repo, 'cli/package.json'), JSON.stringify({ name: 'wywa', version: VERSION, license: 'MIT' }));
   mkdirSync(join(repo, 'research'));
   writeFileSync(join(repo, 'research/notes.md'), 'private research\n');
   if (licensed) writeFileSync(join(repo, 'LICENSE'), 'MIT\n');
@@ -592,7 +806,7 @@ test(EXPORT_TEST, () => {
   const exported = (...args) => execFileSync('git', ['-C', out, ...args], { encoding: 'utf8' }).trim();
   assert.equal(exported('rev-list', '--count', 'HEAD'), '1');
   assert.equal(exported('remote'), '');
-  assert.equal(exported('log', '-1', '--format=%an <%ae>'), 'while you were out <noreply@whileyouwereout.dev>');
+  assert.equal(exported('log', '-1', '--format=%an <%ae>'), 'while you were away <noreply@whileyouwereaway.dev>');
   const listed = exported('ls-tree', '-r', '--name-only', 'HEAD').split('\n');
   assert.ok(listed.includes('LICENSE') && listed.includes('cli/package.json') && listed.includes('scripts/release/export-public.sh'));
   assert.ok(!listed.some((p) => p.startsWith('research/')));

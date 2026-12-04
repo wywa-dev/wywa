@@ -85,7 +85,7 @@ test("the longest run uses neutral words up to half alone and mentions absence p
   for (const [minutesAlone, statement] of [
     [0, "An agent kept working, unbroken."],
     [6, "An agent kept working, unbroken."],
-    [7, "An agent kept working, unbroken, while you were out."],
+    [7, "An agent kept working, unbroken, while you were away."],
   ] as const) {
     const recap = { ...r, agentWork: { ...r.agentWork, longestRun: { ...r.agentWork.longestRun, minutes: 12, minutesAlone } } };
     const lines = drawn(recap, "run", 7100).filter((x) => x.a > 0.05).map((x) => x.s);
@@ -107,7 +107,7 @@ test("the new lines are known to the contradiction check and agree with a recap 
     ...moonsLines(165, 489, 500, true),
     ...moonsLines(489, 489, 500, true),
     "hours ran overnight, without you.",
-    "An agent kept working, unbroken, while you were out.",
+    "An agent kept working, unbroken, while you were away.",
   ].filter((l): l is string => !!l);
   const recap = { agentWork: { minutes: 21420, minutesAlone: 300, minutesAloneOvernight: 40, longestRun: { minutes: 60, minutesAlone: 45 } }, fleet: { peakParallel: { sessions: 3 } }, totals: { prompts: 8115, sessions: 30, agentStartedSessions: 20, subagentSessions: 4 } };
   expect(contradictions(lines, recap)).toEqual([]);
@@ -119,13 +119,13 @@ test("the card says what the share cards say: short labels, and the title line w
   expect(labels(sampleRecap())).toEqual(["hours without you", "agents at once"]);
   expect(labels(edge("zero-alone"))).toContain("hours your agents worked");
   expect(labels(edge("prompts-only"))).toEqual(["prompts you sent"]);
-  expect(brandAndYear({ period: { to: "2031-01-02" } })).toBe("while you were out · 2031");
-  expect(brandAndYear({ period: { to: "" } })).toBe("while you were out");
+  expect(brandAndYear({ period: { to: "2031-01-02" } })).toBe("while you were away · 2031");
+  expect(brandAndYear({ period: { to: "" } })).toBe("while you were away");
 });
 
 test("the short no-time-alone label still claims no time alone, so a year with time alone cannot carry it", () => {
   const recap = { agentWork: { minutes: 600, minutesAlone: 300, minutesAloneOvernight: 0 } };
-  expect(contradictions(["hours without you", "while you were out · 2026", "prompts you sent", "agents at once"], recap)).toEqual([]);
+  expect(contradictions(["hours without you", "while you were away · 2026", "prompts you sent", "agents at once"], recap)).toEqual([]);
   expect(contradictions(["hours your agents worked"], recap)).toEqual(['alone: "hours your agents worked" says none; "the recap: 300 of 600 agent minutes alone" says part']);
 });
 
@@ -296,7 +296,7 @@ test("the card says where agent work starts when the records are partial, under 
     const said = drawn(partial, "card", 5800, { shape });
     const cover = said.find((x) => x.s === "agent work since 17 Aug")!;
     const label = said.find((x) => x.s === "hours without you")!;
-    const brand = said.find((x) => x.s.startsWith("while you were out"))!;
+    const brand = said.find((x) => x.s.startsWith("while you were away"))!;
     expect(cover.a).toBeGreaterThan(0.75);
     expect(cover.y1 - cover.y0).toBeGreaterThan(29.5);
     expect(cover.y0 - label.y1).toBeGreaterThan(6);

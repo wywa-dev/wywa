@@ -38,7 +38,7 @@ type Camera = Omit<Pose, "k" | "cx" | "cy">;
 type Form = ReturnType<typeof spiral> & { pose(t: number, rm: boolean): Pose };
 
 /**
- * 3. While you were out, the Launch Spiral (locked 1 December): the longest run. A warm star
+ * 3. While you were away, the Launch Spiral (locked 1 December): the longest run. A warm star
  * burns at the eye of a shallow whirlpool; the run spirals out of it toward you, a jewel for every hour, and lands on
  * the bloom. Plays only when there is a run on record. `prompt` is the point lit as your prompt, which the fleet takes
  * as you; the probes feed the checks.
@@ -709,7 +709,7 @@ function drawColumn(ctx: CanvasRenderingContext2D, wide: boolean, facts: Facts, 
   T.number(ctx, elapsed(facts, headU(t, rm)), x, wide ? 372 : 430, {
     size: heroSize, weight: 270, align, color: ROLE.number("agentMinutes"), alpha: at(LAUNCH_AT - 260, 360), rise: 10,
   });
-  const statement = facts.mostlyAlone ? "An agent kept working, unbroken, while you were out." : "An agent kept working, unbroken.";
+  const statement = facts.mostlyAlone ? "An agent kept working, unbroken, while you were away." : "An agent kept working, unbroken.";
   line(ctx, statement, x, wide ? 448 : 516, wide ? 40 : 44, width, align, C_INK, at(LAUNCH_AT + 220));
 
   const sub = wide ? 30 : 32;

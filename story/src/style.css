@@ -16,7 +16,7 @@
 }
 
 :root {
-  --void: #020204;
+  --void: #040507;
   --stage: #06070a;
   --ink: rgb(239 233 222);
   --ink-dim: rgb(239 233 222 / 0.62);
@@ -52,39 +52,62 @@ body {
 }
 
 .shell {
+  width: 100vw;
   height: 100dvh;
   display: grid;
   place-items: center;
+  background: var(--stage);
 }
 
 .stage {
   container-type: inline-size;
   position: relative;
-  aspect-ratio: 9 / 16;
-  height: min(calc(100dvh - 40px), calc((100vw - 40px) * 16 / 9));
+  width: 100%;
+  height: 100%;
   background: var(--stage);
-  border-radius: 18px;
   overflow: hidden;
-  box-shadow: 0 0 0 1px rgb(239 233 222 / 0.06), 0 30px 80px -20px rgb(0 0 0 / 0.9);
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
   cursor: pointer;
 }
 
-/* A wide window's stage: 16:9, as large as the window allows. */
-.stage[data-shape="wide"] {
-  aspect-ratio: 16 / 9;
-  height: auto;
-  width: min(calc(100vw - 40px), calc((100dvh - 40px) * 16 / 9));
+.stage[data-fixed="true"] {
+  aspect-ratio: 9 / 16;
+  width: auto;
+  height: min(100dvh, calc(100vw * 16 / 9));
 }
 
-@media (max-width: 600px) {
-  .stage {
-    height: min(100dvh, calc(100vw * 16 / 9));
-    border-radius: 0;
-    box-shadow: none;
-  }
+.stage[data-fixed="true"][data-shape="wide"] {
+  aspect-ratio: 16 / 9;
+  height: auto;
+  width: min(100vw, calc(100dvh * 16 / 9));
+}
+
+.frame {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  pointer-events: none;
+  container-type: inline-size;
+  aspect-ratio: 9 / 16;
+  height: min(100dvh, calc(100vw * 16 / 9));
+  width: auto;
+}
+
+.stage[data-shape="wide"] .frame {
+  aspect-ratio: 16 / 9;
+  width: min(100vw, calc(100dvh * 16 / 9));
+  height: auto;
+}
+
+.stage[data-fixed="true"] .frame {
+  width: 100%;
+  height: 100%;
+}
+
+.frame > * {
+  pointer-events: auto;
 }
 
 canvas {
@@ -96,6 +119,7 @@ canvas {
 .reading {
   position: absolute;
   inset: 0;
+  z-index: 4;
   pointer-events: none;
 }
 
@@ -109,7 +133,7 @@ canvas {
 
 .progress {
   position: absolute;
-  inset: 14px 14px auto;
+  inset: calc(14px + env(safe-area-inset-top)) calc(14px + env(safe-area-inset-right)) auto calc(14px + env(safe-area-inset-left));
   display: flex;
   gap: 4px;
   pointer-events: none;
@@ -133,12 +157,37 @@ canvas {
 
 .chrome {
   position: absolute;
-  top: 28px;
-  right: 14px;
+  top: calc(24px + env(safe-area-inset-top));
+  right: calc(14px + env(safe-area-inset-right));
+  z-index: 3;
   display: flex;
-  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 4px 10px;
   opacity: 0.55;
   transition: opacity 200ms ease;
+}
+
+.chrome .icon,
+.chrome .switch {
+  min-height: 32px;
+}
+
+@container (max-width: 440px) {
+  .chrome {
+    left: calc(14px + env(safe-area-inset-left));
+    top: calc(20px + env(safe-area-inset-top));
+    right: calc(12px + env(safe-area-inset-right));
+    gap: 0 10px;
+  }
+
+  .chrome .icon,
+  .chrome .switch {
+    font-size: 11px;
+    gap: 6px;
+    padding: 6px 2px;
+  }
 }
 
 .chrome:hover,
@@ -191,8 +240,8 @@ canvas {
 /* Whether the story plays: a small triangle while it plays, two bars and the word while it is paused. */
 .playmark {
   position: absolute;
-  left: 10px;
-  bottom: 10px;
+  left: calc(10px + env(safe-area-inset-left));
+  bottom: calc(10px + env(safe-area-inset-bottom));
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -303,8 +352,9 @@ canvas {
 
 .tag {
   position: absolute;
-  top: 30px;
-  left: 16px;
+  top: calc(30px + env(safe-area-inset-top));
+  left: calc(16px + env(safe-area-inset-left));
+  z-index: 3;
   font-size: 11px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -312,10 +362,170 @@ canvas {
   pointer-events: none;
 }
 
+@container (max-width: 440px) {
+  .tag {
+    top: calc(29px + env(safe-area-inset-top));
+    left: calc(14px + env(safe-area-inset-left));
+    font-size: 9.5px;
+    letter-spacing: 0.06em;
+  }
+}
+
+.play-screen {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  opacity: 1;
+  transition: opacity 380ms var(--ease-out);
+}
+
+.play-screen.leaving {
+  opacity: 0;
+  cursor: default;
+}
+
+.play-frame {
+  position: relative;
+  container-type: inline-size;
+  aspect-ratio: 9 / 16;
+  height: min(100dvh, calc(100vw * 16 / 9));
+  width: auto;
+}
+
+.stage[data-shape="wide"] .play-frame {
+  aspect-ratio: 16 / 9;
+  width: min(100vw, calc(100dvh * 16 / 9));
+  height: auto;
+}
+
+.stage[data-fixed="true"] .play-frame {
+  width: 100%;
+  height: 100%;
+}
+
+.play-line {
+  position: absolute;
+  left: 50%;
+  top: 72.4%;
+  transform: translateX(-50%);
+  width: 84%;
+  margin: 0;
+  text-align: center;
+  font-size: clamp(14px, 3.3cqi, 20px);
+  font-weight: 400;
+  letter-spacing: 0.03em;
+  color: var(--ink-dim);
+}
+
+.stage[data-shape="wide"] .play-line {
+  left: 7.3%;
+  top: 53.5%;
+  transform: none;
+  width: auto;
+  max-width: 38%;
+  text-align: left;
+  font-size: clamp(14px, 1.3cqi, 22px);
+}
+
+/* Centered directly over frame 0's warm spark star at the dial's center (540,820 portrait; 1380,556 wide). */
+.play-trigger {
+  --star: clamp(48px, 12cqi, 64px);
+  position: absolute;
+  left: 50%;
+  top: 42.708%;
+  transform: translate(calc(var(--star) * -0.5), -50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 14px 0 0;
+  min-height: var(--star);
+  font: inherit;
+  color: var(--ink);
+  background: none;
+  border: 0;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.stage[data-shape="wide"] .play-trigger {
+  --star: clamp(48px, 3.6cqi, 64px);
+  left: 71.875%;
+  top: 51.481%;
+}
+
+.play-star {
+  flex: none;
+  width: var(--star);
+  height: var(--star);
+  border-radius: 50%;
+  background: radial-gradient(circle, rgb(255 246 232 / 0.96) 0%, rgb(255 206 150 / 0.56) 15%, rgb(255 206 150 / 0.18) 42%, transparent 72%);
+  animation: play-breathe 3.6s ease-in-out infinite;
+  transition: transform 240ms var(--ease-out), filter 240ms var(--ease-out);
+}
+
+@keyframes play-breathe {
+  0%,
+  100% {
+    transform: scale(0.92);
+    opacity: 0.78;
+  }
+  50% {
+    transform: scale(1.12);
+    opacity: 1;
+  }
+}
+
+.play-label {
+  font-size: clamp(15px, 3.8cqi, 20px);
+  font-weight: 400;
+  letter-spacing: 0.06em;
+  color: var(--ink);
+  transition: color 200ms ease;
+}
+
+.stage[data-shape="wide"] .play-label {
+  font-size: clamp(15px, 1.35cqi, 22px);
+}
+
+.play-trigger:focus-visible {
+  outline: 1.5px solid var(--warm);
+  outline-offset: 6px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .play-screen:hover .play-star,
+  .play-trigger:focus-visible .play-star {
+    filter: brightness(1.2);
+  }
+
+  .play-screen:hover .play-label,
+  .play-trigger:focus-visible .play-label {
+    color: var(--warm);
+  }
+}
+
+.stage[data-reduced-motion="true"] .play-screen {
+  transition-duration: 120ms;
+}
+
+.stage[data-reduced-motion="true"] .play-star {
+  animation: none;
+  transform: none;
+  opacity: 0.92;
+  transition: filter 120ms ease;
+}
+
+.stage[data-reduced-motion="true"] .hint {
+  transition-duration: 200ms;
+}
+
 .hint {
   position: absolute;
   left: 50%;
-  bottom: 2.4%;
+  bottom: calc(2.4% + env(safe-area-inset-bottom));
   transform: translateX(-50%);
   font-size: 12px;
   letter-spacing: 0.04em;
@@ -332,15 +542,9 @@ canvas {
 /* On a narrow stage, whatever the window, the hint sits above the pause mark. */
 @container (max-width: 420px) {
   .hint {
-    bottom: 46px;
+    bottom: calc(46px + env(safe-area-inset-bottom));
     font-size: 11px;
     letter-spacing: 0.02em;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .hint {
-    transition-duration: 200ms;
   }
 }
 
@@ -354,7 +558,7 @@ canvas {
   gap: 8px;
 }
 
-/* On the wide stage the share actions sit under the mark, right of centre, clear of the column's npx whileyouwereout. */
+/* On the wide stage the share actions sit under the mark, right of centre, clear of the column's npx wywa. */
 .stage[data-shape="wide"] .share {
   left: 52%;
   right: 4%;
@@ -424,7 +628,7 @@ canvas {
   }
 }
 
-/* Over the card scene's npx whileyouwereout, which the story draws: a click copies the command. */
+/* Over the card scene's npx wywa, which the story draws: a click copies the command. */
 .cmd {
   position: absolute;
   left: var(--cmd-left, 32%);

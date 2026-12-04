@@ -28,7 +28,7 @@ const SOURCES = "Claude Code, Codex, T3 Code and Pi";
  * own Claude or Codex.
  */
 export const HERO = {
-  h1: ["The world your agents built", "while you were out"],
+  h1: ["The world your agents built", LOOK.brand.name],
   lede: [`One command reads the history ${SOURCES} keep on your machine.`, "It plays your year back as a one-minute story, scored from your own numbers."],
 };
 export const DEEP = {
@@ -117,7 +117,7 @@ function body() {
 <p class="lede">${HERO.lede.map((l) => `<span>${keepWhole(esc(l))}</span>`).join(" ")}</p></div>`;
   const deep = `<div class="w"><h2>${esc(DEEP.h2)}</h2><ul>${DEEP.lines.map((l) => `<li>${esc(l)}</li>`).join("")}</ul><p class="close"><span>${esc(DEEP.close)}</span>${copy(" small")}</p></div>`;
   return `<div class="sky" aria-hidden="true"><canvas></canvas><p class="name"></p></div>
-<header><span class="mark">while you were out</span><a class="src" href="${esc(GITHUB_URL)}">Source on GitHub</a></header>
+<header><span class="mark">${esc(LOOK.brand.name)}</span><a class="src" href="${esc(GITHUB_URL)}">Source on GitHub</a></header>
 <main>
 <section class="hero">
 <div class="stack">
@@ -174,7 +174,7 @@ function cardText(cardInfo) {
   return `A made-up developer's ${cardInfo.year} constellation, ${name}: ${lead.join("; ")}. ${LOOK.brand.name}, ${LOOK.brand.command}`;
 }
 
-const DESCRIPTION = `Your coding agents keep a history on your machine. ${LOOK.brand.command} plays it back as a short story with its own score: what your agents ran while you were out, not what you typed.`;
+const DESCRIPTION = `Your coding agents keep a history on your machine. ${LOOK.brand.command} plays it back as a short story with its own score: what your agents ran while you were away from the keyboard.`;
 
 /** The head's meta tags: title, description, canonical, Open Graph and Twitter card of the sample. */
 function headMeta(origin, cardInfo) {

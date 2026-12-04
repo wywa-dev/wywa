@@ -1,12 +1,12 @@
-# while you were out: build contract
+# while you were away: build contract
 
 v1, written 2026-11-24. It replaces the prototype contract of 22 November. Launch is Sunday 6 December 2026 (moved from 8 December on 2 December).
 
 ## What it is
 
-A person runs `npx whileyouwereout`. It reads the session history their coding agents keep on disk and opens a browser tab. The tab plays a short animated story about their year: **what their agents ran while they were out, not what they typed.** While the story plays, the command renders a 12-second clip and three cards for sharing. Nothing leaves the machine unless the person asks for a link.
+A person runs `npx wywa`. It reads the session history their coding agents keep on disk and opens a browser tab. The tab plays a short animated story about their year: **what their agents ran while they were away from the keyboard.** While the story plays, the command renders a 12-second clip and three cards for sharing. Nothing leaves the machine unless the person asks for a link.
 
-**Naming.** The brand is always the full phrase "while you were out", in titles, on screen, on the clip and cards, and in docs. `npx whileyouwereout` is the command and `whileyouwereout` the npm package, and `wywo` the short command a global install adds (npm refused `wywo` as a package name on 3 December, as too close to `yo`). "WYWO" never appears as a brand or a logo. The repo folder keeps its old name for now.
+**Naming.** The brand is always the full phrase "while you were away", in titles, on screen, on the clip and cards, and in docs. `npx wywa` runs the `wywa` npm package. A global install provides `wywa` and the compatibility alias `wywo`. npm refused `wywo` as a package name on 3 December because it was too close to `yo`.
 
 ## Why it is different
 
@@ -24,17 +24,17 @@ No other tool counts corrections, agent-started sessions or concurrency locally.
 
 | Decision | Choice |
 |---|---|
-| Name | "while you were out"; command `npx whileyouwereout`, package `whileyouwereout`, with `wywo` as the short command after a global install (3 December; npm refused `wywo`) |
+| Name | "while you were away"; command `npx wywa`, package `wywa`, with `wywo` as the compatibility alias after a global install |
 | Look | Constellation: every unit of work is a point of light, and scenes rearrange the same points |
 | Where it plays | A browser tab, for quality. Terminal pixels are the fallback: `--here`, or when no browser can be opened. Asked from inside an agent, it opens the same tab. Rex is the test terminal |
-| Sharing | Files plus a ready post by default. An optional link, only when the person asks, on Cloudflare Workers + R2 at `whileyouwereout.dev` |
+| Sharing | Files plus a ready post by default. An optional link, only when the person asks, on Cloudflare Workers + R2 at `whileyouwereaway.dev` |
 | History older than 30 days | Prompts cover the whole year. Agent work shows where it is still on disk, and the story says so plainly |
 | Sound | A score generated from each person's recap, in the story and in the clip |
 | Ending | The constellation with a name: an archetype scored on delegation, trust and the fleet |
 | Launch | **Sunday 6 December 2026** (owner, 2 December). Testing is our own: a product-description pass finds the bugs, they are fixed, then the release. No outside tester round |
 | Licence | Open source under MIT (25 November). The public repo is a fresh one-commit export of the product folders; the private repo and its history stay private |
-| Windows | In v1 if CI proves it (25 November): a full `npx whileyouwereout` run on a Windows runner and a `wywo-win32-x64` package. If that run doesn't pass by Monday, Windows is cut from v1 and gets a clear "not supported yet" message. **It passed on 25 November** (`windows-e2e`, 33 of 33), so Windows x64 is in v1 |
-| Home page | `whileyouwereout.dev` with no link sets "The world your agents built / while you were out" over the story's own sky, where the eight archetypes' constellations come forward one at a time and are named, then `npx whileyouwereout` with a copy button, the privacy promise under "We don't want your prompts." and the GitHub link (3 December). Until then it played the real story on a synthetic year (25 November) |
+| Windows | In v1 if CI proves it (25 November): a full `npx wywa` run on a Windows runner and a `wywa-win32-x64` package. If that run doesn't pass by Monday, Windows is cut from v1 and gets a clear "not supported yet" message. **It passed on 25 November** (`windows-e2e`, 33 of 33), so Windows x64 is in v1 |
+| Home page | `whileyouwereaway.dev` with no link sets "The world your agents built / while you were away" over the story's own sky, where the eight archetypes' constellations come forward one at a time and are named, then `npx wywa` with a copy button, the privacy promise under "We don't want your prompts." and the GitHub link (3 December). Until then it played the real story on a synthetic year (25 November) |
 | Smarter mode | Opt-in (26 November): the person's own signed-in `claude` or `codex` writes agent notes from a facts pack and sharpens "who wrote what" from a sample of their messages. See **The smarter mode** below |
 | Pi | In v1 (26 November): Pi coding agent sessions are a source, with the subagent sessions in a Pi extension's subagent folders |
 | Shape on a computer | Computer-first (screens session, 25 November): wide windows get a 16:9 stage; phones and the vertical share files keep portrait. The canvas draws at the screen's real pixel density |
@@ -56,7 +56,7 @@ story/         The browser story. Builds to one self-contained HTML file.
 look/          constellation.json: palette, glow, point and type sizes shared by story/ and render-native/.
 render-native/ Rust. The share clip, the cards and the terminal player, in the same look, with no browser.
 score/         TypeScript. A recap and a list of cues in, PCM out. Runs in the page and in Node.
-cli/           The `whileyouwereout` npm package: finds homes, runs the engine, writes the page, opens it, renders the share files, the ready post, the optional link.
+cli/           The `wywa` npm package: finds homes, runs the engine, writes the page, opens it, renders the share files, the ready post, the optional link.
 share-link/    The hosted page and upload endpoint for the optional link.
 fixtures/      Synthetic recaps for v1, and their seeded generator.
 ```
@@ -77,13 +77,13 @@ A browser page that takes a recap and plays it. It is frame-exact: every frame i
 |---|---|---|---|
 | 1 | Your sky | "Your agents worked A hours without you." One sky that lands on the hours without you (at about 6.7 s in the locked ignition cascade). The prompts and total agent hours become small lines, as in the clip's first beat. A year with no agent records opens on prompts instead | `totals.prompts`, `rhythm`, `agentWork` |
 | 2 | Your clock | When you work and when they work: a week dial with warm and cool rings, the latest night, and one line for the overnight hours | `rhythm.promptsByWeekdayHour`, `agentWork.aloneByWeekdayHour`, `rhythm.latestNight`, `agentWork.minutesAloneOvernight` |
-| 3 | While you were out | The longest run as a comet over the hour grid | `agentWork.longestRun` |
+| 3 | While you were away | The longest run as a comet over the hour grid | `agentWork.longestRun` |
 | 4 | The fleet | The peak day's real sessions as lanes, and how many ran at once. Agent-started sessions are moons orbiting their parent, plus the deepest chain. When the peak day has more than the 500 drawn, the lanes say "500 of your N sessions", and the moons and the constellation say "of the 500 drawn". One line gives agent-hours side by side ("3,203 agent-hours in 1,161 clock hours"). One line under the agents-started-agents beat carries Two Voices ("About 4 in 5 instructions your agents got came from other agents"): the smarter mode's number when it ran, otherwise the rules' range | `fleet`, `agentWork.minutesSummed`, `agentWork.minutes`, `voices` |
 | 5 | How your year changed | "For every hour you were there, your agents worked N." See **How your year changed** below | `timeline` |
 | 6 | Trust | "Every red flicker is you stepping in." Interruptions placed on their days; they come from session records, so they are right in any language. It never claims the rest ran alone, because the person was present for part of the agents' time. With the smarter mode on and its result ready, Trust adds the share of the person's messages that were corrections, as a range from the sample ("about 1 in 6 of your messages, 14–22%"). That range is never placed on days and never shown as an exact count. Without it, Trust shows no correction number, and the honesty line says that corrections need the smarter mode. It never claims or implies "you never stepped in". See **Corrections** under the smarter mode | `trust` |
 | 7 | What it built | Projects as bodies, then the shipped counters (commits, PRs, test runs and files edited). Only counters above 0 are drawn, and that beat is skipped if fewer than two are | `projects`, `shipping` |
 | 8 | Your constellation | The fleet's bodies freeze and join into a mark, which gets its name and tagline | `fleet.peakDay`, `archetype` |
-| 9 | The card | Name, the two biggest numbers, "while you were out" and `npx whileyouwereout`, with the share actions | everything SAFE |
+| 9 | The card | Name, the two biggest numbers, "while you were away" and `npx wywa`, with the share actions | everything SAFE |
 
 **The look, locked 2 December.** The owner grilled every screen and locked a design for each (deck rounds 30 November to 2 December; reference prototypes kept with the grill notes, outside the repo).
 
@@ -95,13 +95,13 @@ A browser page that takes a recap and plays it. It is frame-exact: every frame i
 |---|---|---|---|
 | 1 | Your sky | **Ignition cascade.** Title (1.4 s), then a warm clockwise fuse as the prompt count climbs (spark, 2.8 s), a cool outward launch (eruption, 2.5 s), and lights-out on the hours without you, the bloom (alone, 3.2 s). Keeps the no-time-alone and no-agent-records branches and the records-gone line | 9.9 s |
 | 2 | Your clock | **Binary helix.** A standing 3D double helix, 00:00 at the top to 24:00 at the bottom, seven weekday threads; peak hours (3.8 s), then the helix tips forward for the overnight hours, the bloom (3.8 s). The latest night is a pulsing gold star with a 20 px dark clearing | 7.6 s |
-| 3 | While you were out | **Launch spiral.** The night strand dissolves into one warm prompt star at the eye of a shallow tilted whirlpool; the longest run spirals out (1.6 to 3.4 turns, never crossing), cooling from warm to ice-white with hour and 5-minute jewels, and blooms on landing. "Your median run: N min." in full ink. No tool-kind legend | 7.7 s |
+| 3 | While you were away | **Launch spiral.** The night strand dissolves into one warm prompt star at the eye of a shallow tilted whirlpool; the longest run spirals out (1.6 to 3.4 turns, never crossing), cooling from warm to ice-white with hour and 5-minute jewels, and blooms on landing. "Your median run: N min." in full ink. No tool-kind legend | 7.7 s |
 | 4 | The fleet | **Star armada.** Lanes: a perspective wall of parallel dotted star-streams with a vertical beaded chord at the peak minute, the agent-hours line and the honest 500-cap line ("1 session on your busiest day." when there is one). Moons: it folds into a tilted 3D star system; the deepest delegation chain sweeps out as a spiral arm, the bloom. Explains sessions without parent links; carries the Two Voices line and the agent note | 10.6 s (5.2 + 5.4) |
 | 5 | How your year changed | **Crystal colonnade.** A hexagonal crystal tower per qualifying month (a one-hour warm base drum, then glowing icy hour rings) on a dotted floor; the camera swings from a raking angle to square-on at rest. Longest runs reach forward along floor runways; model marks are 4-point sparks with dotted threads. The rule and words are as below | 6.4 to 8.1 s |
 | 6 | Trust | **Crimson rift.** A steep one-point canyon with recent months nearest: a warm prompt ridge, a cool two-bank river, a pale dotted seam where records exist, and deep-crimson bolts striking into beaded stacks for interruptions; a calm gold-and-ice crest when there are none. Copy is `trustCopy` word for word | about 4.6 to 7.7 s, by the data (a guide, not a limit) |
 | 7 | What it built | **Ringed worlds, then a step ziggurat.** Projects: the top 5 as tilted ringed planets (a warm dotted globe for prompts, cool terraced rings for time alone), a distant moon band for the rest, and a counting total. Ship (only with agent records and at least two counters above 0): a five-course isometric crystal pyramid (files edited as faces, commits as rims up to a summit jewel, PRs as ice bridges, test runs as mint currents), entering from the ringed worlds. Honesty line: "Counted from the commands and edits your agents ran." ("…the commands your agents ran." when no files were edited). No looping pulse on the final frame | 9.2 to 9.95 s |
 | 8 | Your constellation | **Star loom.** A tilted astrolabe plate inside counter-rotating rings; the warm root star lights first, then braided starlight threads weave out hop by hop with 4-point flares (join, 4.0 s). The plate tilts front-on, every vertex locks to the canonical mark, and the name and tagline land on the bloom (name, 5.6 s). The year ring first appears on the card, as in the locked prototype | 9.6 s |
-| 9 | The card | **Blended dial.** The loom's mark glides whole into the card while the plate rim becomes one continuous 60-tick dial with 12 month jewels, the year ring nested inside the ticks. A full sweep sends a light ray from the root star down every thread (1.15 s, with a 40% echo at 4.3 s). Type sits left or below, with a star-beaded divider and the open `( npx whileyouwereout )` rail, clear of the share buttons. The link note reads "For a link others can open, press l in your terminal (or run npx whileyouwereout --link)." | 6.0 s |
+| 9 | The card | **Blended dial.** The loom's mark glides whole into the card while the plate rim becomes one continuous 60-tick dial with 12 month jewels, the year ring nested inside the ticks. A full sweep sends a light ray from the root star down every thread (1.15 s, with a 40% echo at 4.3 s). Type sits left or below, with a star-beaded divider and the open `( npx wywa )` rail, clear of the share buttons. The link note reads "For a link others can open, press l in your terminal (or run npx wywa --link)." | 6.0 s |
 
 **How your year changed.** Decided 30 November by the owner (decisions 26 to 28). One scene, after the fleet and before Trust. Its sentence: "For every hour you were there, your agents worked N." It shows that agents did more of the work as the year went on, not just that the person used them more.
 
@@ -174,8 +174,8 @@ A browser page that takes a recap and plays it. It is frame-exact: every frame i
 `render-native/` renders these from the recap, with no browser, no ffmpeg and nothing downloaded. All of them are made with personal text hidden.
 
 - **Two clips,** each 12 to 15 s with the same storyboard and cues, H.264 with the score as AAC, asking the encoder for 10 Mbit/s (VideoToolbox's hardware encoder spends 3 to 6 Mbit/s on these mostly dark frames, which is fine), and 19 MB or less each, which keeps them under Discord's free 20 MB. When a file would go over, the encoder tries again at a lower rate. Decided on 27 and 28 November (screens decisions D2 and D3). There is no 16:9 clip in v1.
-  - `while-you-were-out-<year>.mp4` is **4:5, 1080 × 1350, 60 fps**. It is the default clip, for Bluesky, LinkedIn, Mastodon and Discord, and the `b` key's compose flow and the terminal's files line point at it. Its four beats have their own 4:5 layout, with the radial figures in the middle and the type above and below.
-  - `while-you-were-out-<year>-vertical.mp4` is **9:16, 1008 × 1792, 30 fps**, for X, Stories and Reels. It stays inside X's help-centre caps of 1200 × 1900 and 40 fps, and the `x` key names it. It is the 1080 × 1920 layout scaled by 14/15.
+  - `while-you-were-away-<year>.mp4` is **4:5, 1080 × 1350, 60 fps**. It is the default clip, for Bluesky, LinkedIn, Mastodon and Discord, and the `b` key's compose flow and the terminal's files line point at it. Its four beats have their own 4:5 layout, with the radial figures in the middle and the type above and below.
+  - `while-you-were-away-<year>-vertical.mp4` is **9:16, 1008 × 1792, 30 fps**, for X, Stories and Reels. It stays inside X's help-centre caps of 1200 × 1900 and 40 fps, and the `x` key names it. It is the 1080 × 1920 layout scaled by 14/15.
   - **The cut line:** if the 4:5 clip does not pass its checks by Thu 3 December, v1 ships only the vertical clip and the 4:5 clip moves to v1.1.
   - The clips are never encoded by an encoder we compile ourselves; our builds of OpenH264 and `rusty_aac` are removed. Who encodes, by platform:
   - **macOS:** VideoToolbox and AudioToolbox, which Apple licenses.
@@ -185,15 +185,15 @@ A browser page that takes a recap and plays it. It is frame-exact: every frame i
   1. Your sky with the alone-hours headline.
   2. The fleet: N at once.
   3. Your constellation with its name.
-  4. An end card with "while you were out" and `npx whileyouwereout` on screen for the last 3 s.
-- **Cards:** 1080 × 1920, 1200 × 675 and 1080 × 1350 PNGs. Each carries "while you were out · <year>" (the year from `period.to`) and `npx whileyouwereout`. The name and constellation lead all three. Number labels are one line each: "hours without you", "agents at once", "hours your agents worked" (a year with no time alone) and "prompts you sent" (no agent records). The story's own card uses the same words. Both clips' end frames carry the year the same way. Decided 30 November.
+  4. An end card with "while you were away" and `npx wywa` on screen for the last 3 s.
+- **Cards:** 1080 × 1920, 1200 × 675 and 1080 × 1350 PNGs. Each carries "while you were away · <year>" (the year from `period.to`) and `npx wywa`. The name and constellation lead all three. Number labels are one line each: "hours without you", "agents at once", "hours your agents worked" (a year with no time alone) and "prompts you sent" (no agent records). The story's own card uses the same words. Both clips' end frames carry the year the same way. Decided 30 November.
 - **The then-and-now card** (decided 30 November): the first month shown in "How your year changed" against the last, as three pairs: agent hours for every hour you were there, the longest run, and most agents at once. It comes in the same three sizes and is made with personal text hidden. In v1 it is written to the output folder only. It is not uploaded to the share link, and the clips don't change.
 - **The sky beat's number** keeps a clear gap inside the warm ring's busiest inner edge on both clips. Numbers are sized to that gap, at most 150 px on the 4:5 clip and 220 px on the vertical clip, so wide numbers like "200,000" get smaller. Decided 30 November.
 - **Feed legibility,** for both clips. Every headline number is at least 96 px tall on a 1080-wide frame, or 90 px on the 1008-wide vertical clip. Re-encode each clip at 2 Mbit/s, the vertical one to 720 × 1280 and the 4:5 one to 720 × 900. More than half the stars must survive on every frame compared, and the headline must read at 270 × 480 for the vertical clip and 270 × 338 for the 4:5 one. Use the stand-in, `surface/feed-check/stars.ts` (`story/scripts/feed.ts`, `render-native/scripts/feed-check.sh`). The real-upload check runs before launch, with the owner.
 - **One look, two renderers.** Both renderers read `look/constellation.json`. A contact sheet puts render-native frames of both clips next to story frames of the same beats, and the design review signs it off.
 - **Repeatable.** Rendering the same recap twice gives the same frame hashes for each clip before encoding, and the same PCM. The MP4's bytes may differ, because the OS encoder owns them.
 
-**The terminal player** (`npx whileyouwereout --here`, and when no browser can be opened):
+**The terminal player** (`npx wywa --here`, and when no browser can be opened):
 
 - It plays the clip as pixels over the Kitty graphics protocol or iTerm2 inline images, chosen by asking the terminal.
 - It has no text-art fallback. When the terminal can draw nothing, the command prints the file paths.
@@ -205,25 +205,25 @@ A browser page that takes a recap and plays it. It is frame-exact: every frame i
 **By default, nothing is uploaded.** The card scene's share actions do three things:
 
 - copy the wide card to the clipboard;
-- open X or Bluesky's compose window with the post written for you, carrying `npx whileyouwereout`;
+- open X or Bluesky's compose window with the post written for you, carrying `npx wywa`;
 - name the folder the clip is in.
 
 A `file://` page cannot read the files beside it or talk to the command. So the page draws its own card for the clipboard from the card scene. The terminal does what the page can't: it stays open with keys to copy the native card, show the clip in Finder or the file manager, and open the compose window, and it prints the paths of every file.
 
 **The ready post,** approved by the owner on 24 November:
 
-> While I was out, my agents worked {H} hours without me, {N} at once at their peak.
+> While I was AFK, my agents worked {H} hours without me, {N} at once at their peak.
 > My constellation: {name}.
 >
-> What did yours run while you were out? npx whileyouwereout
+> What did yours run while you were away? npx wywa
 
 With no alone time, the first line is "My agents ran {N} at once." With no agent records, it is "{P} prompts to my coding agents."
 
-**The optional link**, only when the person asks (`npx whileyouwereout --link` or `l` in the terminal):
+**The optional link**, only when the person asks (`npx wywa --link` or `l` in the terminal):
 
 - **Confirmation first.** The command lists exactly what will upload: the three cards, the clip, the clip's first frame as a small still (the link page's poster, so the page paints without fetching the video), and a small SAFE JSON of the numbers the link page shows. It uploads only after a yes.
 - **What it returns:** a link, plus a deletion token printed once.
-- **Link host.** Creation and deletion by ID default to `https://whileyouwereout.dev`. Set `WYWO_LINK_ENDPOINT` to override the host or set it to `off` to disable links. Automated runs use loopback or `off`.
+- **Link host.** Creation and deletion by ID default to `https://whileyouwereaway.dev`. Set `WYWO_LINK_ENDPOINT` to override the host or set it to `off` to disable links. Automated runs use loopback or `off`.
 - **The upload and, on Linux, the one-time encoder download are the only code that opens a connection.** Each sits in its own module, loaded only after its own yes.
 
 ## The engine
@@ -269,20 +269,20 @@ The uncommitted round-two work in `engine/` is the starting point: `authorship.r
 
 ## The command
 
-`npx whileyouwereout [--from] [--to] [--claude-dir DIR]... [--codex-dir DIR]... [--here] [--link] [--no-open] [--out-dir DIR] [--recap FILE]`
+`npx wywa [--from] [--to] [--claude-dir DIR]... [--codex-dir DIR]... [--here] [--link] [--no-open] [--out-dir DIR] [--recap FILE]`
 
 1. Find the homes, run the engine and print a one-line count: prompts, sessions, homes and scan time.
 2. Write `story.html` with the recap inline, and open it.
 3. After the first frame, render the clip and cards. Starting earlier slowed the first frame in a prototype.
 4. Stay in the terminal with the share keys until the person quits.
 
-**Files** go to `~/Downloads/while-you-were-out-<year>/`, or `~/while-you-were-out-<year>/` when there is no Downloads folder.
+**Files** go to `~/Downloads/while-you-were-away-<year>/`, or `~/while-you-were-away-<year>/` when there is no Downloads folder.
 
 **Coverage tip.** When coverage is partial, the command prints one line telling the person how to keep a full year next time (Claude Code's `cleanupPeriodDays`).
 
 **When stdout is not a terminal,** as when an agent runs it: no prompts, the tab opens, and only file paths are printed. Numbers go into an agent's context only behind a flag, because that context leaves the machine with the next model call.
 
-**Packaging.** One npm package, `whileyouwereout`, with the bins `whileyouwereout` and `wywo` at one entry, and per-platform packages `wywo-darwin-arm64`, `wywo-darwin-x64`, `wywo-linux-x64`, `wywo-linux-arm64` and `wywo-win32-x64` holding the engine and render-native. CI's `windows-e2e` runs the whole command from the Windows packages on `windows-latest`; any other platform gets one line and exit 1. The story page is a single inline file. Build it, `npm pack` it, and run it cold from the tarball. **Publish nothing:** claiming the npm name needs the owner.
+**Packaging.** One npm package, `wywa`, with the bins `wywa` and `wywo` at one entry, and per-platform packages `wywa-darwin-arm64`, `wywa-darwin-x64`, `wywa-linux-x64`, `wywa-linux-arm64` and `wywa-win32-x64` holding the engine and render-native. CI's `windows-e2e` runs the whole command from the Windows packages on `windows-latest`; any other platform gets one line and exit 1. The story page is a single inline file. Build it, `npm pack` it, and run it cold from the tarball. **Publish nothing:** claiming the npm name needs the owner.
 
 **Stays local, as a test:**
 
@@ -304,7 +304,7 @@ The uncommitted round-two work in `engine/` is the starting point: `authorship.r
 
 ## Done for v1
 
-- `npx whileyouwereout` from a local tarball, on a clean macOS account, shows its reading screen within 3 s and a real year within 1 s of the scan finishing.
+- `npx wywa` from a local tarball, on a clean macOS account, shows its reading screen within 3 s and a real year within 1 s of the scan finishing.
 - Every scene is true for a heavy user's real history, a light user's synthetic history and a Codex-only synthetic history.
 - The clip and the cards exist, carry the name and the command, and pass the feed stand-in.
 - The score plays in the story and is in the clip.
@@ -315,9 +315,9 @@ The uncommitted round-two work in `engine/` is the starting point: `authorship.r
 
 ## Before launch, with the owner
 
-- A USPTO search for "while you were out" in classes 9 and 42.
-- Claim `whileyouwereout` and the five platform names (`wywo-darwin-arm64`, `wywo-darwin-x64`, `wywo-linux-x64`, `wywo-linux-arm64`, `wywo-win32-x64`) together, so nobody else can register a platform name that would install on users' machines. Claim the GitHub account or org `whileyouwereout`.
-- Register `whileyouwereout.dev` and open a Cloudflare account on Workers Paid. The owner chose both on 24 November and does the buying; deploy follows `share-link/README.md`.
+- A USPTO search for "while you were away" in classes 9 and 42.
+- Claim `wywa` and the five platform names (`wywa-darwin-arm64`, `wywa-darwin-x64`, `wywa-linux-x64`, `wywa-linux-arm64`, `wywa-win32-x64`) together, so nobody else can register a platform name that would install on users' machines. Choose the GitHub repository before setting up npm trusted publishing.
+- Set up `whileyouwereaway.dev` on Cloudflare Workers Paid. The owner handles the domain and DNS. Deployment follows `share-link/README.md`.
 - The developer test and the real-upload feed check.
 
 ## What earlier rounds found
@@ -348,13 +348,13 @@ Decided 25–26 November. Three layers:
 - **The range.** For messages the agent labels `person`, n is the number of messages, c is the number of corrections and u is the number it is unsure about. Use the lower bound of the 95% Wilson interval at c and the upper bound at c + u. Multiply both bounds by 0.87 and round outwards to whole percent. If n is under 60 or the range exceeds 15 points, Trust behaves as with the smarter mode off. The result is cached with Two Voices.
 - **Where the rules count goes.** The engine still counts rule-found corrections for its own tests, but no scene, facts pack, agent note, archetype or share file reads that count. Share files carry no correction number of any kind, because they carry only what the rules make.
 
-**Asking.** Once, on the first run, in the terminal while the scan runs (y / n / view exactly what's sent), and remembered. `--agent claude|codex|off` and the `a` key change it. Never asked when an agent runs wywo (the calling agent writes the notes itself) or when no agent is signed in.
+**Asking.** Once, on the first run, in the terminal while the scan runs (y / n / view exactly what's sent), and remembered. `--agent claude|codex|off` and the `a` key change it. Never asked when an agent runs wywa (the calling agent writes the notes itself) or when no agent is signed in.
 
 **Timing.** The story never waits. The agent starts when the scan ends and runs in parallel. A scene uses its result if it's ready, the rules' result if not. Results are cached, so later runs have them from the first frame.
 
 **Grounding.** Every number in an agent line must come from the facts pack or be simple arithmetic on two of its numbers. A line that fails is dropped and the template stays.
 
-**History stays clean.** wywo's own agent calls are never saved as sessions: `claude --no-session-persistence` with `CLAUDE_CODE_SKIP_PROMPT_HISTORY=1`, and `codex exec --ephemeral` with history persistence off. The engine also skips any session that starts with wywo's facts-pack marker.
+**History stays clean.** wywa's own agent calls are never saved as sessions: `claude --no-session-persistence` with `CLAUDE_CODE_SKIP_PROMPT_HISTORY=1`, and `codex exec --ephemeral` with history persistence off. The engine also skips any session that starts with the facts-pack marker.
 
 **Share files** never carry agent lines. They stay exactly as the rules make them.
 

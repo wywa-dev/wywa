@@ -18,7 +18,7 @@ const HALF_PI = Math.PI / 2;
  * with twelve month jewels, the year ring nested inside it. A comet sweeps the rim and crowns the zenith star on the one
  * bloom, as a ray of light leaves your warm star and runs out along every thread, kindling each star as it reaches it; at
  * rest an escapement spark glides round the dial and a fainter echo of the ray runs once more. The words sit with a
- * beaded horizon rule between the numbers and the brand, and an open `( npx whileyouwereout )` rail on CHIP, where the page's copy
+ * beaded horizon rule between the numbers and the brand, and an open `( npx wywa )` rail on CHIP, where the page's copy
  * button sits.
  */
 export const CARD_MS = 6000;
@@ -37,7 +37,7 @@ const PEAK_AT = 2100;
 const RAY_MS = 1150;
 const RAY_LEAD = 140;
 /**
- * When the page's copy button over `npx whileyouwereout` goes live, in ms into the card: as the card starts to draw it, and with
+ * When the page's copy button over `npx wywa` goes live, in ms into the card: as the card starts to draw it, and with
  * reduced motion, when the stars of the scene before have also left the share actions' place (by 670 ms), since the
  * share actions show with it.
  */
@@ -67,7 +67,7 @@ function meterCtx(): CanvasRenderingContext2D | null {
 }
 
 export interface NumRow { key: string; v: string; value: number; x: number; size: number; color: string; lines: string[]; lsize: number }
-/** `npx whileyouwereout` on CHIP: its centre and baseline, and the pill-shaped box round it the rail is drawn on. */
+/** `npx wywa` on CHIP: its centre and baseline, and the pill-shaped box round it the rail is drawn on. */
 export interface Chip { cx: number; y: number; size: number; textW: number; w: number; h: number; left: number; top: number }
 export interface Layout {
   wide: boolean;
@@ -166,7 +166,7 @@ function drawCard(ctx: CanvasRenderingContext2D, L: Layout, t: number, fade: num
 
 interface Pt {
   x: number; y: number; s: number; a: number; c: RGB; at: number; head: number;
-  /** 0: the npx whileyouwereout rail, which answers the bloom; 1: the horizon rule. */
+  /** 0: the npx wywa rail, which answers the bloom; 1: the horizon rule. */
   group: number;
   /** Where along its piece the bead sits, for a slow shimmer. */
   u: number;
@@ -190,7 +190,7 @@ function addDiamond(out: Pt[], cx: number, cy: number, reach: number, coreS: num
 }
 
 /**
- * The open signature rail round npx whileyouwereout: a warm-gold beaded bar under the command and a finer crest over it, two
+ * The open signature rail round npx wywa: a warm-gold beaded bar under the command and a finer crest over it, two
  * parenthesis arcs on the pill's own caps with a diamond finial at each outer end. Every bead sits on the CHIP box the
  * page's copy button covers.
  */

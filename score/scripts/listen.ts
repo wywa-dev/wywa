@@ -43,7 +43,7 @@ for (const [who, file, story] of people) {
     const path = join(out, `${name}.wav`);
     writeFileSync(path, wav(s.left, s.right, 48000, "s16"));
     const meta = join(out, "work", `${name}.json`);
-    writeFileSync(meta, JSON.stringify({ title: `while you were out: ${who.replace(/-/g, " ")}, ${cut}`, cues, shortTerm: s.report.shortTerm, report: { ...s.report, shortTerm: undefined } }));
+    writeFileSync(meta, JSON.stringify({ title: `while you were away: ${who.replace(/-/g, " ")}, ${cut}`, cues, shortTerm: s.report.shortTerm, report: { ...s.report, shortTerm: undefined } }));
     const spectrum = join(out, "work", `${name}-spectrum.png`);
     spawnSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-i", path, "-lavfi", "showspectrumpic=s=1800x520:mode=combined:scale=log:fscale=log:legend=0:color=intensity:gain=2", spectrum], { timeout: 120000 });
     const label = spawnSync("python3", [join(import.meta.dirname, "spectrogram.py"), spectrum, meta, join(out, `${name}.png`)], { encoding: "utf8", timeout: 60000 });

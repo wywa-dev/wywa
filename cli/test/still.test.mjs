@@ -114,13 +114,13 @@ writeFileSync(${JSON.stringify(log)}, JSON.stringify(args));
 copyFileSync(${JSON.stringify(frame)}, args[args.indexOf("--out") + 1]);
 `, { mode: 0o755 });
   const out = join(root, "out");
-  const files = { wide: join(out, "while-you-were-out-2026-wide.png") };
+  const files = { wide: join(out, "while-you-were-away-2026-wide.png") };
   const render = renderer(root);
   const path = await render.still("recap.json", files, "vertical");
 
   const args = JSON.parse(readFileSync(log, "utf8"));
   assert.deepEqual(args.slice(0, 6), ["frame", "recap.json", "--at", "0", "--shape", "vertical"]);
-  assert.equal(basename(path), "while-you-were-out-2026-first-frame.jpg");
+  assert.equal(basename(path), "while-you-were-away-2026-first-frame.jpg");
   assert.equal(dirname(path), dirname(args[7]));
   const ownerFile = ".wywo-render-owner";
   assert.deepEqual(readdirSync(dirname(path)).sort(), [ownerFile, basename(path)], "the PNG frame is gone");
@@ -153,7 +153,7 @@ test("a still that cannot be made leaves no folder behind", { skip: process.plat
   const root = mkdtempSync(join(tmpdir(), "wywo-still-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const out = join(root, "out");
-  const files = { wide: join(out, "while-you-were-out-2026-wide.png") };
+  const files = { wide: join(out, "while-you-were-away-2026-wide.png") };
   await assert.rejects(renderer(stubRenderer(root, null)).still("recap.json", files, "feed"), /frame failed/);
   assert.deepEqual(readdirSync(out), []);
 });
@@ -169,7 +169,7 @@ test("the still is removed when the command exits mid-link, by process.exit or a
     const out = join(root, `out-${how}`);
     const script = `
 const { renderer } = await import(${JSON.stringify(render)});
-const files = { wide: ${JSON.stringify(join(out, "while-you-were-out-2026-wide.png"))} };
+const files = { wide: ${JSON.stringify(join(out, "while-you-were-away-2026-wide.png"))} };
 const path = await renderer(${JSON.stringify(root)}).still("recap.json", files, "feed");
 console.log(path);
 ${ending}
@@ -177,7 +177,7 @@ ${ending}
     const r = spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", timeout: 30_000 });
     assert.notEqual(r.status, 0, how);
     const made = r.stdout.trim();
-    assert.match(made, /\.still-\d+-[A-Za-z0-9]{6}\/while-you-were-out-2026-first-frame\.jpg$/, `${how}: the still was made first (${r.stderr})`);
+    assert.match(made, /\.still-\d+-[A-Za-z0-9]{6}\/while-you-were-away-2026-first-frame\.jpg$/, `${how}: the still was made first (${r.stderr})`);
     assert.equal(existsSync(join(made, "..")), false, `${how}: the still's folder is gone`);
   }
 });

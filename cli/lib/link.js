@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { basename } from "node:path";
 import { facts } from "./facts.js";
 import { ask, bold, dim, mb, say, star, warm } from "./term.js";
@@ -7,7 +8,9 @@ const SAFE = "../link/shared/safe-json.mjs";
 const PREPARE = "../link/client/prepare.mjs";
 const CLIENT = "../link/client/upload.mjs";
 
-const ENDPOINT = process.env.WYWO_LINK_ENDPOINT ?? "https://whileyouwereout.dev";
+const originFile = new URL("../link/shared/origin.mjs", import.meta.url);
+const { PUBLIC_ORIGIN } = await import(existsSync(originFile) ? originFile : new URL("../../share-link/shared/origin.mjs", import.meta.url));
+const ENDPOINT = process.env.WYWO_LINK_ENDPOINT ?? PUBLIC_ORIGIN;
 export const linksEnabled = Boolean(ENDPOINT && ENDPOINT !== "off");
 export const LINKS_OFF = "Sharing links is off.";
 
@@ -54,7 +57,7 @@ export async function makeLink(files, recap) {
     beforeCommit({ url, deleteToken }) {
       say("");
       say(`  ${dim("Keep this command to delete the link, even if publishing is interrupted. The code is shown only once.")}`);
-      say(`  npx whileyouwereout --delete ${url} ${deleteToken}`);
+      say(`  npx wywa --delete ${url} ${deleteToken}`);
     },
   });
   say("");

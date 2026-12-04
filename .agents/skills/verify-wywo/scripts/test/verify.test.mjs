@@ -74,7 +74,7 @@ before(async () => {
     "engine/fixtures/pi/agent/sessions/test/synthetic.jsonl": "{}\n",
     "engine/fixtures/t3.sql": "create table orchestration_v2_projection_threads (thread_id text primary key);\n",
     "story/package.json": JSON.stringify({ name: "s", private: true, scripts: { build: "mkdir -p dist && echo '<html></html>' > dist/index.html" } }),
-    "cli/package.json": JSON.stringify({ name: "wywo", version: "0.1.0" }),
+    "cli/package.json": JSON.stringify({ name: "wywa", version: "0.1.0" }),
     "cli/bin/wywo.js": `
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -84,7 +84,7 @@ const claude = args[args.indexOf("--claude-dir") + 1];
 if (process.env.WYWO_LINK_ENDPOINT !== "off" || process.env.WYWO_LINK_TEST !== "1") throw new Error("doctor must run the CLI with links off");
 if (args.includes("--version") && args.includes("--only-dirs") && claude === join(home, ".claude") && existsSync(join(home, ".wywo-verify.json"))) console.log("0.1.0");
 `,
-    "cli/scripts/build.sh": `#!/bin/sh\nset -eu\ncli=$(cd "$(dirname "$0")/.." && pwd)\n[ -n "\${FAKE_BUILD_FAIL:-}" ] && { echo "error: the stub build failed" >&2; exit 1; }\ncase "$HOME" in */buildhome) ;; *) echo "HOME is not isolated" >&2; exit 1 ;; esac\necho built >> "$HOME/.cache/agent-wrapped/target-cli/builds"\np=$(node -p 'process.platform + "-" + process.arch')\nmkdir -p "$cli/vendor/$p" "$cli/dist/local" "$cli/page"\nprintf '#!/bin/sh\\necho wrapped\\n' > "$cli/vendor/$p/wrapped"\nprintf '#!/bin/sh\\necho render\\n' > "$cli/vendor/$p/wywo-render"\nchmod +x "$cli/vendor/$p/wrapped" "$cli/vendor/$p/wywo-render"\necho tgz > "$cli/dist/local/whileyouwereout-0.1.0.tgz"\ncp "$cli/../story/dist/index.html" "$cli/page/story.html"\n`,
+    "cli/scripts/build.sh": `#!/bin/sh\nset -eu\ncli=$(cd "$(dirname "$0")/.." && pwd)\n[ -n "\${FAKE_BUILD_FAIL:-}" ] && { echo "error: the stub build failed" >&2; exit 1; }\ncase "$HOME" in */buildhome) ;; *) echo "HOME is not isolated" >&2; exit 1 ;; esac\necho built >> "$HOME/.cache/agent-wrapped/target-cli/builds"\np=$(node -p 'process.platform + "-" + process.arch')\nmkdir -p "$cli/vendor/$p" "$cli/dist/local" "$cli/page"\nprintf '#!/bin/sh\\necho wrapped\\n' > "$cli/vendor/$p/wrapped"\nprintf '#!/bin/sh\\necho render\\n' > "$cli/vendor/$p/wywo-render"\nchmod +x "$cli/vendor/$p/wrapped" "$cli/vendor/$p/wywo-render"\necho tgz > "$cli/dist/local/wywa-0.1.0.tgz"\ncp "$cli/../story/dist/index.html" "$cli/page/story.html"\n`,
     "share-link/hosts/local/server.mjs": `import { createServer } from "node:http";\nconst a = process.argv, port = Number(a[a.indexOf("--port") + 1]), dir = a[a.indexOf("--dir") + 1];\nif (process.env.FAKE_SERVER_SILENT) setInterval(() => {}, 1000);\nelse createServer((q, r) => { r.statusCode = 404; r.end("{}"); }).listen(port, "127.0.0.1", () => console.log("share-link stand-in on http://127.0.0.1:" + port + ", storing under " + dir));\n`,
   };
   for (const [f, body] of Object.entries(files)) {
@@ -126,7 +126,7 @@ test("an inherited CLAUDE_CONFIG_DIR, CODEX_HOME or T3CODE_HOME refuses before a
   assert.equal(t3.code, 3);
   assert.match(t3.err, /T3CODE_HOME is set/);
   assert.doesNotMatch(t3.all, /private-t3/);
-  assert.equal(v(["launch", "--run", id], { WYWO_LINK_ENDPOINT: "https://whileyouwereout.dev" }).code, 3);
+  assert.equal(v(["launch", "--run", id], { WYWO_LINK_ENDPOINT: "https://whileyouwereaway.dev" }).code, 3);
   assert.ok(!existsSync(runDir(id)) && !existsSync(homeOf(id)));
 });
 
@@ -136,7 +136,7 @@ test("vw removes the inherited variables, so the same launch the guard refuses g
   assert.equal(run(["--help"]).status, 0);
   assert.equal(run([]).status, 2);
   assert.match(run(["nope"]).stderr, /no script nope\.mjs/);
-  const inherited = { CLAUDE_CONFIG_DIR: "/somewhere/private-home", CODEX_HOME: "/x", T3CODE_HOME: "/somewhere/private-t3", PI_CODING_AGENT_DIR: "/private-pi", PI_CODING_AGENT_SESSION_DIR: "/private-pi-sessions", WYWO_LINK_ENDPOINT: "https://whileyouwereout.dev" };
+  const inherited = { CLAUDE_CONFIG_DIR: "/somewhere/private-home", CODEX_HOME: "/x", T3CODE_HOME: "/somewhere/private-t3", PI_CODING_AGENT_DIR: "/private-pi", PI_CODING_AGENT_SESSION_DIR: "/private-pi-sessions", WYWO_LINK_ENDPOINT: "https://whileyouwereaway.dev" };
   const id = runId();
   assert.equal(v(["launch", "--run", id], inherited).code, 3);
   const r = run(["verify", "launch", "--run", id], inherited);
@@ -324,8 +324,8 @@ test("guard and link-guard refuse what they should", () => {
   writeFileSync(join(homeOf(id), ".claude", "projects", "-p", "extra.jsonl"), "{}\n");
   assert.match(v(["guard", "--run", id]).err, /holds \d+ history files; it held \d+/);
   assert.equal(v(["link-guard", "--run", id]).code, 3);
-  assert.match(v(["link-guard", "--run", id, "--endpoint", "https://whileyouwereout.dev"]).err, /production/);
-  assert.match(v(["link-guard", "--run", id, "--endpoint", "https://share.whileyouwereout.dev/x"]).err, /production/);
+  assert.match(v(["link-guard", "--run", id, "--endpoint", "https://whileyouwereaway.dev"]).err, /production/);
+  assert.match(v(["link-guard", "--run", id, "--endpoint", "https://share.whileyouwereaway.dev/x"]).err, /production/);
   assert.match(v(["link-guard", "--run", id, "--endpoint", "http://10.0.0.5:8787"]).err, /not loopback/);
   assert.match(v(["link-guard", "--run", id, "--endpoint", "http://127.0.0.1:1"]).err, /unknown endpoints are refused/);
   assert.match(v(["link-guard", "--run", id, "--endpoint", "not a url"]).err, /not a URL/);

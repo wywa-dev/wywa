@@ -1,7 +1,7 @@
 {
-  "name": "whileyouwereout",
+  "name": "wywa",
   "version": "0.1.0",
-  "description": "while you were out: an animated story of what your coding agents ran without you. Private by default.",
+  "description": "while you were away: an animated story of what your coding agents ran without you. Private by default.",
   "keywords": [
     "claude-code",
     "codex",
@@ -15,7 +15,7 @@
   },
   "type": "module",
   "bin": {
-    "whileyouwereout": "bin/wywo.js",
+    "wywa": "bin/wywo.js",
     "wywo": "bin/wywo.js"
   },
   "files": [
@@ -32,10 +32,10 @@
     "node": ">=18"
   },
   "optionalDependencies": {
-    "wywo-darwin-arm64": "0.1.0",
-    "wywo-darwin-x64": "0.1.0",
-    "wywo-linux-x64": "0.1.0",
-    "wywo-linux-arm64": "0.1.0",
-    "wywo-win32-x64": "0.1.0"
+    "wywa-darwin-arm64": "0.1.0",
+    "wywa-darwin-x64": "0.1.0",
+    "wywa-linux-x64": "0.1.0",
+    "wywa-linux-arm64": "0.1.0",
+    "wywa-win32-x64": "0.1.0"
   }
 }

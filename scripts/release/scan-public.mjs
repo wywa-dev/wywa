@@ -29,10 +29,14 @@
 //                    file's encoded runs: base64 and base64url runs of 16 or more characters (padding counts, decoded
 //                    at every alignment, string literals joined by + read as one), hex runs, percent-escapes, \x and \u
 //                    escapes, and so data URIs
-//   in a binary      every rule above, in a binary: a JPEG's segments but not its scan data, a PNG's chunks but not
-//                    IDAT (tEXt, iTXt, zTXt and iCCP decompressed), an MP4's boxes but not mdat, a WOFF2's name table
+//   in a binary      every rule above, in a binary: a JPEG's segments but not its scan data, and bytes after EOI;
+//                    a PNG's chunks but not IDAT (tEXt, iTXt, zTXt and iCCP decompressed), and bytes after IEND; an
+//                    MP4's boxes but not mdat; a WOFF2's name, meta, post and SVG tables (SVG documents gunzipped),
+//                    metadata and private blocks
 //                    (scripts/release/media-text.mjs); any other binary whole. One that claims a format and does not
-//                    parse is read whole and is a "binary format" finding
+//                    parse, or whose compressed text decompresses past 8 MiB, is read whole and is a "binary format"
+//                    finding
+//   media text track an MP4 with a text, subtitle, caption or timed-metadata track, whose words sit in mdat unread
 //   unproven binary  a binary file (any NUL byte, or not UTF-8) that synthetic-assets.json does not remake and
 //                    scripts/release/pinned-binaries.json does not pin by sha256, with its licence and source
 //   generated module a module listed in scripts/release/generated-modules.json that its generator, run on a copy of
@@ -50,7 +54,7 @@ import { homedir, hostname, tmpdir, userInfo } from "node:os";
 import { basename, join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 import { clearGitRepoEnv } from "../git-env.mjs";
-import { binaryText } from "./media-text.mjs";
+import { binaryText, claimsFormat } from "./media-text.mjs";
 
 /** Home folder names the synthetic fixtures and tests use. */
 export const PLACEHOLDER_HOMES = ["test", "someone", "x", "p"];
@@ -58,7 +62,7 @@ export const PLACEHOLDER_HOMES = ["test", "someone", "x", "p"];
  * Addresses that belong to no person: the SSH user in git remotes, Bluesky's crawler contact in its user agent, and
  * the author export-public.sh gives the public commit.
  */
-export const PUBLIC_ADDRESSES = ["git@github.com", "support@bsky.app", "noreply@whileyouwereout.dev"];
+export const PUBLIC_ADDRESSES = ["git@github.com", "support@bsky.app", "noreply@whileyouwereaway.dev"];
 /** Spelt in two halves so that this file passes its own rule. */
 const NO_LICENCE = ["UN", "LICENSED"].join("");
 /** Folders of ~/.cache/agent-wrapped that hold this scan's own trees, synthetic homes made from the fixtures, or build output. */
@@ -121,9 +125,10 @@ const blobId = (buf) => createHash("sha1").update(`blob ${buf.length}\0`).update
 
 const sha256 = (buf) => createHash("sha256").update(buf).digest("hex");
 const utf8 = new TextDecoder("utf-8", { fatal: true });
-/** Binary: any NUL byte, or bytes that are not UTF-8, as compressed data often is. */
+/** Binary: a media signature (so a bare one is parsed, and refused, as that format), any NUL byte, or bytes that are
+ * not UTF-8, as compressed data often is. */
 export function isBinary(bytes) {
-  if (bytes.includes(0)) return true;
+  if (claimsFormat(bytes) || bytes.includes(0)) return true;
   try {
     utf8.decode(bytes);
     return false;
@@ -423,9 +428,11 @@ export function scan(tree, { username, terms, identities = [], cache, ownHome = 
       if (!attested.has(f.path)) findings.push({ path: f.path, line: null, where: "binary", kind: "unproven binary", text: `neither remade by ${ASSETS} nor pinned in ${PINNED}` });
       // A JPEG, PNG, MP4 or WOFF2 is read where it can hold words, without its compressed pixels or samples, which
       // spell addresses and words by chance; any other binary is read whole, and so is one that claims a format but
-      // does not parse, which is reported.
+      // does not parse, or whose compressed text outgrows its budget, which is reported. An MP4 track of text or
+      // timed metadata keeps its words in mdat, which is not read, so such a track is reported for review.
       const media = binaryText(f.bytes);
       if (media.error) findings.push({ path: f.path, line: null, where: "binary", kind: "binary format", text: `claims to be ${media.format} but does not parse (${media.error}); read whole` });
+      if (media.review) findings.push({ path: f.path, line: null, where: media.format, kind: "media text track", text: `has ${media.review}; check them by hand` });
       findings.push(...textFindings({ path: f.path, line: null, where: media.format && !media.error ? media.format : "binary" }, media.text, ctx));
       continue;
     }
@@ -444,7 +451,7 @@ export function scan(tree, { username, terms, identities = [], cache, ownHome = 
   return { files: files.length, findings, proven: [...assets.proven], pinned: [...pins.pinned], embedded: generated.embedded };
 }
 
-const SHOWN = new Set(["cache copy", "recap", "synthetic asset", "runner", "unlicensed", "embedded blob", "unproven binary", "pinned binary", "generated module", "binary format"]);
+const SHOWN = new Set(["cache copy", "recap", "synthetic asset", "runner", "unlicensed", "embedded blob", "unproven binary", "pinned binary", "generated module", "binary format", "media text track"]);
 
 export function format(f, show) {
   const at = f.line ? `${f.path}:${f.line}` : f.where === "text" || !f.where ? f.path : `${f.path} (${f.where})`;

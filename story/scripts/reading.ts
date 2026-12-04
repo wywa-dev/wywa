@@ -29,7 +29,7 @@ const template = readFileSync(DIST, "utf8");
 const dir = mkdtempSync(join(tmpdir(), "wywo-reading-"));
 const file = join(dir, "story.html");
 const homes = { claude: 3, codex: 2, t3: 1 };
-const share = { dir: "~/Downloads/while-you-were-out-2026", linksEnabled: true };
+const share = { dir: "~/Downloads/while-you-were-away-2026", linksEnabled: true };
 const reading = (state = "reading", writtenAt = Date.now()) => writePage(template, { reading: { state, writtenAt, homes } }, file);
 const results: { name: string; ok: boolean; detail: string }[] = [];
 const check = (name: string, ok: boolean, detail = "") => {
@@ -200,17 +200,27 @@ try {
   reading();
   const dropped = await open(browser);
   await dropped.page.waitForFunction(() => (window.reading?.firstFrameAt ?? 0) > 0, null, { timeout: 30000 });
-  const drop = await dropped.page.evaluate(async (r) => {
+  const beforePlay = await dropped.page.evaluate(async (r) => {
     const dt = new DataTransfer();
     dt.items.add(new File([JSON.stringify(r)], "recap.json", { type: "application/json" }));
     window.dispatchEvent(new DragEvent("drop", { dataTransfer: dt, cancelable: true }));
     await new Promise((res) => setTimeout(res, 1500));
     const s = (window as any).story;
+    return {
+      playScreen: !document.getElementById("play-screen")!.hidden,
+      playing: s?.playing?.() ?? false,
+      readingCanvas: !!document.querySelector("canvas.reading"),
+      probes: document.querySelectorAll("iframe.probe").length,
+    };
+  }, recap);
+  await dropped.page.click("#play-start");
+  const drop = await dropped.page.evaluate(async () => {
+    const s = (window as any).story;
     const a = s?.position?.() ?? -1;
     await new Promise((res) => setTimeout(res, 500));
-    return { playing: (s?.position?.() ?? -1) > a, readingCanvas: !!document.querySelector("canvas.reading"), probes: document.querySelectorAll("iframe.probe").length };
-  }, recap);
-  check("a recap dropped on the reading screen plays, and the reading screen and its poll stop", drop.playing && !drop.readingCanvas && drop.probes === 0, JSON.stringify(drop));
+    return { playing: (s?.position?.() ?? -1) > a };
+  });
+  check("a recap dropped on the reading screen stops the reading screen and its poll, shows Play, and plays on Play", beforePlay.playScreen && !beforePlay.playing && !beforePlay.readingCanvas && beforePlay.probes === 0 && drop.playing, JSON.stringify({ ...beforePlay, ...drop }));
   await dropped.page.close();
 } finally {
   await browser.close();

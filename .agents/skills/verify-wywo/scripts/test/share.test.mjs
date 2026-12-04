@@ -46,8 +46,8 @@ const check = (dir) => {
 };
 const clip = (file, args) => execFileSync("ffmpeg", ["-v", "error", "-y", ...args, file]);
 const good = join(scratch, "good");
-const feed = "while-you-were-out-2026.mp4";
-const vertical = "while-you-were-out-2026-vertical.mp4";
+const feed = "while-you-were-away-2026.mp4";
+const vertical = "while-you-were-away-2026-vertical.mp4";
 
 before(() => {
   mkdirSync(good);
@@ -57,9 +57,9 @@ before(() => {
   ]) {
     clip(join(good, name), ["-f", "lavfi", "-i", `color=c=black:s=${source}:d=14`, "-f", "lavfi", "-i", "sine=d=14", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", audio, "-shortest"]);
   }
-  writeFileSync(join(good, "while-you-were-out-2026-wide.png"), png(1200, 675));
-  writeFileSync(join(good, "while-you-were-out-2026-story.png"), png(1080, 1920));
-  writeFileSync(join(good, "while-you-were-out-2026-feed.png"), png(1080, 1350));
+  writeFileSync(join(good, "while-you-were-away-2026-wide.png"), png(1200, 675));
+  writeFileSync(join(good, "while-you-were-away-2026-story.png"), png(1080, 1920));
+  writeFileSync(join(good, "while-you-were-away-2026-feed.png"), png(1080, 1350));
 });
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -127,9 +127,9 @@ test("a card of the wrong size, with a text chunk, or with bytes after IEND fail
   const d = join(scratch, "bad-cards");
   mkdirSync(d);
   for (const f of [feed, vertical]) writeFileSync(join(d, f), readFileSync(join(good, f)));
-  writeFileSync(join(d, "while-you-were-out-2026-wide.png"), png(1200, 630));
-  writeFileSync(join(d, "while-you-were-out-2026-story.png"), png(1080, 1920, [chunk("tEXt", Buffer.from("Comment\0hello"))]));
-  writeFileSync(join(d, "while-you-were-out-2026-feed.png"), Buffer.concat([png(1080, 1350), Buffer.from("trailing")]));
+  writeFileSync(join(d, "while-you-were-away-2026-wide.png"), png(1200, 630));
+  writeFileSync(join(d, "while-you-were-away-2026-story.png"), png(1080, 1920, [chunk("tEXt", Buffer.from("Comment\0hello"))]));
+  writeFileSync(join(d, "while-you-were-away-2026-feed.png"), Buffer.concat([png(1080, 1350), Buffer.from("trailing")]));
   const r = check(d);
   assert.equal(r.code, 1);
   assert.match(r.out, /FAIL card wide: .*1200x630/);

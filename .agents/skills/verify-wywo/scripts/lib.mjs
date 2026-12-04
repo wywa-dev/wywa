@@ -180,12 +180,12 @@ export function readGuard(paths, recapFile, read = ["claude"], notBefore) {
   return { filesRead: e.filesRead, homesFound: e.homesFound };
 }
 
-/** Names and modification times of ~/Downloads/while-you-were-out-*, so a run can prove it wrote nothing there. */
+/** Names and modification times of ~/Downloads/while-you-were-away-*, so a run can prove it wrote nothing there. */
 export function downloadsSnapshot(home = REAL_HOME) {
   const dir = join(home, "Downloads");
   const out = {};
   try {
-    for (const name of readdirSync(dir)) if (name.startsWith("while-you-were-out-")) out[name] = statSync(join(dir, name)).mtimeMs;
+    for (const name of readdirSync(dir)) if (name.startsWith("while-you-were-away-")) out[name] = statSync(join(dir, name)).mtimeMs;
   } catch {}
   return out;
 }
@@ -206,7 +206,7 @@ export function linkGuard(meta, endpoint) {
   } catch {
     throw new Refusal("the link endpoint is not a URL");
   }
-  if (/(^|\.)whileyouwereout\.dev$/i.test(u.hostname)) throw new Refusal(`${u.hostname} is production; no verify run may upload there`);
+  if (/(^|\.)(whileyouwere(?:away|out)\.dev|wywa\.dev|wywo\.app)$/i.test(u.hostname)) throw new Refusal(`${u.hostname} is production; no verify run may upload there`);
   if (!LOOPBACK.has(u.hostname)) throw new Refusal(`${u.hostname} is not loopback; a verify run uploads only to its own stand-in`);
   const mine = meta.link?.url;
   if (!mine) throw new Refusal("this run started no link stand-in (launch --link)");
@@ -390,7 +390,7 @@ export function appEnv(paths, extra = {}) {
 export function outDir(paths, name, year = new Date().getFullYear()) {
   const parent = join(paths.home, "out", name);
   if (existsSync(parent)) rmSync(parent, { recursive: true, force: true });
-  const dir = join(parent, `while-you-were-out-${year}`);
+  const dir = join(parent, `while-you-were-away-${year}`);
   if (!inside(dir, paths.home)) throw new Refusal(`${dir} is outside the synthetic home`);
   return dir;
 }

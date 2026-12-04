@@ -60,7 +60,7 @@ if [ -n "$refuse" ]; then
   exit 1
 fi
 
-author=${WYWO_EXPORT_AUTHOR:-while you were out <noreply@whileyouwereout.dev>}
+author=${WYWO_EXPORT_AUTHOR:-while you were away <noreply@whileyouwereaway.dev>}
 name=${author% <*}
 email=${author##*<}
 email=${email%>}
@@ -75,7 +75,7 @@ g() {
 }
 g init -q --template= -b main
 g add --all --force
-g commit -q -m "while you were out $version"
+g commit -q -m "while you were away $version"
 committed=$(g ls-tree -r --name-only HEAD | wc -l | tr -d ' ')
 [ "$committed" -eq "$files" ] || { echo "committed $committed files of $files" >&2; exit 1; }
 [ -z "$(g remote)" ] || { echo "the export has a remote; remove it" >&2; exit 1; }

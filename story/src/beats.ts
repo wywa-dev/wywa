@@ -19,7 +19,7 @@ export const FRAMES: Record<Shape, [number, number]> = { portrait: [W, H], wide:
  */
 export const COL = { x: 140, w: 700, k: 1.12 };
 export const FIG = { cx: 1380, cy: 556 };
-/** Where the card scene draws `npx whileyouwereout`, so the page's copy button sits over it: its centre, or with `left` its left edge. */
+/** Where the card scene draws `npx wywa`, so the page's copy button sits over it: its centre, or with `left` its left edge. */
 export const CHIP: Record<Shape, { x: number; y: number; size: number; left: boolean }> = { portrait: { x: 540, y: 1462, size: 72, left: false }, wide: { x: COL.x, y: 860, size: 72, left: true } };
 
 export interface Buf {
@@ -101,7 +101,7 @@ export function cardNumbers(c: Context): { key: string; v: string; label: string
   });
 }
 
-/** "while you were out · 2026": the brand with the year of `period.to`, as render-native's cards (card.rs `brand_and_year`), the link page and the files' names take it; the brand alone when there is no year. */
+/** "while you were away · 2026": the brand with the year of `period.to`, as render-native's cards (card.rs `brand_and_year`), the link page and the files' names take it; the brand alone when there is no year. */
 export function brandAndYear(recap: { period?: { to?: string } }): string {
   const year = String(recap.period?.to ?? "").slice(0, 4);
   return /^\d{4}$/.test(year) ? `${LOOK.brand.name} · ${year}` : LOOK.brand.name;

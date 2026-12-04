@@ -28,26 +28,44 @@ try {
       playing: (window as any).story.playing(),
       scenes: (window as any).story.scenes.map((s: any) => s.startMs),
       sound: (window as any).story.sound(),
+      fullscreen: (window as any).story.fullscreen(),
       mark: document.getElementById("playmark")?.dataset.state ?? "none",
       label: document.getElementById("mute")?.textContent?.trim() ?? "",
+      fsLabel: document.getElementById("fullscreen")?.textContent?.trim() ?? "",
+      fsPressed: document.getElementById("fullscreen")?.getAttribute("aria-pressed") ?? "",
     }));
 
   const fresh = await ctx.newPage();
   await fresh.goto(`file://${DIST}`);
   await fresh.waitForFunction(() => !!(window as any).story);
   const f0 = await state(fresh);
-  const hint0 = await fresh.locator("#hint").textContent();
-  check("the one-time hint shows at the start", (await fresh.locator("#hint").isVisible()) && hint0?.trim() === HINT, JSON.stringify(hint0));
-  check("the Sound button says Tap for sound until sound is on", !f0.sound.unlocked && f0.label === "Tap for sound", `${f0.label}, ${JSON.stringify(f0.sound)}`);
-  check("the pause mark shows playing", f0.mark === "playing" && (await fresh.locator("#playmark").isVisible()), f0.mark);
+  check("opens on the Play screen at frame 0 without auto-fullscreen", (await fresh.locator("#play-screen").isVisible()) && !f0.playing && f0.pos === 0 && !f0.fullscreen.active, `${f0.pos} ms, playing ${f0.playing}`);
+  check("the Sound button shows Sound on while pressed on the Play screen before audio unlocks", !f0.sound.unlocked && f0.label === "Sound on" && (await fresh.locator("#mute").getAttribute("aria-pressed")) === "true", `${f0.label}, ${JSON.stringify(f0.sound)}`);
   await fresh.waitForFunction(() => ["ready", "failed"].includes((window as any).story.sound().state), null, { timeout: 20000 }).catch(() => undefined);
-  await fresh.click("#mute");
-  await fresh.waitForTimeout(150);
+  await fresh.click("#play-start");
+  await fresh.waitForTimeout(200);
   const f1 = await state(fresh);
-  check("the Sound button's first tap turns sound on, not off", f1.sound.unlocked && !f1.sound.muted && f1.label === "Sound on", `${f1.label}, ${JSON.stringify(f1.sound)}`);
+  const hint0 = await fresh.locator("#hint").textContent();
+  check("Play starts the film, unlocks sound and requests fullscreen", f1.playing && f1.pos > 0 && f1.sound.unlocked && !f1.sound.muted && f1.label === "Sound on" && f1.fullscreen.active && f1.fsLabel === "Exit fullscreen" && f1.fsPressed === "true", `${f1.pos} ms, ${f1.label}, ${f1.fsLabel}`);
+  check("the one-time hint shows as the film starts", (await fresh.locator("#hint").isVisible()) && hint0?.trim() === HINT, JSON.stringify(hint0));
+  check("the pause mark shows playing", f1.mark === "playing" && (await fresh.locator("#playmark").isVisible()), f1.mark);
+  await fresh.keyboard.press("f");
+  await fresh.waitForTimeout(150);
+  const fOut = await state(fresh);
+  await fresh.keyboard.press("f");
+  await fresh.waitForTimeout(150);
+  const fIn = await state(fresh);
+  check("F toggles fullscreen without pausing", !fOut.fullscreen.active && fOut.fsLabel === "Fullscreen" && fOut.playing && fIn.fullscreen.active && fIn.fsLabel === "Exit fullscreen" && fIn.playing, `${fOut.fsLabel} -> ${fIn.fsLabel}`);
+  await fresh.click("#fullscreen");
+  await fresh.waitForTimeout(150);
+  const fBtn = await state(fresh);
+  check("the Fullscreen button exits fullscreen without pausing", !fBtn.fullscreen.active && fBtn.fsLabel === "Fullscreen" && fBtn.playing, fBtn.fsLabel);
   await fresh.click("#mute");
   const f2 = await state(fresh);
-  check("its next tap turns it off", f2.sound.muted && f2.label === "Sound off", f2.label);
+  check("tapping Sound after Play turns it off", f2.sound.muted && f2.label === "Sound off", f2.label);
+  await fresh.click("#mute");
+  const f3 = await state(fresh);
+  check("tapping Sound again turns it back on", !f3.sound.muted && f3.label === "Sound on", f3.label);
   await fresh.waitForTimeout(5600);
   check("the hint has faded a few seconds in", !(await fresh.locator("#hint").isVisible()), "");
   await fresh.close();
@@ -55,10 +73,55 @@ try {
   const keyed = await ctx.newPage();
   await keyed.goto(`file://${DIST}`);
   await keyed.waitForFunction(() => !!(window as any).story);
+  await keyed.waitForFunction(() => ["ready", "failed"].includes((window as any).story.sound().state), null, { timeout: 20000 }).catch(() => undefined);
   await keyed.keyboard.press("m");
   const k0 = await state(keyed);
-  check("M as the first gesture turns sound on, not off", k0.sound.unlocked && !k0.sound.muted, JSON.stringify(k0.sound));
+  const kPlayStill = await keyed.locator("#play-screen").isVisible();
+  check("M on the Play screen mutes without unlocking audio and leaves Play screen up", !k0.sound.unlocked && k0.sound.muted && k0.label === "Sound off" && !k0.playing && kPlayStill, `${k0.label}, ${JSON.stringify(k0.sound)}`);
+  await keyed.keyboard.press("Space");
+  await keyed.locator("#play-start").waitFor({ state: "hidden", timeout: 2000 }).catch(() => undefined);
+  const kStart = await state(keyed);
+  const kFocus = await keyed.evaluate(() => document.activeElement?.id ?? "");
+  check("Space starts the film muted from the Play screen and moves focus to playmark", kStart.playing && kStart.pos > 0 && kStart.sound.unlocked && kStart.sound.muted && kStart.label === "Sound off" && kFocus === "playmark", `${kStart.pos} ms, ${kStart.label}, focus ${kFocus}`);
   await keyed.close();
+
+  for (const mode of ["missing", "rejected"] as const) {
+    const fb = await ctx.newPage();
+    if (mode === "missing") {
+      await fb.addInitScript(() => {
+        Object.defineProperty(HTMLElement.prototype, "requestFullscreen", { value: undefined, configurable: true });
+        Object.defineProperty(HTMLElement.prototype, "webkitRequestFullscreen", { value: undefined, configurable: true });
+        Object.defineProperty(document, "fullscreenEnabled", { value: false, configurable: true });
+      });
+    } else {
+      await fb.addInitScript(() => {
+        HTMLElement.prototype.requestFullscreen = () => Promise.reject(new Error("denied"));
+      });
+    }
+    await fb.goto(`file://${DIST}`);
+    await fb.waitForFunction(() => !!(window as any).story);
+    await fb.click("#play-start");
+    await fb.waitForTimeout(250);
+    const fsState = await state(fb);
+    const fsHidden = await fb.locator("#fullscreen").isHidden();
+    if (mode === "missing") {
+      check("when fullscreen is missing, Play still starts with sound and hides the toggle", fsState.playing && fsState.pos > 0 && fsState.sound.unlocked && !fsState.fullscreen.supported && fsHidden, `${fsState.pos} ms, hidden ${fsHidden}`);
+    } else {
+      check("when fullscreen is transiently refused, Play still starts with sound and keeps the toggle", fsState.playing && fsState.pos > 0 && fsState.sound.unlocked && fsState.fullscreen.supported && !fsHidden, `${fsState.pos} ms, hidden ${fsHidden}`);
+    }
+    await fb.close();
+  }
+
+  for (const [shapeName, vp] of [["wide", { width: 1200, height: 900 }], ["portrait", { width: 390, height: 844 }]] as const) {
+    const dc = await browser.newPage({ viewport: vp });
+    await dc.goto(`file://${DIST}?nosound=1`);
+    await dc.waitForFunction(() => !!(window as any).story);
+    await dc.dblclick("#play-start");
+    await dc.waitForTimeout(550);
+    const ds = await state(dc);
+    check(`double-clicking Play in ${shapeName} keeps the film playing`, ds.playing && ds.pos > 150, `${ds.pos} ms, playing ${ds.playing}`);
+    await dc.close();
+  }
 
   await page.goto(`file://${DIST}?t=20000`);
   await page.waitForFunction(() => !!(window as any).story);
@@ -131,7 +194,7 @@ try {
   const end = await state();
   check("end shows replay and the share actions", end.pos === dur && (await page.locator("#replay").isVisible()) && (await page.locator("#share").isVisible()), `${end.pos}/${dur}`);
   const folder = await page.locator("#folder").textContent();
-  check("names the folder", /while-you-were-out-\d{4}/.test(folder ?? ""), folder ?? "");
+  check("names the folder", /while-you-were-away-\d{4}/.test(folder ?? ""), folder ?? "");
   await page.click("#copy");
   await page.waitForTimeout(800);
   const clip = await page.evaluate(async () => {
@@ -156,11 +219,12 @@ try {
     s.audit.on = true;
     s.renderAt(s.durationMs);
     s.audit.on = false;
-    const d = s.audit.draws.find((x: any) => x.s === "npx whileyouwereout");
+    const d = s.audit.draws.find((x: any) => x.s === "npx wywa");
     return d ? { cx: (d.x0 + d.x1) / 2 / s.frame[0], cy: (d.y0 + d.y1) / 2 / s.frame[1] } : null;
   });
-  const over = !!pill && !!drawn && Math.abs(pill.x + pill.width / 2 - (box.x + drawn.cx * box.width)) < 4 && Math.abs(pill.y + pill.height / 2 - (box.y + drawn.cy * box.height)) < pill.height / 3;
-  check("the npx whileyouwereout pill copies the command and says so", copiedText === "npx whileyouwereout" && !!copiedState && over, `${copiedText}, ${copiedState ? "copied shown" : "no copied state"}, ${over ? "over the drawn pill" : "misplaced"}`);
+  const frameBox = (await page.locator("#frame").boundingBox())!;
+  const over = !!pill && !!drawn && Math.abs(pill.x + pill.width / 2 - (frameBox.x + drawn.cx * frameBox.width)) < 4 && Math.abs(pill.y + pill.height / 2 - (frameBox.y + drawn.cy * frameBox.height)) < pill.height / 3;
+  check("the npx wywa pill copies the command and says so", copiedText === "npx wywa" && !!copiedState && over, `${copiedText}, ${copiedState ? "copied shown" : "no copied state"}, ${over ? "over the drawn pill" : "misplaced"}`);
   await page.click("#post-x");
   await page.waitForTimeout(500);
   await page.click("#post-bsky");
@@ -168,8 +232,8 @@ try {
   const opened: string[] = await page.evaluate(() => (window as any).__opened);
   const xUrl = opened.find((u) => u.startsWith("https://x.com/intent/post?text=")) ?? "";
   const bUrl = opened.find((u) => u.startsWith("https://bsky.app/intent/compose?text=")) ?? "";
-  check("post on X opens compose with npx whileyouwereout", decodeURIComponent(xUrl).includes("npx whileyouwereout"), xUrl.slice(0, 40));
-  check("post on Bluesky opens compose with npx whileyouwereout", decodeURIComponent(bUrl).includes("npx whileyouwereout"), bUrl.slice(0, 44));
+  check("post on X opens compose with npx wywa", decodeURIComponent(xUrl).includes("npx wywa"), xUrl.slice(0, 40));
+  check("post on Bluesky opens compose with npx wywa", decodeURIComponent(bUrl).includes("npx wywa"), bUrl.slice(0, 44));
   const post = decodeURIComponent(xUrl.split("text=")[1] ?? "");
   check("the post fits in 280 characters", post.length > 0 && post.length <= 280, `${post.length} chars`);
   await page.click("#replay");
@@ -411,6 +475,7 @@ try {
     });
     await pr.goto(`file://${DIST}?nosound=1`);
     await pr.waitForFunction(() => typeof (window as any).story?.renderAt === "function");
+    await pr.click("#play-start");
     await pr.waitForTimeout(300);
     const loops = await pr.evaluate(async () => {
       const w = window as any;
@@ -471,6 +536,8 @@ try {
     const pw = await browser.newPage({ viewport: { width: 500, height: 650 } });
     await pw.goto(`file://${DIST}?nosound=1`);
     await pw.waitForFunction(() => typeof (window as any).story?.renderAt === "function");
+    await pw.click("#play-start");
+    await pw.waitForTimeout(150);
     const hb2 = (await pw.locator("#hint").boundingBox())!;
     const pb2 = (await pw.locator("#playmark").boundingBox())!;
     const clear2 = hb2.x >= pb2.x + pb2.width || hb2.y + hb2.height <= pb2.y || pb2.y + pb2.height <= hb2.y;
@@ -482,11 +549,14 @@ try {
   await phone.goto(`file://${DIST}`);
   await phone.waitForFunction(() => !!(window as any).story);
   await phone.waitForFunction(() => (window as any).story.sound().state === "ready", null, { timeout: 20000 }).catch(() => undefined);
+  const phonePlay = await phone.locator("#play-start").isVisible();
+  check("on a 375 px phone the Play screen shows in portrait", phonePlay && (await phone.evaluate(() => (window as any).story.shape === "portrait")), "");
+  await phone.click("#play-start");
+  await phone.waitForTimeout(200);
   const hb = (await phone.locator("#hint").boundingBox())!;
   const pb = (await phone.locator("#playmark").boundingBox())!;
   const clear = hb.x >= pb.x + pb.width || hb.y + hb.height <= pb.y || pb.y + pb.height <= hb.y;
   check("on a 375 px phone the hint keeps clear of the pause mark", clear, `hint ${Math.round(hb.x)},${Math.round(hb.y)} ${Math.round(hb.width)}×${Math.round(hb.height)}; mark ${Math.round(pb.x)},${Math.round(pb.y)} ${Math.round(pb.width)}×${Math.round(pb.height)}`);
-  await phone.click("#mute");
   await phone.waitForFunction(() => document.getElementById("mute")!.getAttribute("aria-pressed") === "true", null, { timeout: 5000 }).catch(() => undefined);
   const on = await phone.evaluate(() => getComputedStyle(document.getElementById("mute")!).color);
   await phone.click("#mute");

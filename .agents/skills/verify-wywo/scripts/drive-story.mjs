@@ -116,7 +116,7 @@ async function main(argv) {
   const out = outDir(paths, `story-${o.engine}`);
   const made = spawnSync("node", [wywo, ...synthetic, "--no-open", "--numbers", "--out-dir", out], { env: appEnv(paths), encoding: "utf8", timeout: 300_000 });
   writeFileSync(join(cap, "command.txt"), `--- stdout\n${made.stdout}--- stderr\n${made.stderr}--- exit ${made.status ?? made.signal}\n`);
-  if (made.status !== 0) throw new Refusal(`wywo --no-open failed (exit ${made.status ?? made.signal}); see ${join(cap, "command.txt")}`, EXIT.failed);
+  if (made.status !== 0) throw new Refusal(`wywa --no-open failed (exit ${made.status ?? made.signal}); see ${join(cap, "command.txt")}`, EXIT.failed);
   c.read("page", paths, join(out, "recap.json"));
   let linkedStoryUrl;
   if (o.only.includes("commands")) {
@@ -288,9 +288,23 @@ async function sampleFrames(page, engine) {
 const state = (page) =>
   page.evaluate(() => {
     const s = window.story;
-    return { pos: Math.round(s.position()), playing: s.playing(), dur: s.durationMs, scenes: s.scenes.map((x) => ({ id: x.id, start: x.startMs })), sound: s.sound() };
+    return {
+      pos: Math.round(s.position()),
+      playing: s.playing(),
+      dur: s.durationMs,
+      scenes: s.scenes.map((x) => ({ id: x.id, start: x.startMs })),
+      sound: s.sound(),
+      fullscreen: typeof s.fullscreen === "function" ? s.fullscreen() : { supported: false, active: false },
+    };
   });
 const sceneAt = (s, pos = s.pos) => s.scenes.filter((x) => pos >= x.start).length - 1;
+
+async function startPlay(page) {
+  if (await page.locator("#play-start").isVisible()) {
+    await page.click("#play-start");
+    await page.waitForTimeout(150);
+  }
+}
 
 async function scenes(o, c, { page, stage, capture }) {
   const box = await page.locator("#stage").boundingBox();
@@ -302,9 +316,21 @@ async function scenes(o, c, { page, stage, capture }) {
   let s = await state(page);
   const visited = [sceneAt(s)];
   if (!o.before) {
-    c.check("scenes: sound waits for a gesture", !s.sound.unlocked && (await page.locator("#hint").isVisible()), s.sound.state);
+    c.check("scenes: opens on the Play screen with sound waiting and no auto-fullscreen", !s.playing && s.pos === 0 && !s.sound.unlocked && !s.fullscreen.active && (await page.locator("#play-start").isVisible()), `${s.pos} ms, ${s.sound.state}`);
+    await page.click("#play-start");
+    await page.waitForTimeout(200);
+    s = await state(page);
+    c.check("scenes: Play starts the film, unlocks sound, requests fullscreen and shows the hint", s.playing && s.pos > 0 && s.sound.unlocked && !s.sound.muted && (!s.fullscreen.supported || s.fullscreen.active) && (await page.locator("#hint").isVisible()), `${s.pos} ms, fs ${JSON.stringify(s.fullscreen)}`);
+    if (s.fullscreen.supported) {
+      await page.keyboard.press("f");
+      await page.waitForTimeout(150);
+      const exited = await state(page);
+      c.check("scenes: F toggles fullscreen off without pausing", !exited.fullscreen.active && exited.playing, JSON.stringify(exited.fullscreen));
+    }
+    await page.locator("#play-screen").waitFor({ state: "hidden" });
+    await page.waitForTimeout(100);
     const s1 = await tap(0.5);
-    c.check("scenes: a first tap in the middle turns sound on and pauses in the same scene",
+    c.check("scenes: a tap in the middle pauses in the same scene and clears the hint",
       s1.sound.unlocked && !s1.sound.muted && !s1.playing && sceneAt(s1) === sceneAt(s)
         && (await page.locator("#playmark[data-state=paused]").isVisible()) && (await page.locator("#hint.gone, #hint[hidden]").count()) === 1,
       `${s.pos} -> ${s1.pos} ms`);
@@ -602,6 +628,7 @@ async function access(o, c, { recap, out, cap, newPage }) {
 
 async function commands(o, c, { page, cap, newPage, linkedStoryUrl }) {
   if (!o.before) {
+    await startPlay(page);
     const s = await state(page);
     if (s.pos < s.dur) for (let i = 0; i < s.scenes.length + 1; i++) await page.keyboard.press("ArrowRight");
     await page.locator("#share").waitFor({ state: "visible" });
@@ -617,7 +644,7 @@ async function commands(o, c, { page, cap, newPage, linkedStoryUrl }) {
   for (let i = 0; i < n; i++) if (await codes.nth(i).isVisible()) shown.push(i);
   c.check("commands: the card scene shows a command", shown.length > 0, `${shown.length} of ${n} visible`);
   const linkNote = ((await linked.locator("#link-note").textContent()) ?? "").replace(/\s+/g, " ").trim();
-  c.check("commands: a non-interactive run offers the link command without a key prompt", linkNote === "For a link others can open, run npx whileyouwereout --link.", JSON.stringify(linkNote));
+  c.check("commands: a non-interactive run offers the link command without a key prompt", linkNote === "For a link others can open, run npx wywa --link.", JSON.stringify(linkNote));
   for (const i of shown) {
     const el = codes.nth(i);
     const { text, pairs, ligatures } = await el.evaluate((node) => {
@@ -647,6 +674,7 @@ async function commands(o, c, { page, cap, newPage, linkedStoryUrl }) {
 async function share(o, c, { page, cap, stage, cliPost, out, paths }) {
   const before = pasteboardCount();
   if (!o.before) {
+    await startPlay(page);
     const s = await state(page);
     if (s.pos < s.dur) for (let i = 0; i < s.scenes.length + 1; i++) await page.keyboard.press("ArrowRight");
     await page.waitForTimeout(300);
@@ -681,14 +709,14 @@ async function share(o, c, { page, cap, stage, cliPost, out, paths }) {
   const x = opened.find((u) => u.startsWith("https://x.com/intent/post?text=")) ?? "";
   const b = opened.find((u) => u.startsWith("https://bsky.app/intent/compose?text=")) ?? "";
   const text = (u) => decodeURIComponent(u.split("text=")[1] ?? "");
-  c.check("share: Post on X opens X's compose window carrying npx whileyouwereout", text(x).includes("npx whileyouwereout"), x ? `${text(x).length} characters` : "no compose link");
-  c.check("share: Post on Bluesky opens Bluesky's carrying npx whileyouwereout", text(b).includes("npx whileyouwereout"), b ? `${text(b).length} characters` : "no compose link");
+  c.check("share: Post on X opens X's compose window carrying npx wywa", text(x).includes("npx wywa"), x ? `${text(x).length} characters` : "no compose link");
+  c.check("share: Post on Bluesky opens Bluesky's carrying npx wywa", text(b).includes("npx wywa"), b ? `${text(b).length} characters` : "no compose link");
   if (o.before) return;
   const pill = await page.click("#cmd", { timeout: 3000 }).then(() => true, () => false);
   await page.waitForTimeout(300);
-  const copied = pill ? await page.evaluate(() => navigator.clipboard.readText().catch((e) => `nothing: ${e.message}`)) : "the npx whileyouwereout pill could not be pressed";
+  const copied = pill ? await page.evaluate(() => navigator.clipboard.readText().catch((e) => `nothing: ${e.message}`)) : "the npx wywa pill could not be pressed";
   const said = pill ? ((await page.locator("#cmd-state").textContent()) ?? "") : "";
-  c.check("share: the npx whileyouwereout pill copies the command and says it did", copied === "npx whileyouwereout" && said === "copied", `${JSON.stringify(copied)}, ${JSON.stringify(said)}`);
+  c.check("share: the npx wywa pill copies the command and says it did", copied === "npx wywa" && said === "copied", `${JSON.stringify(copied)}, ${JSON.stringify(said)}`);
   const native = join(out, `${basename(out)}-wide.png`);
   for (let i = 0; i < 60 && !existsSync(native); i++) await sleep(1000);
   const words = clip.b64 && existsSync(native) ? wordsSsim(join(cap, "clipboard-card.png"), native) : 0;

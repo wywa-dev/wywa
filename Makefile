@@ -1,4 +1,4 @@
-# Checks for every part of "while you were out", on synthetic data only.
+# Checks for every part of "while you were away", on synthetic data only.
 #   make check          every part
 #   make check-<part>   one part: engine, render, story, score, cli, link, fixtures, scripts
 #   make check-verify   the verify-wywo skill's script tests (not part of check)
@@ -119,7 +119,7 @@ check-story: home
 	cd story && $(call T,300) bun scripts/access.ts
 
 check-cli: home
-	$(call T,300) node --test cli/test/
+	$(call T,300) node --test cli/test/*.test.mjs
 
 check-link: home
 	$(call T,300) node scripts/link-media.mjs "$(OUT)/link-media"
@@ -128,10 +128,10 @@ check-link: home
 	$(call T,300) bun share-link/scripts/build-home.mjs --check
 
 check-scripts: home
-	$(call T,300) node --test scripts/test/
+	$(call T,300) node --test scripts/test/*.test.mjs
 
 check-verify: home
-	$(call T,600) node --test .agents/skills/verify-wywo/scripts/test/
+	$(call T,600) node --test .agents/skills/verify-wywo/scripts/test/*.test.mjs
 
 offline-linux: home
 	HOME="$(WYWO_REAL_HOME)" $(call T,2400) sh scripts/offline-linux.sh

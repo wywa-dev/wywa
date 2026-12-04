@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The terminal: wywo's share keys through cli/'s keys.py, and --here and the clip player through
+// The terminal: wywa's share keys through cli/'s keys.py, and --here and the clip player through
 // cli/'s pty-term.py, a stand-in terminal in a pseudo-terminal that draws nothing. No GUI terminal.
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -10,7 +10,7 @@ const HELP = `drive-terminal.mjs --run ID [--only keys,here,player] [--before]
 
 keys   python3 cli/scripts/measure/keys.py: the count, the tab, then c, f, x, b and q with stand-ins
        for open and osascript; every PASS line counts and any FAIL fails.
-here   wywo --here in cli/scripts/measure/pty-term.py answering as a Kitty terminal, then as iTerm2:
+here   wywa --here in cli/scripts/measure/pty-term.py answering as a Kitty terminal, then as iTerm2:
        its first frame arrives whole and no tab is opened.
 player wywo-render play --exit-at-end in the Kitty stand-in: the whole clip, frame by frame.
 --before plays the clip in a stand-in that answers nothing, where the frame check must fail.
@@ -60,7 +60,7 @@ function main(argv) {
   needTools(["python3"]);
   const wywo = join(paths.src, "cli", "bin", "wywo.js");
   const home = ["--only-dirs", "--claude-dir", join(paths.home, ".claude")];
-  const cap = captureDir(run, o.before ? "terminal-before" : "terminal", "wywo in a pseudo-terminal");
+  const cap = captureDir(run, o.before ? "terminal-before" : "terminal", "wywa in a pseudo-terminal");
   const c = checker();
   const fixtureRecap = join(paths.src, "fixtures", "recap.sample.json");
 

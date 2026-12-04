@@ -72,7 +72,7 @@ h2{font-weight:400;font-size:21px;letter-spacing:${LOOK.type.tracking.label}em;m
 .grid .feed{grid-column:span 7}
 .grid img{display:block;width:100%;height:auto;border-radius:18px;background:#0b0d13;box-shadow:0 0 0 1px rgba(${rgb(C.ink)},.06),0 34px 90px -34px rgba(${rgb(C.cool)},.38)}
 .grid img:not([src]){color:transparent}
-@media (max-width:480px){.brand{flex-wrap:wrap;row-gap:10px}.brand .home{white-space:nowrap}.cmd{font-size:clamp(18px,5.6vw,28px);gap:10px;padding:12px 12px 13px 18px}.cmd.small{font-size:17px}}
+@media (max-width:480px){.brand{flex-wrap:wrap;row-gap:10px}.brand .home{white-space:nowrap}}
 @media (scripting:none){.grid img[data-src]{display:none}}
 figcaption{display:flex;justify-content:space-between;gap:12px;margin-top:10px;font-size:15px;color:var(--dim)}
 .uploaded{margin-top:64px;padding-top:22px;border-top:1px solid rgba(${rgb(C.ink)},.1)}
@@ -198,10 +198,10 @@ export function skySvg(seed, numbers) {
   return `<svg class="sky" viewBox="0 0 1000 1000" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false"><defs>${grads.join("")}</defs>${body}</svg>`;
 }
 
-/** Keeps "were out" on one line wherever the page's body says "while you were out", so "out" never wraps alone. */
+/** Keeps "were away" on one line wherever the page's body says "while you were away", so "away" never wraps alone. */
 export const keepBrandWhole = (html) => {
   const at = html.indexOf("<body>");
-  return html.slice(0, at) + html.slice(at).replace(/ were out\b/g, " were&nbsp;out");
+  return html.slice(0, at) + html.slice(at).replace(/ were away\b/g, " were&nbsp;away");
 };
 
 /** look/constellation.json's colour roles: a number takes the colour of what it counts, the name its own. */
@@ -310,7 +310,7 @@ export async function renderPage(meta, { origin }) {
     .join("");
   const card = (slot) => {
     const img = (src) => `<img ${src} width="${meta.files[slot].width}" height="${meta.files[slot].height}" loading="lazy" decoding="async" alt="${esc(`Card, ${SLOT_CAPTIONS[slot]}: ${pictured}`)}">`;
-    return `<figure class="${slot}"><a href="${esc(media(slot))}">${img(`data-src="${esc(media(slot))}"`)}<noscript>${img(`src="${esc(media(slot))}"`)}</noscript></a><figcaption><span>${esc(SLOT_CAPTIONS[slot])}</span><a href="${esc(media(slot))}" download="while-you-were-out-${slot}.png">save</a></figcaption></figure>`;
+    return `<figure class="${slot}"><a href="${esc(media(slot))}">${img(`data-src="${esc(media(slot))}"`)}<noscript>${img(`src="${esc(media(slot))}"`)}</noscript></a><figcaption><span>${esc(SLOT_CAPTIONS[slot])}</span><a href="${esc(media(slot))}" download="while-you-were-away-${slot}.png">save</a></figcaption></figure>`;
   };
 
   const html = `${head({ title, description, canonical: link, image: media("wide"), imageAlt })}<body>${skySvg(id, share.numbers)}<main>
@@ -324,7 +324,7 @@ ${lead.map((s) => `<div><dt>${esc(s.label)}</dt><dd class="${toneOf(s.key)}">${e
 </dl>
 ${more ? `<ul class="more">${more}</ul>` : ""}
 ${coverage}
-${command("See what your agents ran while you were out", quietLinks(true))}
+${command("See what your agents ran while you were away", quietLinks(true))}
 </div>
 <figure class="clip${feedClip ? " clip--feed" : ""}"><video controls playsinline ${meta.files.still ? `preload="none" poster="${esc(media("still"))}"` : `preload="metadata"`} width="${esc(clip.width)}" height="${esc(clip.height)}" aria-label="${esc(`${name}: their clip, ${clip.seconds ?? 12} seconds`)}" aria-describedby="clip-words"><source src="${esc(media("clip"))}#t=0.001" type="video/mp4"></video><figcaption class="sr" id="clip-words">${esc(clipWords)}</figcaption></figure>
 </section>
@@ -339,17 +339,17 @@ ${command("See what your agents ran while you were out", quietLinks(true))}
 <pre>${esc(JSON.stringify(record.share, null, 2))}</pre>
 <p>Only the person who made this link holds its delete code. Otherwise it is removed on ${esc(shortDate(record.expiresAt))}. <a href="${esc(`${link}/share.json`)}">share.json</a></p>
 </details>
-<p class="maker">Made this link? Delete it with the command wywo printed.</p>
-<footer><a href="#uploaded">made on their machine; only these files were uploaded</a><span><a href="/">while you were out</a> · <a href="${esc(GITHUB_URL)}">GitHub</a> · ${esc(LOOK.brand.command)}</span></footer>
+<p class="maker">Made this link? Delete it with the command wywa printed.</p>
+<footer><a href="#uploaded">made on their machine; only these files were uploaded</a><span><a href="/">${esc(LOOK.brand.name)}</a> · <a href="${esc(GITHUB_URL)}">GitHub</a> · ${esc(LOOK.brand.command)}</span></footer>
 </main><script>${SCRIPT}</script></body></html>`;
   return { html: keepBrandWhole(html), csp: await csp() };
 }
 
 export async function renderHome({ origin }) {
-  const html = `${head({ title: LOOK.brand.name, description: `What your coding agents ran while you were out. ${LOOK.brand.command}`, canonical: `${origin}/` })}<body>${skySvg("home", {})}<main>
+  const html = `${head({ title: LOOK.brand.name, description: `What your coding agents ran while you were away. ${LOOK.brand.command}`, canonical: `${origin}/` })}<body>${skySvg("home", {})}<main>
 ${brandBar()}
 <section class="lone">
-<h1>What your agents ran while you were out</h1>
+<h1>What your agents ran while you were away</h1>
 <p>One command reads your coding agents’ history on your own machine and plays it back as a sky of light. Nothing leaves your machine unless you ask for a link, and then only the cards, the clip, its first frame and the numbers on them.</p>
 ${command("Run it", quietLinks(false))}
 </section>

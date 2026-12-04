@@ -2,9 +2,9 @@
 # Builds the binaries for each target, assembles the npm packages and packs them into cli/dist.
 # usage: scripts/build.sh [rust-target ...]      (default: this machine's own target)
 #
-#   dist/whileyouwereout-<v>.tgz                  the package as it would be published, binaries as optional dependencies
-#   dist/wywo-<platform>-<v>.tgz       one per target built
-#   dist/local/whileyouwereout-<v>.tgz            one file for this machine: the package with this platform's binaries inside
+#   dist/wywa-<v>.tgz                  the package as it would be published, binaries as optional dependencies
+#   dist/wywa-<platform>-<v>.tgz       one per target built
+#   dist/local/wywa-<v>.tgz            one file for this machine: the package with this platform's binaries inside
 #
 # Sources, all from HEAD so another builder's half-made edits never ship: the engine, render-native (wywo-render:
 # clip, cards and the terminal player) with the look it is built with, share-link's client, the score and
@@ -67,7 +67,7 @@ for target in "$@"; do
   esac
   ext=""
   case "$target" in *windows*) ext=".exe" ;; esac
-  out="$cli/dist/stage/wywo-$platform"
+  out="$cli/dist/stage/wywa-$platform"
   mkdir -p "$out/bin"
   ok=1
   for crate in engine render-native; do
@@ -90,7 +90,7 @@ for target in "$@"; do
   node -e '
     const [main, platform, os, cpu] = process.argv.slice(1);
     const m = JSON.parse(require("fs").readFileSync(main, "utf8"));
-    const p = { name: `wywo-${platform}`, version: m.version, description: `The ${platform} binaries for whileyouwereout (while you were out).`, license: m.license };
+    const p = { name: `${m.name}-${platform}`, version: m.version, description: `The ${platform} binaries for wywa (while you were away).`, license: m.license };
     if (m.repository) p.repository = m.repository;
     Object.assign(p, { os: [os], cpu: [cpu], files: ["bin/"] });
     process.stdout.write(JSON.stringify(p, null, 2) + "\n");
@@ -102,7 +102,7 @@ for target in "$@"; do
   fi
 done
 
-stage="$cli/dist/stage/whileyouwereout"
+stage="$cli/dist/stage/wywa"
 mkdir -p "$stage"
 cp -R "$cli/bin" "$cli/lib" "$cli/page" "$cli/link" "$cli/score" "$cli/copy" "$cli/package.json" "$cli/README.md" "$cli/OPENH264-LICENSE.txt" "$stage/"
 [ -z "$license" ] || cp "$license" "$stage/"

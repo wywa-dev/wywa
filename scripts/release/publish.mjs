@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Publishes a checked release: every platform package first, then whileyouwereout, so it never reaches the registry before
+// Publishes a checked release: every platform package first, then wywa, so it never reaches the registry before
 // the binaries it installs. A version already on the registry is skipped, so a run that stopped halfway can simply
 // be run again. Nothing is published when check-packages.mjs finds a problem or a blocker.
 // usage: node scripts/release/publish.mjs <dir> [--repo owner/name] [--tag vX.Y.Z] [--dry-run]

@@ -259,7 +259,7 @@ export function createHandler(options) {
       "content-type": spec.type,
       "cache-control": "no-cache",
       "accept-ranges": "bytes",
-      "content-disposition": `inline; filename="while-you-were-out-${slot}.${spec.ext}"`,
+      "content-disposition": `inline; filename="while-you-were-away-${slot}.${spec.ext}"`,
       etag,
     };
     const noneMatch = request.headers.get("if-none-match");

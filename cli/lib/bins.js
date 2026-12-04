@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 export const PLATFORM = `${process.platform}-${process.arch}`;
 export const SUPPORTED = ["darwin-arm64", "darwin-x64", "linux-x64", "linux-arm64", "win32-x64"];
 /** The npm name of each per-platform binary package, as the SPEC names them; package.json and scripts/build.sh use the same names. */
-export const platformPackage = (platform) => `wywo-${platform}`;
+export const platformPackage = (platform) => `wywa-${platform}`;
 
 const OS_NAMES = { darwin: "macOS", linux: "Linux", win32: "Windows", freebsd: "FreeBSD", openbsd: "OpenBSD", android: "Android" };
 const split = (platform) => {
@@ -14,7 +14,7 @@ const split = (platform) => {
 };
 /** A platform as a person names it: "Windows arm64". */
 export const platformName = (platform) => split(platform).join(" ");
-/** Where wywo runs: "macOS (arm64, x64) and Linux (x64, arm64)". */
+/** Where wywa runs: "macOS (arm64, x64) and Linux (x64, arm64)". */
 export function supportedNames(supported = SUPPORTED) {
   const cpus = new Map();
   for (const p of supported) {

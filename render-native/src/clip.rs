@@ -3,7 +3,7 @@
 //!   clip-sky            0.0 to  4.2 s  your prompts (warm) and your agents' work (cool) round the year; the alone hours
 //!   clip-fleet          4.2 to  7.8 s  the same points gather into the peak's sessions: N at once
 //!   clip-constellation  7.8 to 11.0 s  the bodies freeze and join into your mark, which gets its name
-//!   clip-end           11.0 to 14.0 s  "while you were out" and `npx whileyouwereout`
+//!   clip-end           11.0 to 14.0 s  "while you were away" and `npx wywa`
 //!
 //! `frame` is a pure function of the recap and a time in milliseconds. Every
 //! random choice is seeded from the recap's SAFE numbers, and nothing PERSONAL is drawn.
@@ -330,7 +330,7 @@ struct Words {
     fleet_sub: Option<String>,
     name: String,
     tag: String,
-    /// The end card's "while you were out · 2026".
+    /// The end card's "while you were away · 2026".
     end_brand: String,
 }
 
@@ -971,7 +971,7 @@ mod tests {
     /// - the fleet's number clears the brand; its top-level sessions, on the ring or the spiral, clear the date line
     ///   and the subagent line, and so does the room the fleet is shrunk into (`fleet_room`);
     /// - the constellation clears the brand and its name, and on the end card the top and the name;
-    /// - the lowest line of each beat clears the `npx whileyouwereout` chip, and both chips stay inside the frame.
+    /// - the lowest line of each beat clears the `npx wywa` chip, and both chips stay inside the frame.
     /// Stars are given a full `look.hero` of margin; type its cap height above the baseline and a quarter of its size
     /// below. A layout's widened sky and shrunk fleet are held to the same lines by the test after this one.
     #[test]
@@ -1210,7 +1210,7 @@ mod tests {
         r.totals.prompts = 1;
         let clip = Clip::new(&r, &look, Shape::Feed);
         assert_eq!(clip.words.fleet_line, "Your prompt is on record.");
-        assert_eq!(clip.words.end_brand, "while you were out · 22 Oct 2026");
+        assert_eq!(clip.words.end_brand, "while you were away · 22 Oct 2026");
         assert_eq!(crate::card::brand_and_period(&r, &look), clip.words.end_brand);
     }
 }

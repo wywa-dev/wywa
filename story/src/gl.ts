@@ -14,10 +14,12 @@ in vec2 aPos;
 in float aSize;
 in vec3 aCol;
 uniform vec2 uRes;
+uniform vec4 uFrame;
 uniform float uScale;
 out vec3 vCol;
 void main() {
-  vec2 c = aPos / uRes * 2.0 - 1.0;
+  vec2 uv = uFrame.xy + (aPos / uRes) * uFrame.zw;
+  vec2 c = uv * 2.0 - 1.0;
   gl_Position = vec4(c.x, -c.y, 0.0, 1.0);
   float size = aSize * uScale;
   gl_PointSize = size;
@@ -110,6 +112,8 @@ uniform sampler2D uText;
 uniform float uExposure;
 uniform float uBloom;
 uniform vec3 uBg;
+uniform vec4 uFrame;
+uniform vec2 uFrameOrigin;
 out vec4 o;
 float hash(vec2 p) {
   p = fract(p * vec2(443.897, 441.423));
@@ -121,12 +125,13 @@ void main() {
   vec3 b = texture(uBloomA, vUv).rgb * ${f(B.levels[0].weight)} + texture(uBloomB, vUv).rgb * ${f(B.levels[1].weight)};
   vec3 c = s + b * uBloom;
   c = vec3(1.0) - exp(-c * uExposure);
-  vec2 q = (vUv - vec2(${f(V.center[0])}, ${f(1 - V.center[1])})) * vec2(${f(V.scale[0])}, ${f(V.scale[1])});
+  vec2 tuv = (vec2(vUv.x, 1.0 - vUv.y) - uFrame.xy) / uFrame.zw;
+  vec2 q = (tuv - vec2(${f(V.center[0])}, ${f(V.center[1])})) * vec2(${f(V.scale[0])}, ${f(V.scale[1])});
   float v = 1.0 - smoothstep(${f(V.inner)}, ${f(V.outer)}, length(q));
   vec3 bg = uBg * (${f(V.floor)} + ${f(1 - V.floor)} * v);
   c = bg + c * (1.0 - bg);
-  c += (hash(gl_FragCoord.xy) - 0.5) * ${f(B.dither)};
-  vec4 t = texture(uText, vec2(vUv.x, 1.0 - vUv.y));
+  c += (hash(gl_FragCoord.xy - uFrameOrigin) - 0.5) * ${f(B.dither)};
+  vec4 t = (tuv.x >= 0.0 && tuv.x <= 1.0 && tuv.y >= 0.0 && tuv.y <= 1.0) ? texture(uText, tuv) : vec4(0.0);
   c = c * (1.0 - t.a) + t.rgb;
   o = vec4(c, 1.0);
 }`;
@@ -203,6 +208,7 @@ export class Renderer {
   private bg: [number, number, number];
   private frame: [number, number];
   private backing: [number, number];
+  private textDims: [number, number];
   private disposed = false;
   private failed = false;
   private swaps: number[] = [];
@@ -222,6 +228,7 @@ export class Renderer {
     this.gl = gl;
     this.limit = limitOf(gl);
     this.backing = fitWithin(backing[0], backing[1], this.limit);
+    this.textDims = this.computeTextDims();
     canvas.width = this.backing[0];
     canvas.height = this.backing[1];
     this.watch(canvas);
@@ -230,6 +237,48 @@ export class Renderer {
 
   get canvas(): HTMLCanvasElement {
     return this.el;
+  }
+
+  /** Backing pixels occupied by the centered logical frame inside the full-viewport canvas. */
+  get textSize(): [number, number] {
+    return [this.textDims[0], this.textDims[1]];
+  }
+
+  /** Visible canvas bounds in logical frame coordinates: `[minX, minY, maxX, maxY]`. */
+  get viewportBounds(): [number, number, number, number] {
+    const [fw, fh] = this.frame;
+    const [bw, bh] = this.backing;
+    const scale = Math.min(bw / fw, bh / fh);
+    const mx = Math.max(0, (bw / scale - fw) * 0.5);
+    const my = Math.max(0, (bh / scale - fh) * 0.5);
+    return [-mx, -my, fw + mx, fh + my];
+  }
+
+  private frameRect(): [number, number, number, number, number] {
+    const [fw, fh] = this.frame;
+    const [bw, bh] = this.backing;
+    const scale = Math.min(bw / fw, bh / fh);
+    const rw = fw * scale;
+    const rh = fh * scale;
+    return [(bw - rw) * 0.5 / bw, (bh - rh) * 0.5 / bh, rw / bw, rh / bh, scale];
+  }
+
+  private computeTextDims(): [number, number] {
+    const [fw, fh] = this.frame;
+    const [bw, bh] = this.backing;
+    if (Math.abs(bw / bh - fw / fh) < 1e-4) return [bw, bh];
+    const scale = Math.min(bw / fw, bh / fh);
+    return [Math.max(1, Math.round(fw * scale)), Math.max(1, Math.round(fh * scale))];
+  }
+
+  private bloomSizes(): [number, number, number, number] {
+    const [fw, fh] = this.frame;
+    const [bw, bh] = this.backing;
+    if (Math.abs(bw / bh - fw / fh) < 1e-4) return [fw >> 2, fh >> 2, fw >> 3, fh >> 3];
+    const scale = Math.min(bw / fw, bh / fh);
+    const qw = Math.max(1, Math.round(bw / scale / 4));
+    const qh = Math.max(1, Math.round(bh / scale / 4));
+    return [qw, qh, Math.max(1, qw >> 1), Math.max(1, qh >> 1)];
   }
 
   /** The largest point this context draws, in device pixels. */
@@ -264,7 +313,9 @@ export class Renderer {
     if (!this.gl.isContextLost()) this.limit = limitOf(this.gl);
     const [width, height] = fitWithin(w, h, this.limit);
     if (width === this.backing[0] && height === this.backing[1]) return;
+    const prevText = this.textDims;
     this.backing = [width, height];
+    this.textDims = this.computeTextDims();
     this.el.width = width;
     this.el.height = height;
     const r = this.r;
@@ -272,9 +323,22 @@ export class Renderer {
     const gl = this.gl;
     gl.deleteFramebuffer(r.scene.fb);
     gl.deleteTexture(r.scene.tex);
-    gl.deleteTexture(r.text);
     r.scene = this.target(width, height);
-    r.text = this.textTexture(width, height);
+    if (this.textDims[0] !== prevText[0] || this.textDims[1] !== prevText[1]) {
+      gl.deleteTexture(r.text);
+      r.text = this.textTexture(this.textDims[0], this.textDims[1]);
+    }
+    const [qw, qh, ew, eh] = this.bloomSizes();
+    if (qw !== r.qa.w || qh !== r.qa.h) {
+      for (const t of [r.qa, r.qb, r.ea, r.eb]) {
+        gl.deleteFramebuffer(t.fb);
+        gl.deleteTexture(t.tex);
+      }
+      r.qa = this.target(qw, qh);
+      r.qb = this.target(qw, qh);
+      r.ea = this.target(ew, eh);
+      r.eb = this.target(ew, eh);
+    }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
 
@@ -361,8 +425,9 @@ export class Renderer {
     const gl = this.gl;
     this.limit = limitOf(gl);
     this.backing = fitWithin(this.backing[0], this.backing[1], this.limit);
+    this.textDims = this.computeTextDims();
     const [width, height] = this.backing;
-    const [fw, fh] = this.frame;
+    const [qw, qh, ew, eh] = this.bloomSizes();
     this.canvas.width = width;
     this.canvas.height = height;
     gl.getExtension("EXT_color_buffer_float");
@@ -395,11 +460,11 @@ export class Renderer {
       quadVao: gl.createVertexArray()!,
       buf,
       scene: this.target(width, height),
-      qa: this.target(fw >> 2, fh >> 2),
-      qb: this.target(fw >> 2, fh >> 2),
-      ea: this.target(fw >> 3, fh >> 3),
-      eb: this.target(fw >> 3, fh >> 3),
-      text: this.textTexture(width, height),
+      qa: this.target(qw, qh),
+      qb: this.target(qw, qh),
+      ea: this.target(ew, eh),
+      eb: this.target(ew, eh),
+      text: this.textTexture(this.textDims[0], this.textDims[1]),
     };
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     return res;
@@ -460,7 +525,7 @@ export class Renderer {
   }
 
   private upload(source: HTMLCanvasElement, rows?: [number, number][]): void {
-    if (source.width !== this.backing[0] || source.height !== this.backing[1]) return;
+    if (source.width !== this.textDims[0] || source.height !== this.textDims[1]) return;
     const gl = this.gl;
     gl.bindTexture(gl.TEXTURE_2D, this.r!.text);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
@@ -503,9 +568,11 @@ export class Renderer {
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE);
+    const [fx, fy, fwFrac, fhFrac, scale] = this.frameRect();
     gl.useProgram(r.pointProg);
     gl.uniform2f(gl.getUniformLocation(r.pointProg, "uRes"), this.frame[0], this.frame[1]);
-    gl.uniform1f(gl.getUniformLocation(r.pointProg, "uScale"), r.scene.h / this.frame[1]);
+    gl.uniform4f(gl.getUniformLocation(r.pointProg, "uFrame"), fx, fy, fwFrac, fhFrac);
+    gl.uniform1f(gl.getUniformLocation(r.pointProg, "uScale"), scale);
     gl.bindBuffer(gl.ARRAY_BUFFER, r.buf);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, data, 0, n * FLOATS_PER_POINT);
     gl.bindVertexArray(r.vao);
@@ -538,6 +605,8 @@ export class Renderer {
     gl.uniform1f(gl.getUniformLocation(r.compProg, "uExposure"), p.exposure);
     gl.uniform1f(gl.getUniformLocation(r.compProg, "uBloom"), p.bloom);
     gl.uniform3f(gl.getUniformLocation(r.compProg, "uBg"), this.bg[0], this.bg[1], this.bg[2]);
+    gl.uniform4f(gl.getUniformLocation(r.compProg, "uFrame"), fx, fy, fwFrac, fhFrac);
+    gl.uniform2f(gl.getUniformLocation(r.compProg, "uFrameOrigin"), fx * this.canvas.width, fy * this.canvas.height);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.bindVertexArray(null);
   }

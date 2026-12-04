@@ -95,7 +95,7 @@ const sameLock = (a, b) => a && b && a.pid === b.pid && a.startedAt === b.starte
 
 function locked(path, owner) {
   const start = owner ? new Date(owner.startedAt).toISOString() : "unknown";
-  return new Error(`the output folder is locked by ${path} (pid ${owner?.pid ?? "unknown"}, started ${start}). It is safe to delete the lock if no wywo is running for this folder.`);
+  return new Error(`the output folder is locked by ${path} (pid ${owner?.pid ?? "unknown"}, started ${start}). It is safe to delete the lock if no wywa is running for this folder.`);
 }
 
 const retiredPrefix = (lock) => `${lock}.retired-`;

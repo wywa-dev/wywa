@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """The terminal path, driven through a pseudo-terminal with stand-ins for open, osascript and xdg-open.
 
-Runs `wywo` on a synthetic home, waits for the share files, presses c, f, x, b and q, and checks
+Runs `wywa` on a synthetic home, waits for the share files, presses c, f, x, b and q, and checks
 what each key asked the system to do. Nothing reaches the real clipboard, browser or Finder.
 With WYWO_EXPECT_NO_CLIP=1 the renderer cannot make a clip on this machine: the reason is printed, f shows
 the cards, and no link is offered.
 usage: keys.py <synthetic-home> -- <command...>
 """
 import atexit, glob, json, os, pty, re, select, shutil, subprocess, sys, tempfile, time
+from urllib.parse import unquote
 
 home = sys.argv[1]
 cmd = sys.argv[sys.argv.index("--") + 1:]
@@ -90,7 +91,7 @@ def descendants(root):
                 todo.append(child)
     return found
 def left_running(started):
-    """This run's processes still alive: wywo's process group, which pty.fork made for it alone, and anything it started that was alive at q."""
+    """This run's processes still alive: wywa's process group, which pty.fork made for it alone, and anything it started that was alive at q."""
     return [f"{p} {cmd}" for p, (_, pgid, cmd) in processes().items() if pgid == pid or p in started]
 
 fails = []
@@ -116,9 +117,9 @@ check(wait_for(r"opened in your browser", 30), "the story opened in the browser"
 check(any(l.startswith("open [") and l.endswith("story.html]") for l in call_lines()), "open was called with story.html")
 os.write(fd, b"c")
 check(wait_for(r"still being drawn|on your clipboard", 10), "c before or after the cards answers plainly")
-check(wait_for(r"What did yours run while you were out\? npx whileyouwereout", 120), f"share files and the post ({time.time() - t0:.1f} s after start)")
+check(wait_for(r"What did yours run while you were away\? npx wywa", 120), f"share files and the post ({time.time() - t0:.1f} s after start)")
 if test_agent:
-    pages = glob.glob(os.path.join(home, "**", "while-you-were-out-*", "story.html"), recursive=True)
+    pages = glob.glob(os.path.join(home, "**", "while-you-were-away-*", "story.html"), recursive=True)
     end = time.time() + 10
     ready = False
     while pages and not ready and time.time() < end:
@@ -155,8 +156,9 @@ if no_clip:
     check(any(l.startswith("open [-R]") and l.endswith("-wide.png]") for l in new), "f reveals the cards")
 else:
     check(any(l.startswith("open [-R]") and l.endswith(".mp4]") for l in new), "f reveals the clip")
-check(any(l.startswith("open [https://x.com/intent/tweet?text=") and "npx%20whileyouwereout" in l for l in new), "x opens X's compose window with the post")
-check(any(l.startswith("open [https://bsky.app/intent/compose?text=") and "while%20you%20were%20out" in l for l in new), "b opens Bluesky's compose window with the post")
+post_close = "What did yours run while you were away? npx wywa"
+check(any(l.startswith("open [https://x.com/intent/tweet?text=") and post_close in unquote(l) for l in new), "x opens X's compose window with the post")
+check(any(l.startswith("open [https://bsky.app/intent/compose?text=") and post_close in unquote(l) for l in new), "b opens Bluesky's compose window with the post")
 if endpoint == "off":
     os.write(fd, b"l")
     check(wait_for(r"Sharing links is off\. Nothing was uploaded\.", 5), "l explains that links are off")
@@ -181,7 +183,7 @@ else:
     wait_for(r"(make a link\? \[y/N\].*){2}", 10)
     os.write(fd, b"y\r")
     check(wait_for(r"✦ http://127\.0\.0\.1:\d+/[A-Za-z0-9_-]{16}", 60), "yes makes a link on the stand-in")
-    check(wait_for(r"npx whileyouwereout --delete http://127\.0\.0\.1:\d+/[A-Za-z0-9_-]{16} [A-Za-z0-9_-]{43}", 5), "the delete command includes the link and its code")
+    check(wait_for(r"npx wywa --delete http://127\.0\.0\.1:\d+/[A-Za-z0-9_-]{16} [A-Za-z0-9_-]{43}", 5), "the delete command includes the link and its code")
 started = descendants(pid)
 os.write(fd, b"q")
 end = time.time() + 10
@@ -198,19 +200,19 @@ exited = time.time()
 check(os.WEXITSTATUS(status) == 0, "q quits with exit 0")
 check("WYWO" not in text(), "WYWO never appears")
 synthetic = sum(1 for pattern in (".c*", ".pi") for _ in glob.iglob(os.path.join(home, pattern, "**", "*.jsonl"), recursive=True))
-recaps = glob.glob(os.path.join(home, "**", "while-you-were-out-*", "recap.json"), recursive=True)
+recaps = glob.glob(os.path.join(home, "**", "while-you-were-away-*", "recap.json"), recursive=True)
 if "--recap" in cmd:
     print("SKIP read only the synthetic home: --recap, no scan")
 else:
     read_files = json.load(open(recaps[0]))["engine"]["filesRead"] if recaps else -1
     check(0 < read_files <= synthetic, f"read only the synthetic home: {read_files} files read, {synthetic} in the home")
-# A child still alive when wywo exits is sent SIGTERM by wywo and SIGHUP by the kernel, and takes a moment to go,
+# A child still alive when wywa exits is sent SIGTERM by wywa and SIGHUP by the kernel, and takes a moment to go,
 # so this waits until this run's processes are gone rather than looking once. Other runs on the machine are not ours.
 left = left_running(started)
 while left and time.time() < exited + 10:
     time.sleep(0.1)
     left = left_running(started)
-check(not left, f"none of this run's processes left running, {int((time.time() - exited) * 1000)} ms after wywo exited" + "".join(f"\n     still running: {l}" for l in left))
+check(not left, f"none of this run's processes left running, {int((time.time() - exited) * 1000)} ms after wywa exited" + "".join(f"\n     still running: {l}" for l in left))
 seen = []
 for line in text().split("\n"):
     line = line.rstrip("\r").split("\r")[-1].rstrip()

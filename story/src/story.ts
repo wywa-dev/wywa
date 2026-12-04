@@ -11,7 +11,7 @@ import { buildFigure, buildFleet, placeFigure } from "./fleet";
 import { FLOATS_PER_POINT, Renderer } from "./gl";
 import { TextLayer } from "./textlayer";
 import { shown, type AgentInsights, type NoteScene } from "./insights";
-import { BG, C_DIM, C_INK, C_WARM, COOL_A, COOL_B, css, hex, LOOK, mix, ROLE, type RGB } from "./palette";
+import { BG, C_DIM, C_INK, C_WARM, COOL_A, COOL_B, css, DUST, hex, LOOK, mix, ROLE, type RGB } from "./palette";
 import * as T from "./type";
 import { FAMILY, audit } from "./type";
 import { clamp, easeInOutSine, ramp, rng } from "./util";
@@ -89,7 +89,7 @@ export interface Story extends Told {
 export const SCENE_TITLES: Record<string, string> = {
   sky: "Your sky",
   clock: "Your clock",
-  out: "While you were out",
+  out: "While you were away",
   fleet: "The fleet",
   year: "How your year changed",
   trust: "Trust",
@@ -141,13 +141,13 @@ export function postText(c: Context): string {
   let first: string;
   if (a.key === "aloneMinutes") {
     const h = hoursOf(a.value);
-    first = b?.key === "peakParallel" ? `While I was out, my agents worked ${h.v} ${h.unit} without me, ${F.int(b.value)} at once at their peak.` : `While I was out, my agents worked ${h.v} ${h.unit} without me.`;
+    first = b?.key === "peakParallel" ? `While I was AFK, my agents worked ${h.v} ${h.unit} without me, ${F.int(b.value)} at once at their peak.` : `While I was AFK, my agents worked ${h.v} ${h.unit} without me.`;
   } else if (a.key === "peakParallel" && b?.key === "agentMinutes") {
     const h = hoursOf(b.value);
     first = `My agents ran ${F.int(a.value)} at once and worked ${h.v} ${h.unit}.`;
   } else if (a.key === "peakParallel") first = `My agents ran ${F.int(a.value)} at once.`;
   else first = `${F.int(a.value)} prompts to my coding agents.`;
-  return `${first}${knownArchetype(id) ? `\nMy constellation: ${archetypeOf(id).name}.` : ""}\n\nWhat did yours run while you were out? npx whileyouwereout`;
+  return `${first}${knownArchetype(id) ? `\nMy constellation: ${archetypeOf(id).name}.` : ""}\n\nWhat did yours run while you were away? npx wywa`;
 }
 
 /** The archetype's name and tagline; with no tagline, the first evidence that repeats no number on the card (card.rs `name_and_tag`). */
@@ -262,8 +262,9 @@ export async function createStory(canvas: HTMLCanvasElement, recap: Recap, optio
   const tBeats = performance.now();
   const timeline = timelineOf(plan);
   const duration = timeline.length ? timeline[timeline.length - 1].end : 0;
-  const renderer = new Renderer(canvas, W, H, n, BG, backing);
-  layer.resize(renderer.canvas.width, renderer.canvas.height);
+  const MARGIN_DUST = 240;
+  const renderer = new Renderer(canvas, W, H, n + MARGIN_DUST, BG, backing);
+  layer.resize(...renderer.textSize);
   const drawn = textsOf(timeline);
   const { notesBy, envOf } = drawn;
   const beatAt = (t: number) => {
@@ -290,13 +291,23 @@ export async function createStory(canvas: HTMLCanvasElement, recap: Recap, optio
   const tGl = performance.now();
   const timings = { fonts: tFonts - t0, derive: tDerive - tFonts, beats: tBeats - tDerive, gl: tGl - tBeats };
   const frame: Buf = makeBuf(n);
-  const packed = new Float32Array(n * FLOATS_PER_POINT);
+  const packed = new Float32Array((n + MARGIN_DUST) * FLOATS_PER_POINT);
+  const marginRand = rng(d.seed ^ 0x5c1e);
+  const marginStars = Array.from({ length: MARGIN_DUST }, () => ({
+    u: marginRand(),
+    v: marginRand(),
+    side: marginRand() < 0.5 ? -1 : 1,
+    size: 1.8 + 3.6 * marginRand(),
+    alpha: 0.13 + 0.36 * marginRand(),
+    p0: marginRand() * 6,
+    p1: marginRand() * 6,
+  }));
   const nData = d.nWarm + d.nCool;
   const { size: sizeBoost, alpha: alphaBoost } = sparseBoost(nData);
   let opts: Required<StoryOptions> = { hidePersonal: !!options.hidePersonal, reducedMotion: !!options.reducedMotion };
   const told = tellerOf(plan, document.createElement("canvas").getContext("2d")!, () => opts, timeline, drawn);
 
-  function pack(buf: Buf) {
+  function pack(buf: Buf, t: number): number {
     for (let i = 0; i < n; i++) {
       const k = i * FLOATS_PER_POINT;
       const a = Math.max(0, buf.a[i]) * alphaBoost;
@@ -307,6 +318,35 @@ export async function createStory(canvas: HTMLCanvasElement, recap: Recap, optio
       packed[k + 4] = buf.g[i] * a;
       packed[k + 5] = buf.b[i] * a;
     }
+    const [minX, minY, maxX, maxY] = renderer.viewportBounds;
+    const mx = -minX;
+    const my = -minY;
+    const pad = 16;
+    if (mx < pad + 2 && my < pad + 2) return n;
+    let count = n;
+    const rm = opts.reducedMotion;
+    for (let i = 0; i < MARGIN_DUST; i++) {
+      const m = marginStars[i];
+      let x: number;
+      let y: number;
+      if (mx >= my) {
+        x = m.side < 0 ? minX + m.u * (mx - pad) : W + pad + m.u * (maxX - W - pad);
+        y = minY + m.v * (maxY - minY);
+      } else {
+        x = minX + m.u * (maxX - minX);
+        y = m.side < 0 ? minY + m.v * (my - pad) : H + pad + m.v * (maxY - H - pad);
+      }
+      const dx = rm ? 0 : 12 * Math.sin(0.00019 * t + m.p0);
+      const dy = rm ? 0 : 8 * Math.cos(0.00024 * t + m.p1);
+      const k = count++ * FLOATS_PER_POINT;
+      packed[k] = x + dx;
+      packed[k + 1] = y + dy;
+      packed[k + 2] = m.size;
+      packed[k + 3] = DUST[0] * m.alpha;
+      packed[k + 4] = DUST[1] * m.alpha;
+      packed[k + 5] = DUST[2] * m.alpha;
+    }
+    return count;
   }
 
   function lightAt(ms: number): Light {
@@ -330,18 +370,19 @@ export async function createStory(canvas: HTMLCanvasElement, recap: Recap, optio
     const cur = timeline[bi];
     const local = t - cur.start;
     plan[bi].beat.fill(local, frame, opts.reducedMotion);
-    pack(frame);
+    const total = pack(frame, t);
     const light = lightAt(t);
     const last = bi === timeline.length - 1;
     const tf = plan[bi].beat.textFadeMs ?? TEXT_FADE;
     const fade = last ? 1 : 1 - ramp(local, cur.end - cur.start - tf, tf, easeInOutSine);
     renderer.ensure();
-    if (renderer.canvas.width !== layer.canvas.width || renderer.canvas.height !== layer.canvas.height) layer.resize(renderer.canvas.width, renderer.canvas.height);
+    const [tw, th] = renderer.textSize;
+    if (tw !== layer.canvas.width || th !== layer.canvas.height) layer.resize(tw, th);
     audit.draws.length = 0;
     audit.wraps.length = 0;
     const rows = layer.draw((ctx) => plan[bi].beat.text(envOf(bi, ctx, opts), local, fade));
     renderer.uploadText(layer.canvas, rows);
-    renderer.draw(packed, n, light);
+    renderer.draw(packed, total, light);
   }
 
   /**
@@ -444,8 +485,7 @@ export async function createStory(canvas: HTMLCanvasElement, recap: Recap, optio
     lightAt,
     resize(w, h) {
       renderer.resize(w, h);
-      const [bw, bh] = [renderer.canvas.width, renderer.canvas.height];
-      if (bw !== layer.canvas.width || bh !== layer.canvas.height) layer.resize(bw, bh);
+      layer.resize(...renderer.textSize);
     },
     shape,
     setNotes(notes, afterMs) {

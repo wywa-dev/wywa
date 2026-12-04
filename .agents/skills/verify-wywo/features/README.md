@@ -1,6 +1,6 @@
-# while you were out: verification map
+# while you were away: verification map
 
-The user-facing features of `npx whileyouwereout`, each with the drive that proves it. Launch, doctor and cleanup are in [the skill](../SKILL.md); read it first.
+The user-facing features of `npx wywa`, each with the drive that proves it. Launch, doctor and cleanup are in [the skill](../SKILL.md); read it first.
 
 ## Baseline
 
@@ -30,7 +30,7 @@ A check counts only after it has been seen failing.
 - A measurement counts only with its sample: frames received, the number of drawn strings audited, the files the engine read.
 - Each feature has an unmocked check. Checks that lean on a stand-in say so in their feature file.
 - Open each PNG capture before keeping it and check it shows the state its name says, such as the card scene with its buttons, not the first scene.
-- The guards refused when they should have: an inherited `CLAUDE_CONFIG_DIR` (exit 3, seen in a developer's own shell), a recap reading 354 files from 2 homes against a home of 353 (exit 3), and a link endpoint unset, `https://whileyouwereout.dev`, `https://example.org` and `http://127.0.0.1:18899` beside the run's 18800 (exit 3 each).
+- The guards refused when they should have: an inherited `CLAUDE_CONFIG_DIR` (exit 3, seen in a developer's own shell), a recap reading 354 files from 2 homes against a home of 353 (exit 3), and a link endpoint unset, `https://whileyouwereaway.dev`, `https://example.org` and `http://127.0.0.1:18899` beside the run's 18800 (exit 3 each).
 
 ## Reporting proof and skips
 

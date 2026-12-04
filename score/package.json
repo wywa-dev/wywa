@@ -3,7 +3,7 @@
   "license": "MIT",
   "private": true,
   "type": "module",
-  "description": "The score for while you were out: a recap and cues in, stereo PCM out.",
+  "description": "The score for while you were away: a recap and cues in, stereo PCM out.",
   "exports": {
     ".": "./src/index.ts"
   },

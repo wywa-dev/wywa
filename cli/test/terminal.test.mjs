@@ -62,7 +62,7 @@ test("the share status stays on one row at 35, 80 and 160 columns", { skip: ptyU
   `);
   for (const cols of [35, 80, 160]) {
     const finished = cols === 35 ? "q quit  c copy card  f show files" : "c copy card  f show clip  x post on X  b Bluesky  l link  q quit";
-    const { stats, transcript } = drive(home, cols, [["What did yours run while you were out?", "q"]], [], [], {
+    const { stats, transcript } = drive(home, cols, [["What did yours run while you were away?", "q"]], [], [], {
       WYWO_LINK_ENDPOINT: "http://127.0.0.1:1",
     });
     assert.equal(stats.exit, 0);
@@ -99,13 +99,13 @@ test("the terminal lists each clip and names the right file for X and Bluesky", 
     }
 
     const { transcript } = drive(home, 160, [
-      ["What did yours run while you were out?", "x"],
+      ["What did yours run while you were away?", "x"],
       ["X is open with the post written.", "b"],
       ["Bluesky is open with the post written.", "q"],
     ], [], [], { PATH: shim + delimiter + process.env.PATH });
     const log = transcript.replace(ansi, "");
-    const feed = "while-you-were-out-2026.mp4";
-    const vertical = "while-you-were-out-2026-vertical.mp4";
+    const feed = "while-you-were-away-2026.mp4";
+    const vertical = "while-you-were-away-2026-vertical.mp4";
     const paths = log.split(/\r?\n/).filter((line) => line.trimStart().startsWith("Clip")).map((line) => line.trim().split("/").at(-1));
     assert.deepEqual(paths, cutFeed ? [vertical] : [feed, vertical]);
     assert.equal(readFileSync(join(home, "out", vertical), "utf8"), "vertical");
@@ -133,7 +133,7 @@ test("Ctrl-C stops an active share render and cleans up its work", { skip: ptyUn
   `);
   const { stats, transcript } = drive(home, 160, [["drawing your cards 0.5 s", "ctrl-c"]]);
   assert.equal(stats.exit, 130);
-  const stopped = "Stopped. Run npx whileyouwereout again to make your share files.";
+  const stopped = "Stopped. Run npx wywa again to make your share files.";
   assert.equal(transcript.split("\r\x1b[2K").at(-1).replace(ansi, "").trim(), stopped);
   assert.equal(transcript.split(stopped).length, 2);
   const pid = Number(readFileSync(join(home, "cards-pid"), "utf8"));
@@ -165,11 +165,11 @@ test("quitting a rerun replaces the share files and keeps an unowned still", { s
     }
   `);
   const out = join(home, "out");
-  assert.equal(drive(home, 160, [["What did yours run while you were out?", "q"]]).stats.exit, 0);
+  assert.equal(drive(home, 160, [["What did yours run while you were away?", "q"]]).stats.exit, 0);
   assert.equal(readdirSync(out).filter((file) => file.endsWith(".mp4")).length, 2);
   assert.equal(readdirSync(out).filter((file) => file.includes("then-and-now")).length, 3);
   mkdirSync(join(out, ".still-1234"));
-  const archivedStill = join(out, ".still-1234", "while-you-were-out-2026-first-frame.jpg");
+  const archivedStill = join(out, ".still-1234", "while-you-were-away-2026-first-frame.jpg");
   writeFileSync(archivedStill, "archived still");
   const short = JSON.parse(readFileSync(recap, "utf8"));
   short.totals.prompts = 275;
@@ -181,10 +181,10 @@ test("quitting a rerun replaces the share files and keeps an unowned still", { s
   ], ["--recap", shortFile]);
   assert.equal(stats.exit, 0);
   assert.deepEqual(readdirSync(out).sort(), [
-    ".still-1234", "story.html", "while-you-were-out-2026-feed.png", "while-you-were-out-2026-story.png", "while-you-were-out-2026-wide.png",
+    ".still-1234", "story.html", "while-you-were-away-2026-feed.png", "while-you-were-away-2026-story.png", "while-you-were-away-2026-wide.png",
   ]);
   assert.equal(readFileSync(archivedStill, "utf8"), "archived still");
-  assert.equal(readFileSync(join(out, "while-you-were-out-2026-wide.png"), "utf8"), "275");
+  assert.equal(readFileSync(join(out, "while-you-were-away-2026-wide.png"), "utf8"), "275");
   assert.match(readFileSync(join(out, "story.html"), "utf8"), /"clip":"none"/);
   assert.match(transcript.replace(ansi, ""), /Clip\s+not made/);
 });
@@ -218,7 +218,7 @@ test("Ctrl-C kills a clip encoder that ignores termination and removes its parti
     assert.equal(stats.exit, 130);
     assert.ok(stats.lastInputToExitMs < maxMs, `${key}: ${stats.lastInputToExitMs} ms`);
     assert.equal(stats.canonicalInput, true);
-    assert.equal(transcript.split("Stopped. Run npx whileyouwereout again to make your share files.").length, 2);
+    assert.equal(transcript.split("Stopped. Run npx wywa again to make your share files.").length, 2);
     const pid = Number(readFileSync(join(home, "clip-pid"), "utf8"));
     assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
     assert.deepEqual(readdirSync(join(home, "out")).map((file) => file.split(".").at(-1)).sort(), ["html", "png", "png", "png"]);
@@ -300,12 +300,12 @@ test("Ctrl-C queued during --here stops share work and a reply after player exit
   `);
   const { stats, transcript } = drive(home, 160, [["player closing after its last frame", "ctrl-c"]], ["--here"], [
     "--late-reply-ms", "25", "--late-reply-after-exit", join(home, "player-pid"),
-    "--quit-after", "What did yours run while you were out?",
+    "--quit-after", "What did yours run while you were away?",
   ]);
   assert.equal(stats.exit, 130);
   assert.equal(stats.inputs, 1);
   assert.equal(stats.canonicalInput, true);
-  const stopped = "Stopped. Run npx whileyouwereout again to make your share files.";
+  const stopped = "Stopped. Run npx wywa again to make your share files.";
   const bytes = Buffer.from(transcript);
   const screenRestoredAt = bytes.indexOf("\x1b[?1049l");
   assert.ok(screenRestoredAt >= 0);

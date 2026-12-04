@@ -15,7 +15,7 @@ in <run>/captures/share/. Then it plays the clone's
 fixtures/edge/prompts-only.json, a recap with no agent records, through cli/bin/wywo.js --recap and checks, from
 wywo-render check at both shapes, that the cards carry the prompt count alone and neither clip makes a fleet
 claim. --before checks a fresh output folder before the command runs, where every check must fail.
-check DIR runs only the file checks on a folder holding while-you-were-out-<year>*.{mp4,png}.
+check DIR runs only the file checks on a folder holding while-you-were-away-<year>*.{mp4,png}.
 
 The clips: H.264 at 1080 x 1350 at 60 fps and 1008 x 1792 at 30 fps, each 12 to 15 s with every
 frame, one AAC-LC or MP3 audio stream, and at most 19,000,000 bytes. The cards: 1200 x 675, 1080 x 1920 and 1080 x 1350 PNGs with
@@ -25,8 +25,8 @@ refused, 4 a prerequisite is missing.`;
 
 const CARDS = { wide: [1200, 675], story: [1080, 1920], feed: [1080, 1350] };
 const CLIPS = [
-  { shape: "feed", pattern: /^while-you-were-out-\d{4}\.mp4$/, width: 1080, height: 1350, fps: 60 },
-  { shape: "vertical", pattern: /^while-you-were-out-\d{4}-vertical\.mp4$/, width: 1008, height: 1792, fps: 30 },
+  { shape: "feed", pattern: /^while-you-were-away-\d{4}\.mp4$/, width: 1080, height: 1350, fps: 60 },
+  { shape: "vertical", pattern: /^while-you-were-away-\d{4}-vertical\.mp4$/, width: 1008, height: 1792, fps: 30 },
 ];
 const MAX_CLIP = 19_000_000;
 
@@ -80,7 +80,7 @@ export function checkFiles(dir, check) {
     return { shape, file, dur, probe: p };
   });
   for (const [slot, [w, h]] of Object.entries(CARDS)) {
-    const card = files.find((f) => new RegExp(`^while-you-were-out-\\d{4}-${slot}\\.png$`).test(f));
+    const card = files.find((f) => new RegExp(`^while-you-were-away-\\d{4}-${slot}\\.png$`).test(f));
     const info = card ? pngInfo(join(dir, card)) : { error: "missing" };
     const clean = info.chunks?.every((c) => ["IHDR", "IDAT", "IEND"].includes(c)) && info.trailing === 0;
     check(`card ${slot}: a ${w} x ${h} PNG with image chunks only`, info.width === w && info.height === h && clean, info.error ?? `${info.width}x${info.height}, ${info.chunks.join(" ")}, ${info.trailing} bytes after IEND`);
@@ -93,7 +93,7 @@ async function drive(o) {
   const { paths, meta } = run;
   envGuard(paths);
   needTools(["ffprobe", "ffmpeg"]);
-  const cap = captureDir(run, o.before ? "share-before" : "share", "the share files wywo renders");
+  const cap = captureDir(run, o.before ? "share-before" : "share", "the share files wywa renders");
   const c = checker();
   const out = outDir(paths, "share");
   if (o.before) {
@@ -104,7 +104,7 @@ async function drive(o) {
   const cli = join(paths.src, "cli");
   const r = spawnSync("node", [join(cli, "bin", "wywo.js"), "--only-dirs", "--claude-dir", join(paths.home, ".claude"), "--agent", "off", "--no-open", "--out-dir", out], { env: appEnv(paths), encoding: "utf8", timeout: 300_000 });
   writeFileSync(join(cap, "command.txt"), `--- stdout\n${r.stdout}--- stderr\n${r.stderr}--- exit ${r.status ?? r.signal}\n`);
-  if (r.status !== 0) throw new Refusal(`wywo --no-open failed (exit ${r.status ?? r.signal}); see ${join(cap, "command.txt")}`, EXIT.failed);
+  if (r.status !== 0) throw new Refusal(`wywa --no-open failed (exit ${r.status ?? r.signal}); see ${join(cap, "command.txt")}`, EXIT.failed);
   c.read("share", paths, join(out, "recap.json"));
   const clips = checkFiles(out, c.check);
   writeFileSync(join(cap, "ffprobe.json"), JSON.stringify(Object.fromEntries(clips.map(({ shape, probe }) => [shape, probe])), null, 2));

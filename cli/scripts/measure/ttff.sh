@@ -1,12 +1,12 @@
 #!/bin/sh
 # Enter to the first frame and to the story, cold through npx. Each run empties npm's cache, installs from the
-# tarball and runs `wywo` in a pseudo-terminal (tty) or with stdout piped (pipe), with headless Chrome standing
+# tarball and runs `wywa` in a pseudo-terminal (tty) or with stdout piped (pipe), with headless Chrome standing
 # in for `open`. Like `open`, the stand-in returns at once and the page loads behind it. The first frame is the
 # reading screen while the engine reads, or the story when the read ended before the page loaded. The scan ends
 # when the engine has written recap.json, and the story must start within 1 s of that.
 # With WARM=1 one Chrome stays running and each run opens a tab in it, as when a person's browser is open.
 # With HEADED=1 Chrome draws on the GPU in a window, as a person's browser does; headless Chrome draws WebGL on
-# the CPU. WYWO_CMD replaces `npx ... whileyouwereout`, for example with `node cli/bin/wywo.js` to time a checkout.
+# the CPU. WYWO_CMD replaces `npx ... wywa`, for example with `node cli/bin/wywo.js` to time a checkout.
 # With `real` in place of a home, it reads your own history and prints timings only; files go to
 # ~/.cache/agent-wrapped/cli-real/run, and the last run's are kept.
 # usage: [WARM=1] [HEADED=1] [WYWO_CMD=...] [WYWO_ARGS="--recap FILE"] ttff.sh <tarball>... -- <synthetic-home|real> [runs] [tty|pipe]
@@ -50,7 +50,7 @@ if [ "${WARM:-}" = 1 ]; then
   until [ -e "$shim/ready" ]; do sleep 0.1; done
 fi
 [ "$home" = real ] || export HOME="$home"
-cmd=${WYWO_CMD:-npx --yes $pkgs whileyouwereout}
+cmd=${WYWO_CMD:-npx --yes $pkgs wywa}
 export PATH="$shim/bin:$PATH" npm_config_update_notifier=false
 tally=$(mktemp /tmp/wywo-ttff-tally.XXXXXX)
 
@@ -68,7 +68,7 @@ for i in $(seq "$runs"); do
   start=$(now)
   if [ "$mode" = tty ]; then
     (
-      for _ in $(seq 900); do grep -q "npx whileyouwereout" "$log" 2>/dev/null && grep -q "Clip" "$log" && break; sleep 0.2; done
+      for _ in $(seq 900); do grep -q "npx wywa" "$log" 2>/dev/null && grep -q "Clip" "$log" && break; sleep 0.2; done
       printf q
     ) | script -q -t 0 "$log" $cmd ${WYWO_ARGS:-} --out-dir "$out" >/dev/null 2>&1 &
   else

@@ -170,6 +170,7 @@ try {
   {
     const page = await openStory(browser, "nosound=1&rm=0", sample, { width: 540, height: 960 });
     await page.evaluate(listen);
+    await page.click("#play-start");
     const s0 = await page.evaluate(() => {
       const s = (window as any).story;
       return { end: s.scenes[0].endMs, beats: s.beats.map((b: any, bi: number) => ({ bi, scene: b.scene })).filter((b: any) => b.scene === s.scenes[0].id).map((b: any) => b.bi) as number[] };
@@ -200,6 +201,7 @@ try {
   {
     const page = await openStory(browser, "frame=&nosound=1&rm=0", sample, { width: 1280, height: 720 });
     await page.evaluate(listen);
+    await page.click("#play-start");
     await page.waitForFunction(() => (window as any).__said.some((x: any) => x.text), null, { timeout: 30_000, polling: 50 });
     const before: Said[] = await page.evaluate(() => (window as any).__said.filter((x: any) => x.text));
     await page.setViewportSize({ width: 540, height: 960 });
@@ -225,6 +227,8 @@ try {
       await page.waitForTimeout(100);
       inner = page.frames().find((x) => x !== page.mainFrame());
     }
+    await inner!.waitForFunction(() => !!(window as any).story, null, { timeout: 30_000 });
+    await f.locator("#play-start").click();
     await inner!.waitForFunction(() => !!(window as any).story && (window as any).story.position() > (window as any).story.beats[2].end, null, { timeout: 60_000, polling: 100 });
     const live = (await f.locator("#story-live").textContent()) ?? "";
     const region = (await f.locator("#story-words").textContent()) ?? "";

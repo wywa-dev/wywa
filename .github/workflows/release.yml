@@ -37,9 +37,9 @@ env:
 #   set, and the job stops unless rustc and cargo are RUST_VERSION; never `rustup default`. Builds go into
 #   ~/.cache/agent-wrapped/release-<job>, apart from local builds and the Checks jobs.
 # - check: every tarball as one release (scripts/release/check-packages.mjs), with SHA256SUMS.
-# - smoke: whileyouwereout and each platform package installed from the tarballs with no registry, on a clean GitHub-hosted
+# - smoke: wywa and each platform package installed from the tarballs with no registry, on a clean GitHub-hosted
 #   runner of that platform under Node 18, the oldest it supports; --help and a full run on a synthetic home.
-# - dry-run or publish: scripts/release/publish.mjs, platform packages first, whileyouwereout last, skipping any version
+# - dry-run or publish: scripts/release/publish.mjs, platform packages first, wywa last, skipping any version
 #   already on the registry so a half-finished publish can be re-run. Publishing authenticates with npm trusted
 #   publishing (OIDC), which works only on GitHub-hosted runners, so it runs on ubuntu-latest from the artifacts.
 jobs:
@@ -95,7 +95,7 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "publish=$publish" >> "$GITHUB_OUTPUT"
-          printf 'whileyouwereout %s from %s: %s\n' "$version" "$GITHUB_REF_NAME" "$([ "$publish" = true ] && echo 'publish to npm' || echo 'dry run, nothing published')" | tee -a "$GITHUB_STEP_SUMMARY"
+          printf 'wywa %s from %s: %s\n' "$version" "$GITHUB_REF_NAME" "$([ "$publish" = true ] && echo 'publish to npm' || echo 'dry run, nothing published')" | tee -a "$GITHUB_STEP_SUMMARY"
 
   mac:
     needs: plan
@@ -129,7 +129,7 @@ jobs:
           for p in darwin-x64:10.15 darwin-arm64:11.0; do
             dir="$RUNNER_TEMP/${p%%:*}"
             rm -rf "$dir" && mkdir -p "$dir"
-            tar -xzf "cli/dist/wywo-${p%%:*}-$VERSION.tgz" -C "$dir"
+            tar -xzf "cli/dist/wywa-${p%%:*}-$VERSION.tgz" -C "$dir"
             sh scripts/macos-links.sh --min "${p#*:}" "$dir"/package/bin/*
           done
       - uses: actions/upload-artifact@v7
@@ -137,7 +137,7 @@ jobs:
           name: packages-mac
           path: |
             cli/dist/*.tgz
-            !cli/dist/whileyouwereout-${{ needs.plan.outputs.version }}.tgz
+            !cli/dist/wywa-${{ needs.plan.outputs.version }}.tgz
           if-no-files-found: error
           retention-days: 7
 
@@ -173,7 +173,7 @@ jobs:
       - name: The story page
         working-directory: story
         run: bun install --frozen-lockfile && bun run build
-      - name: Packages for ${{ env.LINUX_TARGETS }}, and whileyouwereout itself
+      - name: Packages for ${{ env.LINUX_TARGETS }}, and wywa itself
         run: |
           # shellcheck disable=SC2086
           sh scripts/release/build.sh $LINUX_TARGETS
@@ -220,7 +220,7 @@ jobs:
           objdump="$(cygpath -u "$(rustc --print sysroot)")/lib/rustlib/x86_64-pc-windows-msvc/bin/llvm-objdump.exe"
           dir="$(cygpath -u "$RUNNER_TEMP")/win32-package"
           mkdir -p "$dir"
-          tar -xzf cli/dist/wywo-win32-x64-${{ needs.plan.outputs.version }}.tgz -C "$dir"
+          tar -xzf cli/dist/wywa-win32-x64-${{ needs.plan.outputs.version }}.tgz -C "$dir"
           fails=0
           for b in "$dir"/package/bin/*.exe; do
             dlls=$("$objdump" -p "$b" | tr -d '\r' | sed -n 's/^ *DLL Name: *//p' | tr '[:upper:]' '[:lower:]' | sort -u | tr '\n' ' ')
@@ -235,7 +235,7 @@ jobs:
           name: packages-windows
           path: |
             cli/dist/*.tgz
-            !cli/dist/whileyouwereout-${{ needs.plan.outputs.version }}.tgz
+            !cli/dist/wywa-${{ needs.plan.outputs.version }}.tgz
           if-no-files-found: error
           retention-days: 7
 
@@ -300,7 +300,7 @@ jobs:
         with:
           name: npm-packages
           path: packages
-      - name: whileyouwereout with wywo-${{ matrix.platform }}, from the tarballs
+      - name: wywa with wywa-${{ matrix.platform }}, from the tarballs
         run: node scripts/release/smoke.mjs packages ${{ matrix.platform }}
 
   dry-run:

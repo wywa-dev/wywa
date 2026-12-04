@@ -4,10 +4,10 @@
 # Passes when the story and the cards are still made, the reason is printed, the page is told there is no clip,
 # and the terminal offers the cards and no link. Every file of a run is its own: a folder under $TMPDIR (or /tmp),
 # kept only when a check fails, and the terminal step's output folder inside the home, named after it and removed.
-# Two runs at once, even on one home, share nothing. Arguments after the home go to wywo, such as
+# Two runs at once, even on one home, share nothing. Arguments after the home go to wywa, such as
 # --only-dirs --claude-dir <home>/.claude. WYWO_NOCLIP_CONTROL=1 lets the real renderer make the clip, so the
 # checks see one and must fail: the control that shows they can.
-# usage: no-clip.sh <synthetic-home> [wywo arguments]      (run cli/scripts/build.sh first, for cli/vendor and cli/page)
+# usage: no-clip.sh <synthetic-home> [wywa arguments]      (run cli/scripts/build.sh first, for cli/vendor and cli/page)
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 cli=$(cd "$here/../.." && pwd)
@@ -44,13 +44,13 @@ bad=0
 while IFS= read -r line; do [ -e "$line" ] || bad=1; done < "$work/stdout"
 [ $bad -eq 0 ] && [ "$(grep -c '\.png$' "$work/stdout")" -eq 3 ] && grep -q 'story.html$' "$work/stdout" && ! ls "$out"/*.mp4 >/dev/null 2>&1
 check $? "stdout names the story and three cards that exist, and no clip was written"
-[ "$(cat "$work/stderr")" = "wywo: no clip: $reason" ]
+[ "$(cat "$work/stderr")" = "wywa: no clip: $reason" ]
 check $? "stderr is one line, the renderer's reason"
 node -e 'const p = require("fs").readFileSync(process.argv[1], "utf8"); const s = JSON.parse(p.match(/<script id="wywo-share" type="application\/json">([^<]*)<\/script>/)[1]); process.exit(s.clip === "none" ? 0 : 1)' "$out/story.html"
 check $? "the page is told there is no clip"
 
 keys_out=$home/out/noclip-$(basename "$work")
-WYWO_EXPECT_NO_CLIP=1 WYWO_NO_CLIP_REASON="$reason" timeout 180 python3 "$here/keys.py" "$home" -- node "$pkg/bin/wywo.js" "$@" --out-dir "$keys_out/while-you-were-out-$(date +%Y)" > "$work/keys.log" 2>&1
+WYWO_EXPECT_NO_CLIP=1 WYWO_NO_CLIP_REASON="$reason" timeout 180 python3 "$here/keys.py" "$home" -- node "$pkg/bin/wywo.js" "$@" --out-dir "$keys_out/while-you-were-away-$(date +%Y)" > "$work/keys.log" 2>&1
 code=$?
 rm -rf "$keys_out"
 rmdir "$home/out" 2>/dev/null

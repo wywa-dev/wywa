@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Runs wywo in a pseudo-terminal inside the Linux container and answers Cisco's question.
+"""Runs wywa in a pseudo-terminal inside the Linux container and answers Cisco's question.
 
 --answer y or n types that at "Download it? [y/N]"; --answer none fails if the question appears.
 Waits for the share files and the post, presses q, and writes what the terminal showed, without
-escape codes, to --log. Exits with wywo's exit code, or 90 when the question came unexpectedly
+escape codes, to --log. Exits with wywa's exit code, or 90 when the question came unexpectedly
 or the share files never appeared.
 usage: openh264-pty.py --answer y|n|none --log FILE -- <command...>
 """
@@ -43,7 +43,7 @@ def wait_for(pattern, seconds):
     return False
 
 bad = None
-done = r"What did yours run while you were out\? npx whileyouwereout"
+done = r"What did yours run while you were away\? npx wywa"
 asked = wait_for(r"Download it\? \[y/N\]|" + done, 240) and re.search(r"Download it\? \[y/N\]", text())
 if asked:
     if answer == "none":

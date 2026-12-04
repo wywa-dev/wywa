@@ -40,7 +40,7 @@
     "source": "Instrument Serif Regular by the Instrument Serif Project (github.com/Instrument/instrument-serif)"
   },
   "story/shots/final/02100-ignite.jpg": {
-    "sha256": "324e6d51cf41450c2a439d7a0f44f927b31043ff660a4a0762143274f9b1eb5f",
+    "sha256": "17377e3313e967b3e3dcceaf0bacc3d70ecb02bb5afcda3cd4ecc758498d17c4",
     "licence": "MIT (this repository)",
     "source": "A reviewed frame of the story playing a synthetic recap (story/README.md: shots/final/ holds reviewed frames, from synthetic recaps only)"
   },
@@ -65,12 +65,12 @@
     "source": "A reviewed frame of the story playing a synthetic recap (story/README.md: shots/final/ holds reviewed frames, from synthetic recaps only)"
   },
   "story/shots/final/25300-run.jpg": {
-    "sha256": "13aee5bbb31ede4f6fd6ed78243c9f89a4c0319d477baf9d39fb6cf6db1d0cc9",
+    "sha256": "6b74adcf3fc05196331fc355548bd0ae19ec1dcea27c72c5afe0dc664c7079a7",
     "licence": "MIT (this repository)",
     "source": "A reviewed frame of the story playing a synthetic recap (story/README.md: shots/final/ holds reviewed frames, from synthetic recaps only)"
   },
   "story/shots/final/29600-overnight.jpg": {
-    "sha256": "3745b550cbc41d5dd1189d32e8a916ea60e91d10ff33f07deeaf05cc79a9ca63",
+    "sha256": "ddc636a01533cc61606b117d1949c487d1bbb2a50e46fcea177b5d7b7a2d57ed",
     "licence": "MIT (this repository)",
     "source": "A reviewed frame of the story playing a synthetic recap (story/README.md: shots/final/ holds reviewed frames, from synthetic recaps only)"
   },
@@ -110,7 +110,7 @@
     "source": "A reviewed frame of the story playing a synthetic recap (story/README.md: shots/final/ holds reviewed frames, from synthetic recaps only)"
   },
   "story/shots/final/65710-card.jpg": {
-    "sha256": "ccbdb029edcdb7582a2519869c4ed8f0a026069d3b82b74fe67b2e254cd6d48c",
+    "sha256": "509843453002b35e9544096fd611f7c0ac442e0ed8fa0471aa278210f56d962c",
     "licence": "MIT (this repository)",
     "source": "A reviewed frame of the story playing a synthetic recap (story/README.md: shots/final/ holds reviewed frames, from synthetic recaps only)"
   },
@@ -125,7 +125,7 @@
     "source": "A reviewed frame of the story playing a synthetic recap (story/README.md: shots/final/ holds reviewed frames, from synthetic recaps only)"
   },
   "story/shots/final/edge-light-ten-card.jpg": {
-    "sha256": "b5ba96b6268fde4571ba7b266c2509f3209166b63b7e07c1364f05585a32870e",
+    "sha256": "c4034e38b0fd949bedf9b8ffb813610a2adf9639a507247776ff3df81138ed02",
     "licence": "MIT (this repository)",
     "source": "A reviewed frame of the story playing a synthetic recap (story/README.md: shots/final/ holds reviewed frames, from synthetic recaps only)"
   },
@@ -155,7 +155,7 @@
     "source": "A reviewed frame of the story playing a synthetic recap (story/README.md: shots/final/ holds reviewed frames, from synthetic recaps only)"
   },
   "story/shots/final/wide-card-1200x675.png": {
-    "sha256": "571bdf5de713d365064a1626589130aeae1f2c97fbd969570bb9c1f713f673f2",
+    "sha256": "80eba9ce76c475db728fe3daef0e7dbce6a50112773ee913e8998dad6754926f",
     "licence": "MIT (this repository)",
     "source": "A reviewed frame of the story playing a synthetic recap (story/README.md: shots/final/ holds reviewed frames, from synthetic recaps only)"
   }

@@ -144,6 +144,7 @@ try {
   }
   {
     const page = await openStory(browser, "nosound=1", undefined, viewport);
+    await page.click("#play-start");
     await attach(page, "");
     await page.waitForTimeout(1500);
     const lostAt = await page.evaluate(() => (window as any).story.position());

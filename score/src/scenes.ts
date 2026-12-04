@@ -314,7 +314,7 @@ const clock: Behaviour = ({ t0, d, f, p, o }) => {
 
 const KIND_STEP: Record<string, number> = { read: 0, search: 1, web: 2, other: 3, edit: 4, shell: 5, agent: 7 };
 
-/** While you were out: your prompt ignites, the run spirals out from 1.45 s, rising as it cools, and lands at 5.15 s, the bloom. */
+/** While you were away: your prompt ignites, the run spirals out from 1.45 s, rising as it cools, and lands at 5.15 s, the bloom. */
 const out: Behaviour = ({ t0, d, f, o }) => {
   const at = fit(t0, d, 7.7);
   o.bell(at(0.62), 7, 0.03, 0, "warm", 2.2);

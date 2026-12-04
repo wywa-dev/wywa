@@ -243,8 +243,8 @@ impl Look {
             morph_ms: j.f("motion.morphMs", 1300.0),
             fade_ms: j.f("motion.textFadeMs", 380.0),
             step_ms: j.f("motion.stepMs", 75.0),
-            brand: j.s("brand.name", "while you were out"),
-            command: j.s("brand.command", "npx whileyouwereout"),
+            brand: j.s("brand.name", "while you were away"),
+            command: j.s("brand.command", "npx wywa"),
             name_ink: hex8(&j.s(&format!("color.{}", j.s("roles.name", "warm")), "#ffce96")),
             you: {
                 let k = j.kind(&format!("points.{}", j.s("roles.you", "warm")), ("#fff1de", "#ffbe76", (4.2, 6.2)));

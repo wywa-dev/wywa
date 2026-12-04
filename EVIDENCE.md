@@ -1,6 +1,6 @@
 # Evidence
 
-How to prove a change to "while you were out" works. Agents read this before writing a PR body or a report. A claim needs a capture made this way, from synthetic history only.
+How to prove a change to "while you were away" works. Agents read this before writing a PR body or a report. A claim needs a capture made this way, from synthetic history only.
 
 Launching and driving every surface is in the verify skill, [`.agents/skills/verify-wywo/`](.agents/skills/verify-wywo/SKILL.md); its [feature map](.agents/skills/verify-wywo/features/README.md) has each feature's checks and how they were seen failing. This file owns the capture rules and the publish path.
 
@@ -8,7 +8,7 @@ Launching and driving every surface is in the verify skill, [`.agents/skills/ver
 
 | Surface | Path | Launch | Drive (tier) | Capture |
 | --- | --- | --- | --- | --- |
-| The command (`npx whileyouwereout`, stdout a pipe; the tarball offline) | `cli/` | `vw verify launch --run <id> --link` | harness: `drive-command.mjs` | transcripts in `captures/command/` |
+| The command (`npx wywa`, stdout a pipe; the tarball offline) | `cli/` | `vw verify launch --run <id> --link` | harness: `drive-command.mjs` | transcripts in `captures/command/` |
 | The story page in a browser | `story/`, written by `cli/` | same | harness: `drive-story.mjs`, Playwright Chromium and WebKit | PNGs of the stage and the clipboard card, `results.json`, in `captures/story-<engine>/` |
 | The clip and cards | `render-native/`, run by `cli/` | same | harness: `drive-share.mjs` | `ffprobe.json`, `encoder.txt`, stills and cards in `captures/share/` |
 | The terminal: keys, `--here`, the player | `cli/`, `render-native/` | same | harness: `drive-terminal.mjs` with `keys.py` and `pty-term.py` | `keys.txt` and frame stats in `captures/terminal/` |

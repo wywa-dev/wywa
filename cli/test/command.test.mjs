@@ -28,25 +28,25 @@ function sandbox(t) {
   return { root, home, env };
 }
 
-test("--help describes what your coding agents ran without you", async (t) => {
+test("--help describes what your coding agents ran while you were AFK", async (t) => {
   const { env } = sandbox(t);
   const { stdout } = await run(process.execPath, [command, "--help"], { env, timeout: 10_000 });
-  assert.equal(stdout.split("\n")[0], "while you were out: what your coding agents ran without you");
+  assert.equal(stdout.split("\n")[0], "while you were away: what your coding agents ran while you were AFK");
 });
 
 test("the npm description says what your coding agents ran without you", () => {
   const manifest = JSON.parse(readFileSync(join(cli, "package.json"), "utf8"));
-  assert.equal(manifest.description, "while you were out: an animated story of what your coding agents ran without you. Private by default.");
+  assert.equal(manifest.description, "while you were away: an animated story of what your coding agents ran without you. Private by default.");
 });
 
 test("flag typos get one hint and invalid dates fail before making an output folder", async (t) => {
   const { root, env } = sandbox(t);
   const out = join(root, "out");
   for (const [args, stderr] of [
-    [["--form"], "wywo: unknown option --form\nRun npx whileyouwereout --help to see the options.\n"],
-    [["--from", "2026-02-29"], "wywo: --from needs a real date in YYYY-MM-DD format.\n"],
-    [["--to", "2026-13-45"], "wywo: --to needs a real date in YYYY-MM-DD format.\n"],
-    [["--from", "2026-03-02", "--to", "2026-03-01"], "wywo: --from is after --to\n"],
+    [["--form"], "wywa: unknown option --form\nRun npx wywa --help to see the options.\n"],
+    [["--from", "2026-02-29"], "wywa: --from needs a real date in YYYY-MM-DD format.\n"],
+    [["--to", "2026-13-45"], "wywa: --to needs a real date in YYYY-MM-DD format.\n"],
+    [["--from", "2026-03-02", "--to", "2026-03-01"], "wywa: --from is after --to\n"],
   ]) {
     await t.test(args.join(" "), () => {
       const r = spawnSync(process.execPath, [command, "--out-dir", out, ...args], { env, encoding: "utf8", timeout: 10_000 });
@@ -93,7 +93,7 @@ test("--delete accepts the printed URL or an ID and sends the code as a bearer t
   }
   await assert.rejects(invoke(`${host}/${id}`, "C".repeat(43), localEnv), (e) => {
     assert.equal(e.code, 1);
-    assert.equal(e.stderr, "wywo: could not delete the link: wrong delete code\n");
+    assert.equal(e.stderr, "wywa: could not delete the link: wrong delete code\n");
     assert.equal(e.stdout, "");
     return true;
   });
@@ -109,7 +109,7 @@ function blockFetch(root) {
 test("the check environment refuses to send a deletion to production", async (t) => {
   const { root, env } = sandbox(t);
   const entry = join(installCli(root), "bin", "wywo.js");
-  const host = "https://whileyouwereout.dev";
+  const host = "https://whileyouwereaway.dev";
   const id = "A".repeat(16);
   const code = "B".repeat(43);
   if (process.env.WYWO_REAL_HOME) {
@@ -289,7 +289,7 @@ test("a live output lock names its owner and a dead owner's lock is recovered", 
     assert.ok(error.stderr.includes(lock));
     assert.match(error.stderr, new RegExp(`\\b${process.pid}\\b`));
     assert.ok(error.stderr.includes(new Date(startedAt).toISOString()));
-    assert.match(error.stderr, /safe to delete .* if no wywo is running/);
+    assert.match(error.stderr, /safe to delete .* if no wywa is running/);
     return true;
   });
   assert.equal(readFileSync(lock, "utf8"), held);
@@ -407,7 +407,7 @@ test("unreadable output locks are left in place with manual recovery instruction
         assert.equal(error.code, 1);
         assert.ok(error.stderr.includes(lock));
         assert.match(error.stderr, /pid unknown, started unknown/);
-        assert.match(error.stderr, /safe to delete .* if no wywo is running/);
+        assert.match(error.stderr, /safe to delete .* if no wywa is running/);
         return true;
       });
       assert.deepEqual(readdirSync(out), [".wywo-lock"]);
@@ -451,7 +451,7 @@ test("link consent and terminal actions use the configured host", posixOnly, asy
   const decline = ["--send-on", "[y/N]", "n\r", "--quit-after", "Nothing was uploaded."];
   await t.test("the stock command asks before uploading to the public host", async () => {
     const output = await terminal("default", undefined, decline, ["--link"]);
-    assert.match(output, /Upload to whileyouwereout\.dev and make a link\? \[y\/N\]/);
+    assert.match(output, /Upload to whileyouwereaway\.dev and make a link\? \[y\/N\]/);
     assert.match(output, /Nothing was uploaded\./);
   });
   await t.test("the override appears in the prompt alongside the numbers the link page shows", async () => {
@@ -497,8 +497,8 @@ test("clip failures identify each attempted shape and preserve successful share 
       assert.ok(!files.some((f) => f.startsWith(".clip-") || f.endsWith(".part")), "no partial render stays behind");
       assert.equal(files.filter((f) => f.endsWith(".png")).length, 3);
       const rendered = [
-        ...(vertical === 0 ? ["while-you-were-out-2026-vertical.mp4"] : []),
-        ...(feed === 0 ? ["while-you-were-out-2026.mp4"] : []),
+        ...(vertical === 0 ? ["while-you-were-away-2026-vertical.mp4"] : []),
+        ...(feed === 0 ? ["while-you-were-away-2026.mp4"] : []),
       ];
       assert.deepEqual(files.filter((f) => f.endsWith(".mp4")), rendered);
       assert.match(readFileSync(join(out, "story.html"), "utf8"), rendered.length ? /"clip":"made"/ : /"clip":"none"/);
@@ -514,8 +514,8 @@ test("a directory at the 4:5 clip path leaves the vertical clip and the publicat
     schema: 1, period: { from: "2026-01-01", to: "2026-03-01" }, totals: { prompts: 1 }, rhythm: {}, agentWork: { minutes: 0 },
   }));
   const out = join(root, "out");
-  const feed = "while-you-were-out-2026.mp4";
-  const vertical = "while-you-were-out-2026-vertical.mp4";
+  const feed = "while-you-were-away-2026.mp4";
+  const vertical = "while-you-were-away-2026-vertical.mp4";
   mkdirSync(join(out, feed), { recursive: true });
   writeFileSync(join(out, feed, "keep.txt"), "this directory belongs to the user");
   const r = spawnSync(process.execPath, [entry, "--agent", "off", "--no-open", "--no-download",
@@ -532,13 +532,13 @@ test("the story reports a made clip and missing cards when card publication fail
   const { root, env } = sandbox(t);
   const entry = installWithBinaries(root);
   const out = join(root, "out");
-  mkdirSync(join(out, "while-you-were-out-2026-wide.png"), { recursive: true });
+  mkdirSync(join(out, "while-you-were-away-2026-wide.png"), { recursive: true });
   const r = spawnSync(process.execPath, [entry, "--agent", "off", "--no-open", "--no-download",
     "--recap", join(repo, "fixtures", "edge", "one-day.json"), "--out-dir", out],
   { env, encoding: "utf8", timeout: 10_000 });
   assert.equal(r.status, 1, r.stderr);
   assert.match(r.stderr, /some share files failed: .*wide\.png/);
-  assert.ok(existsSync(join(out, "while-you-were-out-2026.mp4")));
+  assert.ok(existsSync(join(out, "while-you-were-away-2026.mp4")));
   const page = readFileSync(join(out, "story.html"), "utf8");
   const share = JSON.parse(/<script id="wywo-share" type="application\/json">([^<]*)<\/script>/.exec(page)[1]);
   assert.equal(share.clip, "made");
@@ -563,7 +563,7 @@ test("the link key offers the vertical clip and a matching poster after a 4:5 en
   }));
   const result = spawnSync("python3", [join(cli, "scripts", "measure", "pty-term.py"),
     "--mode", "none", "--transcript", transcript, "--timeout", "8",
-    "--send-on", "What did yours run while you were out?", "l",
+    "--send-on", "What did yours run while you were away?", "l",
     "--send-on", "[y/N]", "n\n", "--send-on", "Nothing was uploaded.", "q@100",
     "--quit-after", "this machine made none",
     "--", process.execPath, entry, "--recap", recap,
@@ -579,7 +579,7 @@ test("the link key offers the vertical clip and a matching poster after a 4:5 en
   assert.equal(result.status, 0, screen + result.stdout + result.stderr);
   assert.equal(JSON.parse(result.stdout).exit, 0, screen);
   assert.match(screen, /A link uploads exactly these files:/);
-  assert.match(screen, /while-you-were-out-2026-vertical\.mp4/);
+  assert.match(screen, /while-you-were-away-2026-vertical\.mp4/);
   assert.deepEqual(JSON.parse(readFileSync(frames, "utf8")).slice(0, 4), ["--at", "0", "--shape", "vertical"]);
   assert.match(screen, /Nothing was uploaded\./);
 });
@@ -597,7 +597,7 @@ test("--no-download help agrees with a Linux run using the verified cache", { sk
   const clip = await run(process.execPath, [entry, "--agent", "off", "--no-open", "--no-download", "--recap",
     join(repo, "fixtures", "recap.sample.json"), "--out-dir", out],
   { env: { ...env, TEST_CODEC: JSON.stringify(spec), TEST_CODEC_PATH: lib }, timeout: 10_000 });
-  assert.ok(clip.stdout.includes(join(out, "while-you-were-out-2026.mp4")), clip.stderr);
+  assert.ok(clip.stdout.includes(join(out, "while-you-were-away-2026.mp4")), clip.stderr);
   const help = await run(process.execPath, [entry, "--help"], { env, timeout: 10_000 });
   assert.match(help.stdout, /^  --no-download\s+Linux: .*use a verified cached copy if available/m);
   assert.match(help.stdout, /^  --openh264 off\s+Linux: .*no clips/m);
@@ -625,9 +625,9 @@ test("on Linux a missing codec is checked once, but a cached codec reports both 
         TEST_CLIP_CALLS: calls, TEST_CLIP_EXIT_feed: "4", TEST_CLIP_EXIT_vertical: "4",
         TEST_RENDERER_REASON_feed: "feed encoder refused the format", TEST_RENDERER_REASON_vertical: "vertical encoder refused the format" }, timeout: 10_000 });
       assert.deepEqual(readFileSync(calls, "utf8").trim().split("\n"), cached ? ["feed", "vertical"] : ["feed"]);
-      assert.match(stderr, /^wywo: the renderer said: 4:5: feed encoder refused the format$/m);
-      if (cached) assert.match(stderr, /^wywo: the renderer said: vertical: vertical encoder refused the format$/m);
-      else assert.match(stderr, /^wywo: no clip: --no-download left out Cisco's OpenH264/m);
+      assert.match(stderr, /^wywa: the renderer said: 4:5: feed encoder refused the format$/m);
+      if (cached) assert.match(stderr, /^wywa: the renderer said: vertical: vertical encoder refused the format$/m);
+      else assert.match(stderr, /^wywa: no clip: --no-download left out Cisco's OpenH264/m);
     });
   }
 });
@@ -642,12 +642,12 @@ test("the then-and-now cards go beside the others in the output folder, and a ye
     timeout: 10_000,
   });
   const pngs = () => readdirSync(out).filter((f) => f.endsWith(".png")).sort();
-  const cards = ["while-you-were-out-2026-feed.png", "while-you-were-out-2026-story.png", "while-you-were-out-2026-wide.png"];
+  const cards = ["while-you-were-away-2026-feed.png", "while-you-were-away-2026-story.png", "while-you-were-away-2026-wide.png"];
   const thenAndNow = { feed: "1080x1350", story: "1080x1920", wide: "1200x675" };
 
   assert.equal(make({ TEST_THEN_AND_NOW: "1" }).status, 0);
-  assert.deepEqual(pngs(), [...cards, ...Object.keys(thenAndNow).map((k) => `while-you-were-out-2026-then-and-now-${k}.png`)].sort());
-  for (const [k, size] of Object.entries(thenAndNow)) assert.equal(readFileSync(join(out, `while-you-were-out-2026-then-and-now-${k}.png`), "utf8"), size);
+  assert.deepEqual(pngs(), [...cards, ...Object.keys(thenAndNow).map((k) => `while-you-were-away-2026-then-and-now-${k}.png`)].sort());
+  for (const [k, size] of Object.entries(thenAndNow)) assert.equal(readFileSync(join(out, `while-you-were-away-2026-then-and-now-${k}.png`), "utf8"), size);
 
   assert.equal(make({}).status, 0);
   assert.deepEqual(pngs(), cards);
@@ -789,7 +789,7 @@ sys.exit(os.waitstatus_to_exitcode(code))
   spawnSync(process.execPath, [join(repo, "scripts", "link-media.mjs"), media], { stdio: "ignore", timeout: 120_000 });
   const out = join(root, "out");
   const replacement = join(repo, "share-link", "home", "wide.png");
-  const output = join(out, "while-you-were-out-2026-wide.png");
+  const output = join(out, "while-you-were-away-2026-wide.png");
   const r = await run("python3", ["-c", pty, process.execPath, entry, "--agent", "off", "--no-open", "--no-download", "--link", "--only-dirs", "--claude-dir", join(home, ".claude"), "--out-dir", out], {
     env: { ...env, NO_COLOR: "1", WYWO_LINK_ENDPOINT: `http://127.0.0.1:${server.address().port}`, TEST_THEN_AND_NOW: "1", TEST_MEDIA: media, TEST_RECAP_FIXTURE: join(repo, "fixtures", "recap.sample.json"), TEST_WIDE_REPLACEMENT: replacement, TEST_WIDE_OUTPUT: output },
     timeout: 30_000,
@@ -799,7 +799,7 @@ sys.exit(os.waitstatus_to_exitcode(code))
   const list = screen.split("A link uploads exactly these files:")[1]?.split("and these numbers")[0] ?? "";
   assert.ok(list.includes("-wide.png"), screen);
   assert.ok(!list.includes("then-and-now"), list);
-  assert.ok(screen.includes("npx whileyouwereout --delete"), screen);
+  assert.ok(screen.includes("npx wywa --delete"), screen);
   assert.ok(got.slots.length > 0, "something was uploaded");
   assert.ok(readFileSync(output).equals(readFileSync(replacement)), "the card on disk was replaced at the prompt");
   assert.ok(Buffer.from(got.bodies[got.slots.indexOf("wide")], "latin1").equals(readFileSync(join(media, "card-wide.png"))), "the uploaded wide card must be the one listed");
@@ -865,7 +865,7 @@ sys.exit(os.waitstatus_to_exitcode(status))
   assert.equal(r.code, 130);
   const url = readFileSync(published, "utf8");
   assert.equal((await fetch(url)).status, 200, "the host published before Ctrl-C");
-  const commands = [...r.stdout.matchAll(/npx whileyouwereout --delete (\S+) ([A-Za-z0-9_-]{43})/g)];
+  const commands = [...r.stdout.matchAll(/npx wywa --delete (\S+) ([A-Za-z0-9_-]{43})/g)];
   assert.equal(commands.length, 1, "the terminal prints a delete command once");
   assert.equal(commands[0][1], url);
   await run(process.execPath, [entry, "--delete", url, commands[0][2]], { env: { ...env, WYWO_LINK_ENDPOINT: server.url }, timeout: 10_000 });
@@ -911,7 +911,7 @@ test("a failed link commit reports whether the link might still be live", posixO
         assert.equal(JSON.parse(result.stdout).exit, 0);
         assert.equal(cleanupStatus, { rejected: 503, deleted: 200, absent: 404, unconfirmed: 503, 499: 503 }[mode]);
         const output = readFileSync(transcript, "utf8");
-        const command = /npx whileyouwereout --delete (\S+) [A-Za-z0-9_-]{43}/.exec(output);
+        const command = /npx wywa --delete (\S+) [A-Za-z0-9_-]{43}/.exec(output);
         assert.ok(command, "the delete command is printed before the failure");
         assert.equal((await fetch(command[1])).status, stillLive ? 200 : 404);
         const outcome = mode === "deleted" ? "The link was removed." : stillLive ? "Cleanup could not be confirmed; if the link went live, run the delete command above once you're back online." : "No link was published.";
@@ -1055,14 +1055,14 @@ test("empty or interrupted reruns and failed scans leave the previous run intact
   await t.test("empty imported recap", async () => {
     const imported = join(root, "empty.json");
     writeFileSync(imported, JSON.stringify({ schema: 1, period: { from: "2026-01-01", to: "2026-03-31" }, totals: { prompts: 0, sessions: 0 }, rhythm: {}, agentWork: { minutes: 0 } }));
-    await assert.rejects(runCli(env, ["--recap", imported, "--no-open"]), { code: 1, stderr: "wywo: the recap has no coding-agent activity\n" });
+    await assert.rejects(runCli(env, ["--recap", imported, "--no-open"]), { code: 1, stderr: "wywa: the recap has no coding-agent activity\n" });
     assertPreserved();
   });
   await t.test("failed", async () => {
     const running = runCli({ ...browser.env, TEST_SCAN_EXIT: "9" });
     running.catch(() => {});
     try { await assertReading(running, "failed"); }
-    finally { await assert.rejects(running, { code: 1, stderr: "wywo: the scan failed (exit 9)\n" }); }
+    finally { await assert.rejects(running, { code: 1, stderr: "wywa: the scan failed (exit 9)\n" }); }
     assertPreserved();
   });
   await t.test("interrupted", async () => {
@@ -1141,10 +1141,10 @@ test("replaying a recap replaces the stale recap and keeps other years and user 
   const document = { schema: 1, period: { from: "2026-01-01", to: "2026-03-31" }, totals: { prompts: 275 }, rhythm: {}, agentWork: { minutes: 0 } };
   writeFileSync(recap, JSON.stringify(document));
   mkdirSync(out);
-  const keep = ["while-you-were-out-2025.mp4", "while-you-were-out-2025-then-and-now-wide.png", "while-you-were-out-2026-notes.png", "notes.txt", ".cards-1234"];
+  const keep = ["while-you-were-away-2025.mp4", "while-you-were-away-2025-then-and-now-wide.png", "while-you-were-away-2026-notes.png", "notes.txt", ".cards-1234"];
   for (const name of keep) writeFileSync(join(out, name), name);
   mkdirSync(join(out, ".still-1234"));
-  writeFileSync(join(out, ".still-1234", "while-you-were-out-2025-first-frame.jpg"), "other year still");
+  writeFileSync(join(out, ".still-1234", "while-you-were-away-2025-first-frame.jpg"), "other year still");
   mkdirSync(join(out, ".clip-1234"));
   writeFileSync(join(out, ".clip-1234", "notes.txt"), "user notes");
   const dead = spawnSync(process.execPath, ["-e", ""], { env, timeout: 5000 });
@@ -1177,7 +1177,7 @@ test("replaying a recap replaces the stale recap and keeps other years and user 
   for (const [dir] of expired) utimesSync(join(out, dir, ".wywo-render-owner"), old, old);
   const liveClip = join(out, `.clip-${process.pid}-asleep`);
   mkdirSync(liveClip);
-  const liveClipFile = join(liveClip, "while-you-were-out-2026.mp4.part");
+  const liveClipFile = join(liveClip, "while-you-were-away-2026.mp4.part");
   writeFileSync(liveClipFile, "partial clip");
   const liveClipOwner = join(liveClip, ".wywo-render-owner");
   writeFileSync(liveClipOwner, JSON.stringify({ ...owner, pid: process.pid }));
@@ -1199,7 +1199,7 @@ test("replaying a recap replaces the stale recap and keeps other years and user 
     utimesSync(join(out, dir, ".wywo-render-owner"), beforeBoot, beforeBoot);
   }
   writeFileSync(join(out, "recap.json"), "old recap");
-  writeFileSync(join(out, "while-you-were-out-2026-then-and-now-wide.png"), "old card");
+  writeFileSync(join(out, "while-you-were-away-2026-then-and-now-wide.png"), "old card");
   const userFile = join(out, "notes.txt");
   const legacyTemp = `data:text/javascript,${encodeURIComponent(`
     import { symlinkSync } from "node:fs";
@@ -1218,7 +1218,7 @@ test("replaying a recap replaces the stale recap and keeps other years and user 
   });
   assert.ok(lstatSync(join(out, `recap.json.${running.child.pid}.tmp`)).isSymbolicLink());
   for (const name of keep) assert.equal(readFileSync(join(out, name), "utf8"), name);
-  assert.equal(readFileSync(join(out, ".still-1234", "while-you-were-out-2025-first-frame.jpg"), "utf8"), "other year still");
+  assert.equal(readFileSync(join(out, ".still-1234", "while-you-were-away-2025-first-frame.jpg"), "utf8"), "other year still");
   assert.equal(readFileSync(join(out, ".clip-1234", "notes.txt"), "utf8"), "user notes");
   for (const [dir] of archives) assert.equal(readFileSync(join(out, dir, "card-1200x675.png"), "utf8"), dir);
   assert.ok(!existsSync(join(out, orphan)), "dead local render scratch is reclaimed");
@@ -1228,7 +1228,7 @@ test("replaying a recap replaces the stale recap and keeps other years and user 
     assert.equal(existsSync(join(out, dir)), Boolean(container), "only the machine's own PID namespace can reclaim scratch from a previous boot");
   }
   for (const [dir] of partial) assert.ok(!existsSync(join(out, dir)), `interrupted render scratch ${dir} is reclaimed`);
-  assert.ok(!existsSync(join(out, "while-you-were-out-2026-then-and-now-wide.png")));
+  assert.ok(!existsSync(join(out, "while-you-were-away-2026-then-and-now-wide.png")));
   assert.deepEqual(JSON.parse(readFileSync(join(out, "recap.json"), "utf8")), document);
   assert.deepEqual(JSON.parse(readFileSync(recap, "utf8")), document);
 });
@@ -1243,7 +1243,7 @@ test("an empty scan exits successfully and leaves only a stopped page if a brows
   mkdirSync(join(claude, "projects"), { recursive: true });
   const r = await run(process.execPath, [entry, "--out-dir", out], { env: browser.env, timeout: 10_000 });
   assert.equal(r.stdout, "");
-  assert.equal(r.stderr, "wywo: no agent history found\n");
+  assert.equal(r.stderr, "wywa: no agent history found\n");
   assert.deepEqual(readdirSync(out), ["story.html"]);
   assert.match(readFileSync(join(out, "story.html"), "utf8"), /"state":"failed"/);
 

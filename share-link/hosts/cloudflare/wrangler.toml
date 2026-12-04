@@ -1,10 +1,13 @@
-# Deployed to whileyouwereout.dev (Workers Paid, R2 bucket wywo-share-links); see share-link/README.md.
+# Main site at whileyouwereaway.dev (Workers Paid, R2 bucket wywo-share-links); see share-link/README.md.
 name = "wywo-share-link"
 main = "worker.mjs"
 compatibility_date = "2026-05-01"
 workers_dev = false
 preview_urls = false
-routes = [{ pattern = "whileyouwereout.dev", custom_domain = true }]
+routes = [
+  { pattern = "whileyouwereaway.dev", custom_domain = true },
+  { pattern = "whileyouwereout.dev", custom_domain = true },
+]
 
 # Refuses to bundle when server/look.gen.mjs or server/home.gen.mjs (the home page's sky, fonts and card) is older
 # than the files it is made from. Node alone runs both checks, so the deploy does not depend on bun's version.
@@ -42,6 +45,6 @@ simple = { limit = 10, period = 60 }
 crons = ["17 3 * * *"]
 
 [vars]
-PUBLIC_ORIGIN = "https://whileyouwereout.dev"
+PUBLIC_ORIGIN = "https://whileyouwereaway.dev"
 LINK_TTL_DAYS = "365"
 DAILY_LINK_CAP = "5000"

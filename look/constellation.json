@@ -57,5 +57,5 @@
     "inkAlpha": { "body": 1.0, "secondary": 0.62, "tertiary": 0.42 }
   },
   "motion": { "morphMs": 1300, "textFadeMs": 380, "stepMs": 75, "reducedMotionFloor": 0.3 },
-  "brand": { "name": "while you were out", "command": "npx whileyouwereout" }
+  "brand": { "name": "while you were away", "command": "npx wywa" }
 }

@@ -156,7 +156,7 @@ try {
     const notesB = syntheticInsights(other, "hash-of-recap-b");
     const write = (r: unknown, id: unknown, insights: unknown) => {
       let page = template;
-      for (const [slot, v] of [["recap", r], ["wywo-recap", id], ["wywo-insights", insights], ["wywo-share", { dir: "~/Downloads/while-you-were-out-2026", clip: "pending" }]] as [string, unknown][])
+      for (const [slot, v] of [["recap", r], ["wywo-recap", id], ["wywo-insights", insights], ["wywo-share", { dir: "~/Downloads/while-you-were-away-2026", clip: "pending" }]] as [string, unknown][])
         page = page.replace(`<script id="${slot}" type="application/json"></script>`, () => `<script id="${slot}" type="application/json">${JSON.stringify(v).replace(/</g, "\\u003c")}</script>`);
       writeFileSync(`${file}.tmp`, page);
       renameSync(`${file}.tmp`, file);
@@ -198,7 +198,7 @@ try {
     const template = readFileSync(DIST, "utf8");
     const write = (insights: unknown) => {
       let page = template;
-      for (const [id, v] of [["recap", recap], ["wywo-recap", identity], ["wywo-insights", insights], ["wywo-share", { dir: "~/Downloads/while-you-were-out-2026", clip: "made" }]] as [string, unknown][])
+      for (const [id, v] of [["recap", recap], ["wywo-recap", identity], ["wywo-insights", insights], ["wywo-share", { dir: "~/Downloads/while-you-were-away-2026", clip: "made" }]] as [string, unknown][])
         page = page.replace(`<script id="${id}" type="application/json"></script>`, () => `<script id="${id}" type="application/json">${JSON.stringify(v).replace(/</g, "\\u003c")}</script>`);
       writeFileSync(`${file}.tmp`, page);
       renameSync(`${file}.tmp`, file);
@@ -228,7 +228,7 @@ try {
     const template = readFileSync(DIST, "utf8");
     const write = (insights: unknown) => {
       let page = template;
-      for (const [id, v] of [["recap", recap], ["wywo-recap", identity], ["wywo-insights", insights], ["wywo-share", { dir: "~/Downloads/while-you-were-out-2026", clip: "made" }]] as [string, unknown][])
+      for (const [id, v] of [["recap", recap], ["wywo-recap", identity], ["wywo-insights", insights], ["wywo-share", { dir: "~/Downloads/while-you-were-away-2026", clip: "made" }]] as [string, unknown][])
         page = page.replace(`<script id="${id}" type="application/json"></script>`, () => `<script id="${id}" type="application/json">${JSON.stringify(v).replace(/</g, "\\u003c")}</script>`);
       writeFileSync(`${file}.tmp`, page);
       renameSync(`${file}.tmp`, file);
@@ -327,7 +327,7 @@ try {
     const json = (v: unknown) => JSON.stringify(v).replace(/</g, "\\u003c");
     const write = (insights: unknown) => {
       let page = template;
-      for (const [id, v] of [["recap", recap], ["wywo-recap", identity], ["wywo-insights", insights], ["wywo-share", { dir: "~/Downloads/while-you-were-out-2026", clip: "made" }]] as [string, unknown][])
+      for (const [id, v] of [["recap", recap], ["wywo-recap", identity], ["wywo-insights", insights], ["wywo-share", { dir: "~/Downloads/while-you-were-away-2026", clip: "made" }]] as [string, unknown][])
         page = page.replace(`<script id="${id}" type="application/json"></script>`, () => `<script id="${id}" type="application/json">${json(v)}</script>`);
       writeFileSync(`${file}.tmp`, page);
       renameSync(`${file}.tmp`, file);
@@ -372,7 +372,7 @@ try {
     const template = readFileSync(DIST, "utf8");
     const write = (insights: string) => {
       let page = template;
-      for (const [id, v] of [["recap", JSON.stringify(recap)], ["wywo-recap", JSON.stringify(identity)], ["wywo-insights", insights], ["wywo-share", JSON.stringify({ dir: "~/Downloads/while-you-were-out-2026", clip: "made" })]] as [string, string][])
+      for (const [id, v] of [["recap", JSON.stringify(recap)], ["wywo-recap", JSON.stringify(identity)], ["wywo-insights", insights], ["wywo-share", JSON.stringify({ dir: "~/Downloads/while-you-were-away-2026", clip: "made" })]] as [string, string][])
         page = page.replace(`<script id="${id}" type="application/json"></script>`, () => `<script id="${id}" type="application/json">${v.replace(/</g, "\\u003c")}</script>`);
       writeFileSync(`${file}.tmp`, page);
       renameSync(`${file}.tmp`, file);

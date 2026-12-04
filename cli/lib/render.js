@@ -17,16 +17,16 @@ const TEMP_MAX_AGE = 24 * 60 * 60_000;
 export const shareFiles = (dir, year) => ({
   clips: CLIP_SHAPES.map((shape) => ({
     shape,
-    path: join(dir, `while-you-were-out-${year}${shape === "vertical" ? "-vertical" : ""}.mp4`),
+    path: join(dir, `while-you-were-away-${year}${shape === "vertical" ? "-vertical" : ""}.mp4`),
   })),
-  wide: join(dir, `while-you-were-out-${year}-wide.png`),
-  story: join(dir, `while-you-were-out-${year}-story.png`),
-  feed: join(dir, `while-you-were-out-${year}-feed.png`),
+  wide: join(dir, `while-you-were-away-${year}-wide.png`),
+  story: join(dir, `while-you-were-away-${year}-story.png`),
+  feed: join(dir, `while-you-were-away-${year}-feed.png`),
   /** "How your year changed" as a card, first month against last: written beside the others, never uploaded. */
   thenAndNow: {
-    wide: join(dir, `while-you-were-out-${year}-then-and-now-wide.png`),
-    story: join(dir, `while-you-were-out-${year}-then-and-now-story.png`),
-    feed: join(dir, `while-you-were-out-${year}-then-and-now-feed.png`),
+    wide: join(dir, `while-you-were-away-${year}-then-and-now-wide.png`),
+    story: join(dir, `while-you-were-away-${year}-then-and-now-story.png`),
+    feed: join(dir, `while-you-were-away-${year}-then-and-now-feed.png`),
   },
 });
 

@@ -13,7 +13,7 @@ const dir = mkdtempSync(join(tmpdir(), "wywo-local-page-"));
 const file = join(dir, "story.html");
 const template = readFileSync(DIST, "utf8");
 const recap = sampleRecap();
-const share = { dir: "~/Downloads/while-you-were-out-2026", clip: "made", linksEnabled: true };
+const share = { dir: "~/Downloads/while-you-were-away-2026", clip: "made", linksEnabled: true };
 const browser = await launch();
 const dropped = { ...recap, totals: { ...recap.totals, prompts: 275 } };
 
@@ -72,7 +72,7 @@ async function droppedRecap() {
 
   await dropFile(page, "null");
   await page.locator(".error").waitFor({ state: "visible" });
-  assert.match(await folder.innerText(), /Downloads\/while-you-were-out-2026/);
+  assert.match(await folder.innerText(), /Downloads\/while-you-were-away-2026/);
   assert.equal(await link.isVisible(), true);
   assert.equal(await probe.count(), 1, "a failed drop leaves the current recap following its file");
 
@@ -80,7 +80,7 @@ async function droppedRecap() {
   await page.waitForFunction(() => window.story?.recap.totals.prompts === 275);
   for (let i = 0; i < 8; i++) await page.keyboard.press("ArrowRight");
   await page.locator("#copy").waitFor({ state: "visible" });
-  assert.doesNotMatch(await folder.innerText(), /Downloads\/while-you-were-out-2026/);
+  assert.doesNotMatch(await folder.innerText(), /Downloads\/while-you-were-away-2026/);
   assert.equal(await link.isVisible(), false, "the dropped recap has no terminal link action");
   assert.equal(await probe.count(), 0);
   await page.close();
@@ -312,7 +312,7 @@ async function blockedComposer() {
   assert.doesNotMatch(await status.innerText(), /The post is written/);
   const draft = status.locator("a");
   const href = await draft.getAttribute("href");
-  assert.ok(href?.startsWith("https://x.com/intent/post?text=") && decodeURIComponent(href).includes("npx whileyouwereout"), `a link to the post: ${href}`);
+  assert.ok(href?.startsWith("https://x.com/intent/post?text=") && decodeURIComponent(href).includes("npx wywa"), `a link to the post: ${href}`);
 
   await dropFile(page, "null");
   await page.locator(".error").waitFor({ state: "visible" });
@@ -397,8 +397,8 @@ async function noClipboard() {
   await page.locator("#cmd").click();
   const code = page.locator("#share-status code");
   await code.waitFor({ state: "visible" });
-  assert.equal(await code.innerText(), "npx whileyouwereout");
-  assert.equal(await page.evaluate(() => getSelection()?.toString()), "npx whileyouwereout", "the command is selected, ready to copy");
+  assert.equal(await code.innerText(), "npx wywa");
+  assert.equal(await page.evaluate(() => getSelection()?.toString()), "npx wywa", "the command is selected, ready to copy");
   assert.equal(await code.evaluate((el) => getComputedStyle(el).userSelect), "text");
   await page.close();
 }
@@ -416,7 +416,7 @@ async function commandAppears() {
       s.audit.draws.length = 0;
       s.renderAt(at);
       s.audit.on = false;
-      return (s.audit.draws.find((x: { s: string }) => x.s === "npx whileyouwereout")?.a as number | undefined) ?? 0;
+      return (s.audit.draws.find((x: { s: string }) => x.s === "npx wywa")?.a as number | undefined) ?? 0;
     }, t);
   for (const after of [1300, 1700, 1900, 2600]) {
     await page.goto(`${pathToFileURL(file).href}?paused=1&nosound=1&t=${card + after}`);
@@ -433,7 +433,7 @@ async function cardsFailed() {
   writePage(template, { recap, share: { ...share, clip: "made", cards: "none" } }, file);
   await page.goto(`${pathToFileURL(file).href}?paused=1&nosound=1&t=999999`);
   await page.locator("#copy").waitFor({ state: "visible" });
-  assert.equal(await page.locator("#folder").innerText(), "Your clip is in ~/Downloads/while-you-were-out-2026. The cards weren’t made.");
+  assert.equal(await page.locator("#folder").innerText(), "Your clip is in ~/Downloads/while-you-were-away-2026. The cards weren’t made.");
   assert.equal(await page.locator("#link-note").isVisible(), false, "no link is offered without the cards");
   writePage(template, { recap, share: { ...share, clip: "none", cards: "none" } }, file);
   await page.reload();
@@ -455,8 +455,8 @@ async function linksOff() {
 async function linkInstructions() {
   const page = await browser.newPage({ viewport: { width: 540, height: 960 } });
   for (const [interactive, expected] of [
-    [false, "For a link others can open, run npx whileyouwereout --link."],
-    [true, "For a link others can open, press l in your terminal (or run npx whileyouwereout --link)."],
+    [false, "For a link others can open, run npx wywa --link."],
+    [true, "For a link others can open, press l in your terminal (or run npx wywa --link)."],
   ] as const) {
     writePage(template, { recap, share: { ...share, interactive, terminalUntil: Date.now() + 60_000 } }, file);
     await page.goto(`${pathToFileURL(file).href}?paused=1&nosound=1&t=999999`);
@@ -478,7 +478,7 @@ async function terminalQuit() {
   assert.match(await note.innerText(), /press l in your terminal/);
   writePage(template, { recap, share: { ...slot, interactive: false } }, file);
   await page.clock.fastForward(22_000);
-  await page.waitForFunction(() => document.getElementById("link-note")?.textContent === "For a link others can open, run npx whileyouwereout --link.", null, { timeout: 6000 });
+  await page.waitForFunction(() => document.getElementById("link-note")?.textContent === "For a link others can open, run npx wywa --link.", null, { timeout: 6000 });
   assert.equal(await page.locator("iframe.probe").count(), 0);
   await page.close();
 }
@@ -512,7 +512,7 @@ async function terminalWhileHidden() {
   await setHidden(true);
   await page.clock.fastForward(90_000);
   await setHidden(false);
-  await page.waitForFunction(() => document.getElementById("link-note")?.textContent?.startsWith("If wywo is still open"));
+  await page.waitForFunction(() => document.getElementById("link-note")?.textContent?.startsWith("If wywa is still open"));
   await renew("~/renewed-after-wake");
   await page.clock.fastForward(22_000);
   await page.waitForFunction(() => document.getElementById("folder")?.textContent?.includes("~/renewed-after-wake"));
@@ -526,7 +526,7 @@ async function terminalExpires() {
   const url = `${pathToFileURL(file).href}?paused=1&nosound=1&t=999999`;
   const slot = { ...share, terminalRun: "synthetic-terminal", interactive: true };
   const note = page.locator("#link-note");
-  const expired = "If wywo is still open in your terminal, press l there. Otherwise run npx whileyouwereout --link.";
+  const expired = "If wywa is still open in your terminal, press l there. Otherwise run npx wywa --link.";
   for (const duration of [60_000, 6 * 60_000]) {
     const now = await page.evaluate(() => Date.now());
     writePage(template, { recap, share: { ...slot, terminalUntil: now + duration } }, file);
@@ -651,8 +651,333 @@ async function reducedMotionCommand() {
   await page.close();
 }
 
+async function playScreenAndFullscreen() {
+  writePage(template, { recap, share }, file);
+  for (const [label, viewport, trigger] of [
+    ["16:9 wide", { width: 1440, height: 900 }, "click"],
+    ["9:16 portrait", { width: 390, height: 844 }, "Space"],
+    ["16:9 Enter", { width: 1280, height: 720 }, "Enter"],
+  ] as const) {
+    const page = await browser.newPage({ viewport });
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.goto(pathToFileURL(file).href);
+    await page.waitForFunction(() => typeof window.story?.renderAt === "function");
+
+    const before = await page.evaluate(() => {
+      const s = window.story!;
+      const fs = document.getElementById("fullscreen") as HTMLButtonElement;
+      const mute = document.getElementById("mute") as HTMLButtonElement;
+      const play = document.getElementById("play-screen")!;
+      const line = document.getElementById("play-line")!;
+      const btn = document.getElementById("play-start")!;
+      return {
+        shape: s.shape,
+        pos: s.position(),
+        playing: s.playing(),
+        unlocked: s.sound().unlocked,
+        muted: s.sound().muted,
+        muteText: mute.textContent?.trim(),
+        mutePressed: mute.getAttribute("aria-pressed"),
+        fs: s.fullscreen(),
+        fsText: fs.textContent?.trim(),
+        fsPressed: fs.getAttribute("aria-pressed"),
+        playHidden: play.hidden,
+        playText: play.textContent ?? "",
+        line: line.textContent ?? "",
+        btnLabel: btn.getAttribute("aria-label"),
+        hintHidden: document.getElementById("hint")!.hidden,
+        playmarkHidden: document.getElementById("playmark")!.hidden,
+        fullscreenEl: Boolean(document.fullscreenElement),
+      };
+    });
+    assert.equal(before.playHidden, false, `${label}: Play screen shows on open`);
+    assert.match(before.line, /^Your year, in \d+ seconds$/, `${label}: non-spoiling duration line shows`);
+    assert.equal(before.btnLabel, "Play story", `${label}: button label does not spoil archetype`);
+    assert.equal(before.playText.includes("The Conductor"), false, `${label}: archetype name is not spoiled on Play screen`);
+    assert.equal(before.playing, false, `${label}: story stays still on Play screen`);
+    assert.equal(before.pos, 0, `${label}: starts at frame 0`);
+    assert.equal(before.unlocked, false, `${label}: sound waits for Play`);
+    assert.equal(before.muteText, "Sound on", `${label}: Sound shows Sound on on Play screen`);
+    assert.equal(before.mutePressed, "true", `${label}: Sound is pressed on Play screen`);
+    assert.equal(before.fullscreenEl, false, `${label}: never auto-requests fullscreen`);
+    assert.equal(before.fsText, "Fullscreen");
+    assert.equal(before.fsPressed, "false");
+    assert.equal(before.hintHidden, true);
+    assert.equal(before.playmarkHidden, true);
+
+    // Pressing Sound, Hide and Fullscreen on the Play screen leaves it up and still.
+    await page.click("#mute");
+    const mutedOnPlay = await page.evaluate(() => ({
+      playing: window.story!.playing(),
+      pos: window.story!.position(),
+      unlocked: window.story!.sound().unlocked,
+      muted: window.story!.sound().muted,
+      muteText: document.getElementById("mute")!.textContent?.trim(),
+      mutePressed: document.getElementById("mute")!.getAttribute("aria-pressed"),
+      playHidden: document.getElementById("play-screen")!.hidden,
+    }));
+    assert.equal(mutedOnPlay.playHidden, false, `${label}: clicking Sound leaves Play screen up`);
+    assert.equal(mutedOnPlay.playing, false, `${label}: clicking Sound keeps film still`);
+    assert.equal(mutedOnPlay.pos, 0);
+    assert.equal(mutedOnPlay.unlocked, false, `${label}: clicking Sound on Play screen does not unlock audio`);
+    assert.equal(mutedOnPlay.muted, true);
+    assert.equal(mutedOnPlay.muteText, "Sound off");
+    assert.equal(mutedOnPlay.mutePressed, "false");
+    if (trigger !== "Enter") await page.click("#mute");
+
+    await page.click(".chrome .switch");
+    assert.equal(await page.isChecked("#hide"), true);
+    assert.equal(await page.evaluate(() => !document.getElementById("play-screen")!.hidden && !window.story!.playing()), true, `${label}: Hide leaves Play screen up and still`);
+    await page.click(".chrome .switch");
+
+    await page.click("#fullscreen");
+    await page.waitForFunction(() => Boolean(document.fullscreenElement), null, { timeout: 5000 });
+    assert.equal(await page.evaluate(() => !document.getElementById("play-screen")!.hidden && !window.story!.playing()), true, `${label}: Fullscreen leaves Play screen up and still`);
+    await page.click("#fullscreen");
+    await page.waitForFunction(() => !document.fullscreenElement, null, { timeout: 5000 });
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+
+    if (trigger === "click") await page.click("#play-start");
+    else await page.keyboard.press(trigger);
+
+    await page.waitForFunction(() => window.story!.playing() && window.story!.position() > 150, null, { timeout: 5000 });
+    const after = await page.evaluate(() => {
+      const s = window.story!;
+      const fs = document.getElementById("fullscreen") as HTMLButtonElement;
+      const mute = document.getElementById("mute") as HTMLButtonElement;
+      return {
+        playing: s.playing(),
+        pos: s.position(),
+        unlocked: s.sound().unlocked,
+        muted: s.sound().muted,
+        muteText: mute.textContent?.trim(),
+        fs: s.fullscreen(),
+        fsText: fs.textContent?.trim(),
+        fsPressed: fs.getAttribute("aria-pressed"),
+        fullscreenEl: Boolean(document.fullscreenElement),
+        activeId: document.activeElement?.id ?? "",
+      };
+    });
+    assert.equal(after.playing, true, `${label}: Play starts playback`);
+    assert.equal(after.unlocked, true, `${label}: Play unlocks sound`);
+    if (trigger === "Enter") {
+      assert.equal(after.muted, true, `${label}: Play honors muted choice made on Play screen`);
+      assert.equal(after.muteText, "Sound off");
+    } else {
+      assert.equal(after.muted, false);
+    }
+    if (trigger !== "click") {
+      assert.equal(after.activeId, "playmark", `${label}: keyboard Play moves focus to playmark`);
+    }
+    assert.equal(after.fullscreenEl, true, `${label}: Play enters fullscreen`);
+    assert.equal(after.fs.active, true);
+    assert.equal(after.fsText, "Exit fullscreen");
+    assert.equal(after.fsPressed, "true");
+
+    await page.keyboard.press("f");
+    await page.waitForFunction(() => !document.fullscreenElement, null, { timeout: 5000 });
+    const afterExit = await page.evaluate(() => ({
+      playing: window.story!.playing(),
+      pos: window.story!.position(),
+      fsText: document.getElementById("fullscreen")!.textContent?.trim(),
+      fsPressed: document.getElementById("fullscreen")!.getAttribute("aria-pressed"),
+    }));
+    assert.equal(afterExit.playing, true, `${label}: leaving fullscreen with F pauses nothing`);
+    assert.equal(afterExit.fsText, "Fullscreen");
+    assert.equal(afterExit.fsPressed, "false");
+
+    await page.keyboard.press("f");
+    await page.waitForFunction(() => Boolean(document.fullscreenElement), null, { timeout: 5000 });
+    await page.evaluate(() => document.exitFullscreen());
+    await page.waitForFunction(() => !document.fullscreenElement, null, { timeout: 5000 });
+    assert.equal(await page.evaluate(() => window.story!.playing()), true, `${label}: exiting fullscreen pauses nothing`);
+    assert.equal(errors.length, 0, errors.join(" | "));
+    await page.close();
+  }
+}
+
+async function doubleClickDropAndResizeOnPlay() {
+  writePage(template, { recap, share }, file);
+  // Double-clicking Play must not fall through and pause at 0 s in either shape.
+  for (const [label, viewport] of [["wide", { width: 1440, height: 900 }], ["portrait", { width: 390, height: 844 }]] as const) {
+    const page = await browser.newPage({ viewport });
+    await page.goto(`${pathToFileURL(file).href}?nosound=1`);
+    await page.waitForFunction(() => typeof window.story?.renderAt === "function");
+    await page.dblclick("#play-start");
+    await page.waitForTimeout(550);
+    const s = await page.evaluate(() => ({ playing: window.story!.playing(), pos: window.story!.position() }));
+    assert.equal(s.playing, true, `${label}: double-clicking Play leaves the film playing`);
+    assert.ok(s.pos > 150, `${label}: film advances after double-click (${s.pos} ms)`);
+    await page.close();
+  }
+
+  // Resizing across square while on the Play screen keeps the Play screen up and still.
+  {
+    const page = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+    await page.goto(`${pathToFileURL(file).href}?nosound=1`);
+    await page.waitForFunction(() => window.story?.shape === "wide");
+    await page.setViewportSize({ width: 500, height: 900 });
+    await page.waitForFunction(() => window.story?.shape === "portrait", null, { timeout: 5000 });
+    const mid = await page.evaluate(() => ({
+      shape: window.story!.shape,
+      playing: window.story!.playing(),
+      pos: window.story!.position(),
+      playHidden: document.getElementById("play-screen")!.hidden,
+    }));
+    assert.deepEqual(mid, { shape: "portrait", playing: false, pos: 0, playHidden: false });
+    await page.click("#play-start");
+    await page.waitForFunction(() => window.story!.playing() && window.story!.position() > 100, null, { timeout: 5000 });
+    await page.close();
+  }
+
+  // Dropping a recap on the Play screen keeps the Play screen up for the new recap until Play is pressed.
+  {
+    const page = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+    await page.goto(pathToFileURL(file).href);
+    await page.waitForFunction(() => typeof window.story?.renderAt === "function");
+    await dropFile(page, JSON.stringify(dropped));
+    await page.waitForFunction(() => window.story?.recap.totals.prompts === 275);
+    const afterDrop = await page.evaluate(() => ({
+      playing: window.story!.playing(),
+      pos: window.story!.position(),
+      unlocked: window.story!.sound().unlocked,
+      playHidden: document.getElementById("play-screen")!.hidden,
+    }));
+    assert.deepEqual(afterDrop, { playing: false, pos: 0, unlocked: false, playHidden: false });
+    await page.click("#play-start");
+    await page.waitForFunction(() => window.story!.playing() && window.story!.sound().unlocked && window.story!.position() > 100, null, { timeout: 5000 });
+    await page.close();
+  }
+}
+
+async function fullscreenFallbacks() {
+  writePage(template, { recap, share }, file);
+  for (const mode of ["missing", "disallowed", "transient-refusal"] as const) {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    if (mode === "missing") {
+      await page.addInitScript(() => {
+        Object.defineProperty(HTMLElement.prototype, "requestFullscreen", { value: undefined, configurable: true });
+        Object.defineProperty(HTMLElement.prototype, "webkitRequestFullscreen", { value: undefined, configurable: true });
+        Object.defineProperty(document, "fullscreenEnabled", { value: false, configurable: true });
+      });
+    } else if (mode === "disallowed") {
+      await page.addInitScript(() => {
+        Object.defineProperty(document, "fullscreenEnabled", { value: false, configurable: true });
+      });
+    } else {
+      await page.addInitScript(() => {
+        const orig = HTMLElement.prototype.requestFullscreen;
+        let refused = false;
+        HTMLElement.prototype.requestFullscreen = function (this: HTMLElement) {
+          if (!refused) {
+            refused = true;
+            return Promise.reject(new Error("transient refusal"));
+          }
+          return orig.call(this);
+        };
+      });
+    }
+    await page.goto(pathToFileURL(file).href);
+    await page.waitForFunction(() => typeof window.story?.renderAt === "function");
+    if (mode !== "transient-refusal") {
+      assert.equal(await page.locator("#fullscreen").isHidden(), true, `${mode}: hides the toggle on load`);
+    }
+    await page.click("#play-start");
+    await page.waitForFunction(() => window.story!.playing() && window.story!.position() > 150, null, { timeout: 5000 });
+    const state = await page.evaluate(() => {
+      const s = window.story!;
+      const fs = document.getElementById("fullscreen") as HTMLButtonElement;
+      return {
+        playing: s.playing(),
+        unlocked: s.sound().unlocked,
+        fs: s.fullscreen(),
+        hidden: fs.hidden,
+        disabled: fs.disabled,
+        label: fs.textContent?.trim(),
+        pressed: fs.getAttribute("aria-pressed"),
+      };
+    });
+    assert.equal(state.playing, true, `${mode}: film still starts`);
+    assert.equal(state.unlocked, true, `${mode}: sound still unlocks`);
+    if (mode === "transient-refusal") {
+      assert.equal(state.hidden, false, "transient refusal keeps the toggle visible");
+      assert.equal(state.label, "Fullscreen");
+      assert.equal(state.pressed, "false");
+      await page.click("#fullscreen");
+      await page.waitForFunction(() => Boolean(document.fullscreenElement), null, { timeout: 5000 });
+    } else {
+      assert.equal(state.fs.supported, false, `${mode}: reports fullscreen unavailable`);
+      assert.equal(state.hidden, true, `${mode}: toggle hides itself`);
+      assert.equal(state.disabled, true, `${mode}: toggle disables itself`);
+    }
+    assert.equal(errors.length, 0, `${mode}: no page error`);
+    await page.close();
+  }
+}
+
+async function ultrawideTapZones() {
+  writePage(template, { recap, share }, file);
+  const page = await browser.newPage({ viewport: { width: 2560, height: 1080 } });
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto(`${pathToFileURL(file).href}?t=16000&nosound=1`);
+  await page.waitForFunction(() => typeof window.story?.renderAt === "function");
+  const info = await page.evaluate(() => {
+    const s = window.story!;
+    const r = document.getElementById("frame")!.getBoundingClientRect();
+    return {
+      frame: { x: Math.round(r.left), w: Math.round(r.width) },
+      scenes: s.scenes.map((sc) => ({ id: sc.id, start: sc.startMs })),
+    };
+  });
+  assert.deepEqual(info.frame, { x: 320, w: 1920 });
+  const target = info.scenes[2];
+  await page.goto(`${pathToFileURL(file).href}?t=${target.start + 1500}&nosound=1`);
+  await page.waitForFunction(() => typeof window.story?.renderAt === "function");
+  const read = () => page.evaluate(() => ({ playing: window.story!.playing(), pos: Math.round(window.story!.position()) }));
+  const tap = async (x: number) => {
+    await page.mouse.click(x, 540);
+    await page.waitForTimeout(80);
+    return read();
+  };
+  // x=900 is past 1/3 of 2560 (853) but inside the 1920px frame's left third (320..960): restarts scene 2, does not pause.
+  const leftFrame = await tap(900);
+  assert.equal(leftFrame.playing, true, "21:9 frame left third keeps playing");
+  assert.ok(leftFrame.pos >= target.start && leftFrame.pos < target.start + 600, `21:9 frame left third restarts scene (${leftFrame.pos} vs ${target.start})`);
+
+  // Left outer band (x=120) goes back to scene 1.
+  const leftBand = await tap(120);
+  assert.equal(leftBand.playing, true, "21:9 left band keeps playing");
+  assert.ok(leftBand.pos >= info.scenes[1].start && leftBand.pos < target.start, `21:9 left band goes back (${leftBand.pos})`);
+
+  // Middle third (x=1280) pauses and resumes.
+  const paused = await tap(1280);
+  assert.equal(paused.playing, false, "21:9 middle pauses");
+  const resumed = await tap(1280);
+  assert.equal(resumed.playing, true, "21:9 middle resumes");
+
+  // x=1660 is before 2/3 of 2560 (1707) but inside the frame's right third (1600..2240): skips forward to scene 2.
+  const rightFrame = await tap(1660);
+  assert.equal(rightFrame.playing, true, "21:9 frame right third keeps playing");
+  assert.ok(rightFrame.pos >= target.start && rightFrame.pos < info.scenes[3].start, `21:9 frame right third advances (${rightFrame.pos})`);
+
+  // Right outer band (x=2440) skips forward to scene 3.
+  const rightBand = await tap(2440);
+  assert.equal(rightBand.playing, true, "21:9 right band keeps playing");
+  assert.ok(rightBand.pos >= info.scenes[3].start, `21:9 right band advances (${rightBand.pos} vs ${info.scenes[3].start})`);
+  assert.equal(errors.length, 0, errors.join(" | "));
+  await page.close();
+}
+
 try {
   for (const [name, check] of [
+    ["Play screen opens at 16:9 and 9:16, starts film/sound/fullscreen, and F toggles without pausing", playScreenAndFullscreen],
+    ["double-clicking Play, resizing on the Play screen, and dropping a recap on the Play screen stay clean", doubleClickDropAndResizeOnPlay],
+    ["missing/disallowed fullscreen hides the toggle while transient refusal keeps it retryable", fullscreenFallbacks],
+    ["in 21:9, tap thirds measure the centered frame and outer bands skip back and forward", ultrawideTapZones],
     ["with reduced motion, the share actions and the command to select show as soon as the command does", reducedMotionCommand],
     ["the compose window it opens has no opener", composeHasNoOpener],
     ["a refused drop while reading leaves the reading and its poll alone, and its error goes when the story arrives", refusedDropWhileReading],

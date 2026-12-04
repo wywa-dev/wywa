@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Reads every .tgz in a folder as npm would publish it and checks that together they are one release of
-// whileyouwereout:
+// wywa:
 // one version everywhere, a platform package for each optional dependency and nothing else, os and cpu fields that
 // match each package's name and the binaries inside it, and one licence and the public repository.
 // usage: node scripts/release/check-packages.mjs <dir> [--repo owner/name] [--tag vX.Y.Z]
@@ -13,11 +13,11 @@ import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-/** The package people run, `npx whileyouwereout`. npm refused `wywo` as too close to an existing package. */
-export const MAIN = "whileyouwereout";
-/** Its bins: the package's own name, which npx runs, and the short command a global install adds, at one entry. */
+export const MAIN = "wywa";
+/** Its bins: the package's own name, which npx runs, and the compatibility alias, at one entry. */
 export const MAIN_BINS = [MAIN, "wywo"];
-const REPOSITORY_URL = "git+https://github.com/whileyouwereout/wywo.git";
+// TODO: Update cli/package.json when the owner chooses the GitHub repository.
+const REPOSITORY_URL = JSON.parse(readFileSync(new URL("../../cli/package.json", import.meta.url), "utf8")).repository.url;
 const BINARIES = ["wrapped", "wywo-render"];
 /** npm's word for "no licence", spelt in two halves so the public scan, which refuses it anywhere, passes this file. */
 const NO_LICENCE = ["UN", "LICENSED"].join("");
@@ -56,7 +56,7 @@ function walk(dir, root = dir) {
 
 /**
  * Unpacks each tarball in dir into one temporary folder; call cleanup() when done. Each package's path is absolute:
- * npm reads a bare relative one such as packages/wywo-x.tgz as a GitHub owner/repo and asks git for it.
+ * npm reads a bare relative one such as packages/wywa-x.tgz as a GitHub owner/repo and asks git for it.
  */
 export function readPackages(folder) {
   const dir = resolve(folder);
@@ -122,9 +122,9 @@ export async function checkPackages(packages, { repo, tag } = {}) {
 
   for (const p of platforms) {
     const { name } = p.manifest;
-    const m = /^wywo-([a-z0-9]+)-([a-z0-9]+)$/.exec(name);
+    const m = /^wywa-([a-z0-9]+)-([a-z0-9]+)$/.exec(name);
     if (!m) {
-      problems.push(`${name} is not named wywo-<os>-<cpu>`);
+      problems.push(`${name} is not named wywa-<os>-<cpu>`);
       continue;
     }
     const [, os, cpu] = m;
@@ -153,7 +153,7 @@ export async function checkPackages(packages, { repo, tag } = {}) {
   const bins = main.files.find((f) => f.path === "lib/bins.js");
   if (bins) {
     const { SUPPORTED = [] } = await import(pathToFileURL(bins.full).href);
-    const listed = names.map((n) => n.replace(/^wywo-/, ""));
+    const listed = names.map((n) => n.replace(/^wywa-/, ""));
     if (!same([...SUPPORTED].sort(), listed)) problems.push(`lib/bins.js supports ${SUPPORTED.join(", ")}; optionalDependencies list ${listed.join(", ")}`);
   } else problems.push(`${MAIN} has no lib/bins.js`);
 

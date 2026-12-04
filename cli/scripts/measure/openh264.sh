@@ -1,7 +1,7 @@
 #!/bin/sh
 # Cisco's OpenH264 on Linux arm64, end to end in containers, from the published layout's two tarballs:
 #  offline     --network none: stdout a pipe, then a terminal with and without --yes-download. No question,
-#              nothing downloaded, the story and the cards, exit 0, and wywo's reason for no clip in one line;
+#              nothing downloaded, the story and the cards, exit 0, and wywa's reason for no clip in one line;
 #              --verbose adds the renderer's own.
 #  no route    a network with an address but no way out: yes, then the download fails in one line.
 #  yes         the question, the download from Cisco, the SHA-256 check, the clip with MP3 sound.
@@ -30,7 +30,7 @@ check() { if [ "$1" -eq 0 ]; then echo "PASS $2"; else echo "FAIL $2"; fails=1; 
 has() { grep -q -- "$2" "$1"; }
 
 rm -rf "$work/pkg" "$work/home" "$work/out" "$work/logs" && mkdir -p "$work/pkg" "$work/out" "$work/logs"
-cp "$cli/dist/whileyouwereout-$version.tgz" "$cli/dist/wywo-linux-arm64-$version.tgz" "$work/pkg/"
+cp "$cli/dist/wywa-$version.tgz" "$cli/dist/wywa-linux-arm64-$version.tgz" "$work/pkg/"
 cp "$here/openh264-pty.py" "$work/pkg/"
 bun "$here/gen-history.ts" --out "$work/home/.claude" >/dev/null && mkdir -p "$work/home/.codex/sessions"
 
@@ -48,7 +48,7 @@ docker rm "$run-setup" >/dev/null 2>&1
 [ $made -eq 0 ] || { echo "FAIL could not make the test image"; docker rmi "$img" >/dev/null 2>&1; exit 1; }
 docker network create --internal "$net" >/dev/null
 
-wywo_bin="npx --yes --offline --package=/work/pkg/whileyouwereout-$version.tgz --package=/work/pkg/wywo-linux-arm64-$version.tgz whileyouwereout"
+wywo_bin="npx --yes --offline --package=/work/pkg/wywa-$version.tgz --package=/work/pkg/wywa-linux-arm64-$version.tgz wywa"
 wywo="$wywo_bin --only-dirs --claude-dir /work/home/.claude"
 # box <step> <network> <shell command>: one container named for this run and step, with the work folder at /work
 box() {
@@ -62,10 +62,10 @@ pty() { echo "python3 /work/pkg/openh264-pty.py --answer $1 --log /work/logs/$2.
 cache="$work/home/.cache/wywo/openh264"
 settings="$work/home/.config/wywo/settings.json"
 notice="OpenH264 Video Codec provided by Cisco Systems, Inc."
-off_line="Cisco's OpenH264 is off. Turn it on with npx whileyouwereout --openh264 on."
+off_line="Cisco's OpenH264 is off. Turn it on with npx wywa --openh264 on."
 clips() { ls "$work/out/$1"/*.mp4 2>/dev/null | wc -l | tr -d ' '; }
 sha() { shasum -a 256 "$cache/$lib" 2>/dev/null | cut -d' ' -f1; }
-# switch <step> <action>: wywo --openh264 <action> with no network, its output in logs/<step>.txt
+# switch <step> <action>: wywa --openh264 <action> with no network, its output in logs/<step>.txt
 switch() { box "$1" none "$wywo_bin --openh264 $2 >/work/logs/$1.txt 2>&1"; }
 said() { tr '\n' '|' < "$work/logs/$1.txt"; }
 
@@ -74,12 +74,12 @@ code=$?
 o=$work/logs/offline-pipe
 [ $code -eq 0 ] && [ "$(grep -c '\.png$' "$o.stdout")" -eq 3 ] && grep -q 'story.html$' "$o.stdout" && [ "$(clips offline-pipe)" -eq 0 ] && [ ! -e "$cache" ]
 check $? "offline, stdout a pipe: exit $code, the story and three cards, no clip, nothing in the cache"
-[ "$(wc -l < "$o.stderr" | tr -d ' ')" -eq 1 ] && has "$o.stderr" "^wywo: no clip: On Linux the clip needs Cisco's OpenH264, which wywo downloads only after you say yes in a terminal" && ! has "$o.stderr" "PATH"
-check $? "offline, stdout a pipe: one line in wywo's words, no renderer flag: $(cat "$o.stderr")"
+[ "$(wc -l < "$o.stderr" | tr -d ' ')" -eq 1 ] && has "$o.stderr" "^wywa: no clip: On Linux the clip needs Cisco's OpenH264, which wywa downloads only after you say yes in a terminal" && ! has "$o.stderr" "PATH"
+check $? "offline, stdout a pipe: one line in wywa's words, no renderer flag: $(cat "$o.stderr")"
 box offline-verbose none "$wywo --verbose --out-dir /work/out/offline-verbose </dev/null >/dev/null 2>/work/logs/offline-verbose.stderr"
 code=$?
 o=$work/logs/offline-verbose
-[ $code -eq 0 ] && has "$o.stderr" "^wywo: no clip: On Linux" && has "$o.stderr" "^wywo: the renderer said: .*--openh264 PATH"
+[ $code -eq 0 ] && has "$o.stderr" "^wywa: no clip: On Linux" && has "$o.stderr" "^wywa: the renderer said: .*--openh264 PATH"
 check $? "offline, --verbose: the renderer's own reason on a line of its own: $(tail -1 "$o.stderr")"
 
 for flags in "" "--yes-download"; do
@@ -99,7 +99,7 @@ check $? "an address but no route out: yes, then one line: $(grep -o 'Could not 
 box yes bridge "$(pty y yes "")"
 code=$?
 log=$work/logs/yes.log
-[ $code -eq 0 ] && has "$log" "Cisco's OpenH264 2.7.0 for Linux arm64 (about 0.6 MB)" && has "$log" "ciscobinary.openh264.org" && has "$log" "$notice" && has "$log" "checked against its SHA-256" && has "$log" "You can turn it off any time with npx whileyouwereout --openh264 off"
+[ $code -eq 0 ] && has "$log" "Cisco's OpenH264 2.7.0 for Linux arm64 (about 0.6 MB)" && has "$log" "ciscobinary.openh264.org" && has "$log" "$notice" && has "$log" "checked against its SHA-256" && has "$log" "You can turn it off any time with npx wywa --openh264 off"
 check $? "yes: exit $code, the question with the way to turn it off, the download and the check"
 got=$(shasum -a 256 "$cache/$lib" 2>/dev/null | cut -d' ' -f1)
 [ "$got" = "$want" ] && cmp -s "$cache/BINARY_LICENSE.txt" "$cli/OPENH264-LICENSE.txt"
@@ -112,8 +112,8 @@ set -- $clip_shapes
 clip_count=$#
 for shape in $clip_shapes; do
   case $shape in
-    feed) set -- "$work/out/yes"/while-you-were-out-[0-9][0-9][0-9][0-9].mp4 ;;
-    vertical) set -- "$work/out/yes"/while-you-were-out-*-vertical.mp4 ;;
+    feed) set -- "$work/out/yes"/while-you-were-away-[0-9][0-9][0-9][0-9].mp4 ;;
+    vertical) set -- "$work/out/yes"/while-you-were-away-*-vertical.mp4 ;;
   esac
   probe=$(timeout 60 node "$cli/../scripts/probe-clip.mjs" "$1" --shape "$shape" --audio mp3 2>&1)
   check $? "yes: $shape clip, ffprobe:
@@ -138,7 +138,7 @@ check $? "status: on by default, the checked copy, Cisco's text, nothing saved: 
 switch off off
 code=$?
 l=$work/logs/off.txt
-[ $code -eq 0 ] && has "$l" "^Cisco's OpenH264 is off\. wywo will not use it or ask to download it" && has "$l" "npx whileyouwereout --openh264 remove deletes it" && has "$l" "npx whileyouwereout --openh264 on" && [ "$(tail -1 "$l")" = "$notice" ] && grep -q '"openh264": "off"' "$settings" && [ "$(sha)" = "$want" ]
+[ $code -eq 0 ] && has "$l" "^Cisco's OpenH264 is off\. wywa will not use it or ask to download it" && has "$l" "npx wywa --openh264 remove deletes it" && has "$l" "npx wywa --openh264 on" && [ "$(tail -1 "$l")" = "$notice" ] && grep -q '"openh264": "off"' "$settings" && [ "$(sha)" = "$want" ]
 check $? "off: saved in ~/.config/wywo/settings.json, the copy kept, how to delete it and turn it back on: $(said off)"
 
 for flags in "" "--yes-download"; do
@@ -151,7 +151,7 @@ for flags in "" "--yes-download"; do
 done
 box off-pipe bridge "$wywo --out-dir /work/out/off-pipe </dev/null >/work/logs/off-pipe.stdout 2>/work/logs/off-pipe.stderr"
 code=$?
-[ $code -eq 0 ] && [ "$(cat "$work/logs/off-pipe.stderr")" = "wywo: no clip: $off_line" ] && [ "$(clips off-pipe)" -eq 0 ] && grep -q 'story.html$' "$work/logs/off-pipe.stdout"
+[ $code -eq 0 ] && [ "$(cat "$work/logs/off-pipe.stderr")" = "wywa: no clip: $off_line" ] && [ "$(clips off-pipe)" -eq 0 ] && grep -q 'story.html$' "$work/logs/off-pipe.stdout"
 check $? "off, stdout a pipe: exit $code, the story, no clip, one line on stderr: $(cat "$work/logs/off-pipe.stderr")"
 
 switch status-off status
@@ -162,7 +162,7 @@ check $? "status: off, where it is saved, the copy still there: $(said status-of
 switch on on
 code=$?
 l=$work/logs/on.txt
-[ $code -eq 0 ] && has "$l" "^Cisco's OpenH264 is on\. wywo makes the clip with the checked copy in ~/.cache/wywo/openh264\.$" && [ "$(tail -1 "$l")" = "$notice" ] && grep -q '"openh264": "on"' "$settings"
+[ $code -eq 0 ] && has "$l" "^Cisco's OpenH264 is on\. wywa makes the clip with the checked copy in ~/.cache/wywo/openh264\.$" && [ "$(tail -1 "$l")" = "$notice" ] && grep -q '"openh264": "on"' "$settings"
 check $? "on: saved, the kept copy named: $(said on)"
 box on-pipe none "$wywo --out-dir /work/out/on-pipe </dev/null >/work/logs/on-pipe.stdout 2>/work/logs/on-pipe.stderr"
 code=$?
@@ -189,7 +189,7 @@ code=$?
 check $? "after remove, in a terminal: exit $code, no question, the off line, nothing downloaded"
 switch on-after-remove on
 code=$?
-[ $code -eq 0 ] && has "$work/logs/on-after-remove.txt" "^Cisco's OpenH264 is on\. wywo asks before downloading it from Cisco"
+[ $code -eq 0 ] && has "$work/logs/on-after-remove.txt" "^Cisco's OpenH264 is on\. wywa asks before downloading it from Cisco"
 check $? "on after remove: $(said on-after-remove)"
 
 box no bridge "$(pty n no "")"

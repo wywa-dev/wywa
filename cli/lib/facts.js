@@ -52,12 +52,12 @@ export function postText(f) {
   const peak = f.peakParallel.toLocaleString("en-US");
   const [a, b] = f.lead;
   let first;
-  if (a === "aloneMinutes" && b === "peakParallel") first = `While I was out, my agents worked ${hours(f.aloneMinutes)} without me, ${peak} at once at their peak.`;
-  else if (a === "aloneMinutes") first = `While I was out, my agents worked ${hours(f.aloneMinutes)} without me.`;
+  if (a === "aloneMinutes" && b === "peakParallel") first = `While I was AFK, my agents worked ${hours(f.aloneMinutes)} without me, ${peak} at once at their peak.`;
+  else if (a === "aloneMinutes") first = `While I was AFK, my agents worked ${hours(f.aloneMinutes)} without me.`;
   else if (a === "peakParallel" && b === "agentMinutes") first = `My agents ran ${peak} at once and worked ${hours(f.agentMinutes)}.`;
   else if (a === "peakParallel") first = `My agents ran ${peak} at once.`;
   else first = `${f.prompts.toLocaleString("en-US")} prompts to my coding agents.`;
-  return `${first}${f.archetype ? `\nMy constellation: ${f.archetype}.` : ""}\n\nWhat did yours run while you were out? npx whileyouwereout`;
+  return `${first}${f.archetype ? `\nMy constellation: ${f.archetype}.` : ""}\n\nWhat did yours run while you were away? npx wywa`;
 }
 
 export const composeUrls = (text) => ({

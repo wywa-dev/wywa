@@ -44,7 +44,7 @@ function ctaAlso(html) {
   });
 }
 // The home link's text is short; its accessible name starts with that text (label in name) and says where it goes.
-const QUIET_LINKS = [["/", "What is this?", "What is this? About while you were out"], [GITHUB_URL, "Source on GitHub"]];
+const QUIET_LINKS = [["/", "What is this?", "What is this? About while you were away"], [GITHUB_URL, "Source on GitHub"]];
 
 function walk(dir) {
   return readdirSync(dir).flatMap((n) => (statSync(join(dir, n)).isDirectory() ? walk(join(dir, n)) : [join(dir, n)]));
@@ -75,7 +75,7 @@ for (const direct of [false, true]) {
       assert.ok(video.includes(`preload="none" poster="${link.url}/still.jpg" width="${width}" height="${height}"`), `the clip's poster is its own first frame, and nothing loads before play: ${video}`);
       assert.ok(!/\.png/.test(video), `no card stands in for the clip: ${video}`);
       assert.ok(video.includes(`<source src="${link.url}/clip.mp4#t=0.001" type="video/mp4">`), video);
-      assert.ok(html.includes(`<td>while-you-were-out-first-frame.jpg</td><td>${Math.round(statSync(files.still).size / 1024)} KB</td><td>${sha256(readFileSync(files.still))}</td>`), "the uploaded list names the still");
+      assert.ok(html.includes(`<td>while-you-were-away-first-frame.jpg</td><td>${Math.round(statSync(files.still).size / 1024)} KB</td><td>${sha256(readFileSync(files.still))}</td>`), "the uploaded list names the still");
       assert.match(html, /uploaded only these five files/);
       assert.ok(html.includes(`<h1 class="${LOOK.roles.name}">${ARCHETYPE_NAMES.foreman}</h1>`), "the name takes look/constellation.json's name colour");
       for (const k of share.headline) {
@@ -83,9 +83,9 @@ for (const direct of [false, true]) {
         assert.ok(html.includes(`<dd class="${tone}">${stat(share, k).value}</dd>`), `${k} is drawn ${tone}, the colour of what it counts`);
       }
       assert.match(html, /made on their machine; only these files were uploaded/);
-      assert.match(html, /npx whileyouwereout/);
+      assert.match(html, /npx wywa/);
       assert.match(html, /holds its delete code\./);
-      assert.match(html, /Made this link\? Delete it with the command wywo printed\./);
+      assert.match(html, /Made this link\? Delete it with the command wywa printed\./);
       const hrefs = [...html.matchAll(/<a [^>]*href="([^"]+)"/g)].map((m) => m[1]);
       assert.deepEqual(ctaAlso(html), QUIET_LINKS, "the CTA carries quiet links to / and GitHub");
       assert.doesNotMatch(html, /sample story/i, "/ is the front page, not a sample story");
@@ -93,7 +93,7 @@ for (const direct of [false, true]) {
         assert.ok(h === "/" || h === GITHUB_URL || h.startsWith("#") || h.startsWith(`${link.url}/`), `unexpected link target on page: ${h}`);
       }
       const codes = [...html.matchAll(/<code>([^<]*)<\/code>/g)].map((m) => m[1]);
-      assert.ok(codes.length > 0 && codes.every((c) => c === "npx whileyouwereout"), `codes: ${codes}`);
+      assert.ok(codes.length > 0 && codes.every((c) => c === "npx wywa"), `codes: ${codes}`);
       for (const k of Object.keys(share.numbers)) assert.ok(html.includes(`>${stat(share, k).value}<`), `${k} is not shown on the page`);
       assertStrictCsp(html, page.headers.get("content-security-policy"), "link page");
       assert.equal(page.headers.get("referrer-policy"), "no-referrer");

@@ -33,7 +33,7 @@ kill $server
 [ $code -eq 137 ] && echo "PASS canary: a local connection under the kill profile was killed (137)" || { echo "FAIL canary: exit $code"; fails=1; }
 
 HOME="$home" npm_config_cache="$cache" npm_config_update_notifier=false \
-  timeout 300 sandbox-exec -p "$kill_all" npx --yes --offline $pkgs whileyouwereout ${WYWO_ARGS:-} --no-open --out-dir "$out" </dev/null >/tmp/wywo-netblock.stdout 2>/tmp/wywo-netblock.stderr
+  timeout 300 sandbox-exec -p "$kill_all" npx --yes --offline $pkgs wywa ${WYWO_ARGS:-} --no-open --out-dir "$out" </dev/null >/tmp/wywo-netblock.stdout 2>/tmp/wywo-netblock.stderr
 code=$?
 files=$(ls "$out" | tr '\n' ' ')
 if [ $code -eq 0 ] && ls "$out"/*.mp4 >/dev/null 2>&1 && [ -f "$out/story.html" ]; then
@@ -47,7 +47,7 @@ printf '#!/bin/sh\necho "$@" >> %s/opened\n' "$shim" > "$shim/open"
 chmod +x "$shim/open"
 rm -rf "$out.open" "$cache"
 HOME="$home" PATH="$shim:$PATH" npm_config_cache="$cache" npm_config_update_notifier=false \
-  timeout 300 sandbox-exec -p "$kill_all" npx --yes --offline $pkgs whileyouwereout ${WYWO_ARGS:-} --out-dir "$out.open" </dev/null >/dev/null 2>/tmp/wywo-netblock-open.stderr
+  timeout 300 sandbox-exec -p "$kill_all" npx --yes --offline $pkgs wywa ${WYWO_ARGS:-} --out-dir "$out.open" </dev/null >/dev/null 2>/tmp/wywo-netblock-open.stderr
 code=$?
 if [ $code -eq 0 ] && grep -q 'story.html' "$shim/opened" && ls "$out.open"/*.mp4 >/dev/null 2>&1 && grep -q '"clip":"made"' "$out.open/story.html"; then
   echo "PASS default path with the tab: exit 0 under the kill profile; the reading page was opened and became the story, every file written"

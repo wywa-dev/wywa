@@ -5,7 +5,7 @@ import { get as httpsGet } from "node:https";
 import { join } from "node:path";
 import { bunzip2 } from "./bunzip2.js";
 
-// Besides the link client, the only code in wywo that opens a connection. lib/openh264.js loads it after the yes.
+// Besides the link client, the only code in wywa that opens a connection. lib/openh264.js loads it after the yes.
 
 const LIMIT_BYTES = 16 * 1024 * 1024;
 const IDLE_MS = 20_000;

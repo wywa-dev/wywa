@@ -9,6 +9,7 @@ import { test } from "node:test";
 import { ARCHETYPE_NAMES } from "../server/copy.mjs";
 import { createLink, deleteLink } from "../client/upload.mjs";
 import { bindingLimiter, r2Store } from "../hosts/cloudflare/r2.mjs";
+import worker from "../hosts/cloudflare/worker.mjs";
 import { blobStore } from "../hosts/vercel/blob.mjs";
 import { startLocal } from "../hosts/local/server.mjs";
 import { createHandler } from "../server/handler.mjs";
@@ -149,6 +150,60 @@ test("Cloudflare: R2 store and rate-limit bindings through the whole flow", asyn
   const results = [];
   for (let i = 0; i < 4; i++) results.push((await limiter.limit("create", "k")).ok);
   assert.deepEqual(results, [true, true, true, false]);
+});
+
+test("Cloudflare: the old domain serves the link API and redirects share pages", async () => {
+  const oldOrigin = "https://whileyouwereout.dev";
+  const origin = "https://recap.example";
+  const env = { LINKS: fakeR2(), PUBLIC_ORIGIN: origin };
+  const call = (url, init) => worker.fetch(new Request(url, init), env);
+  const media = Object.entries(files).map(([slot, path]) => ({ slot, bytes: readFileSync(path) }));
+  const created = await call(oldOrigin + "/api/links", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ share, files: media.map(({ slot, bytes }) => ({ slot, bytes: bytes.length, sha256: sha256(bytes) })) }),
+  });
+  assert.equal(created.status, 201, "the legacy create request must reach the API");
+  const link = await created.json();
+  const linkPath = `/${link.id}`;
+  assert.equal(link.url, origin + linkPath);
+
+  for (const { slot, bytes } of media) {
+    const upload = link.uploads.find((u) => u.slot === slot);
+    const path = `/api/links/${link.id}/${slot}`;
+    assert.equal(upload.url, origin + path);
+    const response = await call(oldOrigin + path, { method: upload.method, headers: upload.headers, body: bytes });
+    assert.equal(response.status, 200, `legacy upload for ${slot}`);
+  }
+  const commitPath = `/api/links/${link.id}/commit`;
+  assert.equal(link.commit.url, origin + commitPath);
+  const committed = await call(oldOrigin + commitPath, { method: link.commit.method, headers: link.commit.headers });
+  assert.equal(committed.status, 200);
+  assert.equal((await committed.json()).url, origin + linkPath);
+
+  for (const path of ["/", linkPath, "/a/home-wide.png"]) {
+    for (const method of ["GET", "HEAD"]) {
+      const suffix = `${path}?from=old%2Flink&tag=1&tag=2`;
+      const redirect = await call(oldOrigin + suffix, { method });
+      assert.equal(redirect.status, 301);
+      assert.equal(redirect.headers.get("location"), origin + suffix);
+      if (method === "HEAD") assert.equal(redirect.body, null);
+      const destination = await call(redirect.headers.get("location"), { method });
+      assert.equal(destination.status, 200);
+      assert.equal(destination.headers.get("location"), null);
+    }
+  }
+
+  const doubleSlash = await call(oldOrigin + "//example.invalid/?to=away");
+  assert.equal(doubleSlash.headers.get("location"), origin + "//example.invalid/?to=away");
+
+  const deleted = await call(`${oldOrigin}/api/links/${link.id}`, {
+    method: "DELETE",
+    headers: { authorization: `Bearer ${link.deleteToken}` },
+  });
+  assert.equal(deleted.status, 200);
+  assert.deepEqual(await deleted.json(), { deleted: true, id: link.id });
+  assert.equal((await call(link.url)).status, 404);
 });
 
 test("Cloudflare: the sweep pages through R2 and removes only stale links", async () => {

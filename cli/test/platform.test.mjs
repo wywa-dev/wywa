@@ -43,17 +43,17 @@ test("a platform with no binaries gets one line naming it and where wywo runs, a
     const r = asIf(platform, arch);
     assert.equal(r.status, 1, `${name}: ${r.stderr}`);
     assert.equal(r.stdout, "");
-    assert.equal(r.stderr, `wywo: while you were out doesn't run on ${name} yet. It runs on macOS (arm64, x64), Linux (x64, arm64) and Windows (x64).\n`);
+    assert.equal(r.stderr, `wywa: while you were away doesn't run on ${name} yet. It runs on macOS (arm64, x64), Linux (x64, arm64) and Windows (x64).\n`);
   }
 });
 
-test("a platform wywo runs on, whose binary package npm left out, is told which package is missing", (t) => {
+test("a platform wywa runs on, whose binary package npm left out, is told which package is missing", (t) => {
   const missing = SUPPORTED.find((p) => p !== PLATFORM && !existsSync(join(cli, "vendor", p)));
   if (!missing) return t.skip("every platform's binaries are in cli/vendor");
   const [platform, arch] = missing.split("-");
   const r = asIf(platform, arch);
   assert.equal(r.status, 1, r.stderr);
-  assert.match(r.stderr, new RegExp(`^wywo: the binaries for \\S+ ${arch} are missing: npm left out wywo-${missing}, an optional dependency\\. `));
+  assert.match(r.stderr, new RegExp(`^wywa: the binaries for \\S+ ${arch} are missing: npm left out wywa-${missing}, an optional dependency\\. `));
   assert.equal(r.stderr.split("\n").filter(Boolean).length, 1);
 });
 

@@ -116,11 +116,11 @@ try {
         clearInterval(beat);
         const seen = await timings(page, 0);
         const written = Date.now();
-        writePage(template, { recap, share: { dir: "~/Downloads/while-you-were-out-2026", clip: "pending" } }, page_);
+        writePage(template, { recap, share: { dir: "~/Downloads/while-you-were-away-2026", clip: "pending" } }, page_);
         const ok = await until(page, () => Boolean(document.documentElement.dataset.storyFrameAt), 60_000);
         line = `reading: ${seen}; the story ${ok ? `${Date.now() - written} ms after the recap` : "not within 60 s"}`;
       } else {
-        const share = (clip) => writePage(template, { recap, share: { dir: "~/Downloads/while-you-were-out-2026", clip } }, page_);
+        const share = (clip) => writePage(template, { recap, share: { dir: "~/Downloads/while-you-were-away-2026", clip } }, page_);
         share("pending");
         await page.goto(pathToFileURL(page_).href, { waitUntil: "commit" });
         await until(page, () => Boolean(document.documentElement.dataset.storyFrameAt), 60_000);

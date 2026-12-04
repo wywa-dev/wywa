@@ -9,7 +9,7 @@ import { ask, bold, dim, mb, say, star, tilde, warm } from "./term.js";
 export const CISCO_NOTICE = "OpenH264 Video Codec provided by Cisco Systems, Inc.";
 
 /** The switch Cisco's licence asks for, as the person types it. */
-export const SWITCH = { on: "npx whileyouwereout --openh264 on", off: "npx whileyouwereout --openh264 off", remove: "npx whileyouwereout --openh264 remove" };
+export const SWITCH = { on: "npx wywa --openh264 on", off: "npx wywa --openh264 off", remove: "npx wywa --openh264 remove" };
 
 /** $XDG_CACHE_HOME/wywo/openh264, or ~/.cache/wywo/openh264. */
 export function cacheDir(env, home) {
@@ -67,12 +67,12 @@ export function online(interfaces = networkInterfaces()) {
 export function question(want, dir, arch = process.arch) {
   const host = new URL(want.url).host;
   return [
-    `  ${bold(star("The clip needs an H.264 encoder, and wywo can't ship one."))} ${dim("H.264 is patented, and Cisco")}`,
+    `  ${bold(star("The clip needs an H.264 encoder, and wywa can't ship one."))} ${dim("H.264 is patented, and Cisco")}`,
     `  ${dim("pays the patent fees only for copies people download from Cisco themselves.")}`,
     "",
-    `  ${dim("So wywo can download")} Cisco's OpenH264 2.7.0 for Linux ${arch} ${dim(`(about ${mb(want.bytes)}) once, from`)}`,
+    `  ${dim("So wywa can download")} Cisco's OpenH264 2.7.0 for Linux ${arch} ${dim(`(about ${mb(want.bytes)}) once, from`)}`,
     `  ${dim(`Cisco's own server, ${host}. It is checked against its SHA-256 and kept`)}`,
-    `  ${dim(`in ${tilde(dir)}. It is the only thing wywo ever downloads. If you say no,`)}`,
+    `  ${dim(`in ${tilde(dir)}. It is the only thing wywa ever downloads. If you say no,`)}`,
     `  ${dim("you still get the story and the cards, just no clip.")}`,
     `  ${dim(`You can turn it off any time with ${SWITCH.off}, and back on with --openh264 on.`)}`,
     "",
@@ -82,7 +82,7 @@ export function question(want, dir, arch = process.arch) {
 
 /**
  * Cisco's OpenH264 for the clip on Linux: { path } for the verified copy in the cache or one downloaded after the
- * person says yes, else { path: null, why } with the reason there is no clip, in wywo's words (null when the renderer
+ * person says yes, else { path: null, why } with the reason there is no clip, in wywa's words (null when the renderer
  * names no library for this machine). Switched off, it reads nothing and asks nothing. Never downloads when stdout is
  * not a terminal, offline, after a no, or with --no-download. The download module, the only code here that opens a
  * connection, is loaded only after the yes.
@@ -100,18 +100,18 @@ export async function openh264For({ o, renderer, tty, interactive, env, home, pk
   const dir = cacheDir(env, home);
   const have = cached(want, dir);
   if (have.state === "ok") return { path: have.path };
-  if (have.state === "mismatch") return none(`The OpenH264 library in ${tilde(dir)} was not Cisco's (its SHA-256 did not match), so it was deleted. npx whileyouwereout asks to download it again next time.`);
-  if (o.noDownload) return none("--no-download left out Cisco's OpenH264, which the clip needs on Linux. Run npx whileyouwereout without it to be asked.");
-  if (!tty) return none(`On Linux the clip needs Cisco's OpenH264, which wywo downloads only after you say yes in a terminal.${o.yesDownload ? " --yes-download needs a terminal too." : " Run npx whileyouwereout in one."}`);
-  if (!online()) return none("The clip needs Cisco's OpenH264, and this machine is offline. npx whileyouwereout asks again when it is online.");
-  if (!o.yesDownload && !interactive) return none("The clip needs Cisco's OpenH264, and wywo cannot ask about it because its input is not a terminal. --yes-download downloads it without asking.");
+  if (have.state === "mismatch") return none(`The OpenH264 library in ${tilde(dir)} was not Cisco's (its SHA-256 did not match), so it was deleted. npx wywa asks to download it again next time.`);
+  if (o.noDownload) return none("--no-download left out Cisco's OpenH264, which the clip needs on Linux. Run npx wywa without it to be asked.");
+  if (!tty) return none(`On Linux the clip needs Cisco's OpenH264, which wywa downloads only after you say yes in a terminal.${o.yesDownload ? " --yes-download needs a terminal too." : " Run npx wywa in one."}`);
+  if (!online()) return none("The clip needs Cisco's OpenH264, and this machine is offline. npx wywa asks again when it is online.");
+  if (!o.yesDownload && !interactive) return none("The clip needs Cisco's OpenH264, and wywa cannot ask about it because its input is not a terminal. --yes-download downloads it without asking.");
   say("");
   for (const l of question(want, dir)) say(l);
   if (!o.yesDownload) {
     const answer = await ask(`\n  Download it? ${dim("[y/N]")} `);
     if (!/^y(es)?$/i.test(answer)) {
       say(`  ${dim("Nothing downloaded.")}`);
-      return none(`You said no to Cisco's OpenH264, which the clip needs on Linux. npx whileyouwereout asks again next time; ${SWITCH.off} stops the question.`);
+      return none(`You said no to Cisco's OpenH264, which the clip needs on Linux. npx wywa asks again next time; ${SWITCH.off} stops the question.`);
     }
   }
   say(`  ${dim(`Downloading from ${new URL(want.url).host}…`)}`);
@@ -122,17 +122,17 @@ export async function openh264For({ o, renderer, tty, interactive, env, home, pk
     return { path: got.path };
   }
   say(`  ${dim(got.mismatch ? "The download did not match Cisco's SHA-256, so it was thrown away." : `Could not download it: ${got.error}.`)}`);
-  return none(`Cisco's OpenH264 ${got.mismatch ? "did not arrive intact" : "could not be downloaded"}, so there is no clip. npx whileyouwereout tries again next time.`);
+  return none(`Cisco's OpenH264 ${got.mismatch ? "did not arrive intact" : "could not be downloaded"}, so there is no clip. npx wywa tries again next time.`);
 }
 
 /**
- * `wywo --openh264 on|off|status|remove`: the person turns Cisco's OpenH264 off, back on, or off with its downloaded
+ * `wywa --openh264 on|off|status|remove`: the person turns Cisco's OpenH264 off, back on, or off with its downloaded
  * copy deleted, as Cisco's licence asks. Off keeps the copy. Returns the lines to print, ending with Cisco's text.
  */
 export async function openh264Switch(action, { env, home, platform = process.platform, renderer }) {
   if (platform !== "linux") {
     const os = { darwin: "macOS", win32: "Windows" }[platform] ?? platform;
-    return [`Cisco's OpenH264 is used only on Linux. On ${os} wywo makes the clip with the system's own H.264 encoder, so there is nothing to turn on or off.`];
+    return [`Cisco's OpenH264 is used only on Linux. On ${os} wywa makes the clip with the system's own H.264 encoder, so there is nothing to turn on or off.`];
   }
   const file = settingsFile(env, home);
   const dir = cacheDir(env, home);
@@ -142,17 +142,17 @@ export async function openh264Switch(action, { env, home, platform = process.pla
     const had = existsSync(dir);
     rmSync(dir, { recursive: true, force: true });
     lines.push(had ? `Cisco's OpenH264 is off, and its downloaded copy in ${tilde(dir)} is deleted.` : "Cisco's OpenH264 is off. There was no downloaded copy to delete.");
-    lines.push(`Turn it back on with ${SWITCH.on}; wywo then asks before downloading it again.`);
+    lines.push(`Turn it back on with ${SWITCH.on}; wywa then asks before downloading it again.`);
     return [...lines, CISCO_NOTICE];
   }
   if (action === "on" || action === "off") saveSetting(file, "openh264", action);
   const copy = await copyIn(dir, renderer);
   const hasCopy = copy.state !== "missing";
   if (action === "on") {
-    lines.push(copy.state === "ok" ? `Cisco's OpenH264 is on. wywo makes the clip with the checked copy in ${tilde(dir)}.` : "Cisco's OpenH264 is on. wywo asks before downloading it from Cisco the next time it makes a clip.");
+    lines.push(copy.state === "ok" ? `Cisco's OpenH264 is on. wywa makes the clip with the checked copy in ${tilde(dir)}.` : "Cisco's OpenH264 is on. wywa asks before downloading it from Cisco the next time it makes a clip.");
     lines.push(`Turn it off with ${SWITCH.off}.`);
   } else if (action === "off") {
-    lines.push("Cisco's OpenH264 is off. wywo will not use it or ask to download it, so it makes no clip.");
+    lines.push("Cisco's OpenH264 is off. wywa will not use it or ask to download it, so it makes no clip.");
     if (hasCopy) lines.push(`Its downloaded copy stays in ${tilde(dir)}; ${SWITCH.remove} deletes it.`);
     lines.push(`Turn it back on with ${SWITCH.on}.`);
   } else {

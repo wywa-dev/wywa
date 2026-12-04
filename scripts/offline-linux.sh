@@ -2,7 +2,7 @@
 # The command end to end with no network, on Linux (SPEC, "Stays local"): the
 # packed tarball through `npx --offline`, run in a network namespace whose only
 # interface is a loopback that is down, on a synthetic home copied from
-# engine/fixtures. It passes when wywo exits 0 with the story page, the recap and
+# engine/fixtures. It passes when wywa exits 0 with the story page, the recap and
 # the three cards written. A canary first shows that a connection that opens
 # outside the namespace fails inside it.
 # usage: sh scripts/offline-linux.sh   (needs story/dist from `make check-story`)
@@ -24,7 +24,7 @@ fi
 work=$(mktemp -d /tmp/wywo-offline.XXXXXX)
 echo "== the package"
 (cd "$repo" && sh cli/scripts/build.sh) > "$work/build.log" 2>&1 || { tail -40 "$work/build.log"; exit 1; }
-tgz=$(ls "$repo"/cli/dist/local/whileyouwereout-*.tgz)
+tgz=$(ls "$repo"/cli/dist/local/wywa-*.tgz)
 echo "$tgz ($(wc -c < "$tgz" | tr -d ' ') bytes)"
 
 home="$work/home" out="$work/out" cache="$work/npm"
@@ -56,7 +56,7 @@ fi
 echo "== npx --offline from the tarball, inside the namespace"
 start=$(date +%s)
 set +e
-run timeout 300 npx --yes --offline --package="$tgz" whileyouwereout --only-dirs --claude-dir "$home/.claude" --codex-dir "$home/.codex" --pi-dir "$home/.pi" --no-open --out-dir "$out" </dev/null >"$work/stdout" 2>"$work/stderr"
+run timeout 300 npx --yes --offline --package="$tgz" wywa --only-dirs --claude-dir "$home/.claude" --codex-dir "$home/.codex" --pi-dir "$home/.pi" --no-open --out-dir "$out" </dev/null >"$work/stdout" 2>"$work/stderr"
 code=$?
 set -e
 secs=$(($(date +%s) - start))

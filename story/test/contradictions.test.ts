@@ -42,7 +42,7 @@ test("a line about time alone that no rule knows fails, so new copy cannot slip 
 });
 
 test("an absence claim about the longest run requires a majority of that run alone", () => {
-  const line = "An agent kept working, unbroken, while you were out.";
+  const line = "An agent kept working, unbroken, while you were away.";
   const base = recap(21, 9);
   const year = (minutesAlone?: number) => ({
     ...base,
@@ -54,7 +54,7 @@ test("an absence claim about the longest run requires a majority of that run alo
     ]);
   }
   expect(contradictions([line], year(7))).toEqual([]);
-  expect(contradictions(["While you were out", "An agent kept working, unbroken."], recap(12, 0))).toEqual([]);
+  expect(contradictions(["While you were away", "An agent kept working, unbroken."], recap(12, 0))).toEqual([]);
 });
 
 test("an archetype's evidence claims only when its value is not zero", () => {
@@ -99,7 +99,7 @@ test("the lines of a wrapped text count as the text whole, so a fragment is neve
 const expired = { agentWork: { minutes: 0, minutesAlone: 0, minutesAloneOvernight: 0 }, fleet: { peakParallel: { sessions: 0 } }, totals: { prompts: 40, sessions: 0, subagentSessions: 0, agentStartedSessions: 0 }, coverage: { partial: true, promptsWithoutSession: 40, agentWorkFrom: "2026-10-22" }, trust: { corrections: { count: 0 }, interruptions: { count: 0 } } };
 
 test("the checker recognizes a card branded with the recap's single day", () => {
-  expect(contradictions(["while you were out · 22 Oct 2026"])).toEqual([]);
+  expect(contradictions(["while you were away · 22 Oct 2026"])).toEqual([]);
 });
 
 test("zero measured work does not establish that the agent records are gone", () => {
@@ -292,7 +292,7 @@ test("every line the locked scenes draw about agent work claims agent records, s
     "hours ran overnight, without you.",
     "of those hours, without you.",
     "theirs, without you",
-    "An agent kept working, unbroken, while you were out.",
+    "An agent kept working, unbroken, while you were away.",
     "An agent kept working, unbroken.",
     "Your median run: 9 min.",
     "1 tool call in one project",

@@ -61,7 +61,7 @@ env:
 #   the score with render-native/scripts/sync.ts.
 # - linux-clip: the same through Cisco's OpenH264 binary, with MP3 sound.
 #   Both clip jobs run only when the push changes what they build or read.
-# - windows-e2e: the packages built for x86_64-pc-windows-msvc, then `npx whileyouwereout`
+# - windows-e2e: the packages built for x86_64-pc-windows-msvc, then `npx wywa`
 #   from their tarballs on a synthetic home with stdout a pipe, then its story
 #   played in Chrome, headless and in a window, and the reading page rewritten
 #   under Chrome as the command does until the story takes over the tab.
@@ -310,9 +310,9 @@ jobs:
         if: ${{ !cancelled() }}
         working-directory: cli/scripts/measure
         run: bun install --frozen-lockfile
-      - name: npx whileyouwereout end to end, then its story in Chrome
+      - name: npx wywa end to end, then its story in Chrome
         if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.playwright.outcome == 'success' }}
-        run: node cli/scripts/measure/e2e.mjs --engine cli/vendor/win32-x64/wrapped.exe --clip --tab --headed cli/dist/whileyouwereout-[0-9]*.tgz cli/dist/wywo-win32-x64-*.tgz -- "$RUNNER_TEMP/e2e"
+        run: node cli/scripts/measure/e2e.mjs --engine cli/vendor/win32-x64/wrapped.exe --clip --tab --headed cli/dist/wywa-[0-9]*.tgz cli/dist/wywa-win32-x64-*.tgz -- "$RUNNER_TEMP/e2e"
       - name: The command's Windows unit tests
         if: ${{ !cancelled() }}
         run: node --test cli/test/platform.test.mjs

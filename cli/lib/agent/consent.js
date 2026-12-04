@@ -10,7 +10,7 @@ import { authorshipRequests } from "./voices.js";
 
 const PROMISE = "With the smarter mode on, your own claude or codex reads a summary of your numbers and a sample of your messages. Each message goes back only to the service that already received it. Nothing goes to a service you don't already use.";
 
-const PROXY_LIMIT = "wywo can't tell when a proxy serves a claude- or gpt- model name from somewhere else.";
+const PROXY_LIMIT = "wywa can't tell when a proxy serves a claude- or gpt- model name from somewhere else.";
 
 export function pickAgent(agents, active, interrupt, signal) {
   const names = Object.keys(agents);

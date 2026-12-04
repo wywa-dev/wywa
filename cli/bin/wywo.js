@@ -58,7 +58,7 @@ function fail(msg, code = 1) {
   if (stopping) return;
   const grace = finishReading(code >= 128 ? "stopped" : "failed");
   status.clear();
-  process.stderr.write(`wywo: ${msg}\n`);
+  process.stderr.write(`wywa: ${msg}\n`);
   killAll();
   if (grace) return grace.then(() => { if (!stopping) process.exit(code); });
   process.exit(code);
@@ -85,20 +85,20 @@ async function interrupt(code = 130) {
     if (forced) restore?.();
     cleanInterrupt?.();
   } finally {
-    if (stopCode) process.stderr.write("Stopped. Run npx whileyouwereout again to make your share files.\n");
+    if (stopCode) process.stderr.write("Stopped. Run npx wywa again to make your share files.\n");
     if (grace) await grace;
     process.exit(stopCode);
   }
 }
 
-/** ~/Downloads/while-you-were-out-<year>, or the XDG download folder, or the home folder when there is none. */
+/** ~/Downloads/while-you-were-away-<year>, or the XDG download folder, or the home folder when there is none. */
 function defaultOutDir(year) {
   let downloads = join(HOME, "Downloads");
   try {
     const m = readFileSync(join(HOME, ".config", "user-dirs.dirs"), "utf8").match(/^XDG_DOWNLOAD_DIR="?([^"\n]+)"?/m);
     if (m) downloads = m[1].replace(/^\$HOME/, HOME);
   } catch {}
-  return join(existsSync(downloads) ? downloads : HOME, `while-you-were-out-${year}`);
+  return join(existsSync(downloads) ? downloads : HOME, `while-you-were-away-${year}`);
 }
 
 function readRecap(file) {
@@ -169,8 +169,8 @@ async function main() {
       fail(`could not switch Cisco's OpenH264 ${o.openh264}: ${e.message}`);
     }
   }
-  if (!dir && !SUPPORTED.includes(PLATFORM)) fail(`while you were out doesn't run on ${platformName(PLATFORM)} yet. It runs on ${supportedNames()}.`);
-  if (!dir) fail(`the binaries for ${platformName(PLATFORM)} are missing: npm left out ${platformPackage(PLATFORM)}, an optional dependency. Run npx whileyouwereout again with optional dependencies allowed (no omit=optional in npm's config).`);
+  if (!dir && !SUPPORTED.includes(PLATFORM)) fail(`while you were away doesn't run on ${platformName(PLATFORM)} yet. It runs on ${supportedNames()}.`);
+  if (!dir) fail(`the binaries for ${platformName(PLATFORM)} are missing: npm left out ${platformPackage(PLATFORM)}, an optional dependency. Run npx wywa again with optional dependencies allowed (no omit=optional in npm's config).`);
   const plain = !tty;
   const out = (line) => plain && process.stdout.write(line + "\n");
 
@@ -240,7 +240,7 @@ async function main() {
       say(`Looked in ${searchedPaths(o, homes, HOME).map(tilde).join(", ")}.`);
       say("Use --claude-dir, --codex-dir or --pi-dir to point to another home, or adjust --from and --to.");
     } else {
-      process.stderr.write("wywo: no agent history found\n");
+      process.stderr.write("wywa: no agent history found\n");
     }
     return grace;
   }
@@ -399,17 +399,17 @@ async function main() {
     for (const c of share.cards ?? []) out(c);
     for (const path of share.clips.values()) out(path);
     if (o.numbers) out(`\n${post}`);
-    if (share.clipNone) process.stderr.write(`wywo: no clip: ${share.clipNone}\n`);
+    if (share.clipNone) process.stderr.write(`wywa: no clip: ${share.clipNone}\n`);
     if (o.verbose) {
-      for (const reason of rendererReasons(share)) process.stderr.write(`wywo: the renderer said: ${reason}\n`);
+      for (const reason of rendererReasons(share)) process.stderr.write(`wywa: the renderer said: ${reason}\n`);
     }
     for (const error of [share.cardsError, ...share.clipErrors].filter(Boolean)) {
-      process.stderr.write(`wywo: some share files failed: ${error}\n`);
+      process.stderr.write(`wywa: some share files failed: ${error}\n`);
       process.exitCode = 1;
     }
     if (o.link) {
       const why = linksEnabled ? "--link lists what would upload and asks first, so it needs a terminal." : LINKS_OFF;
-      process.stderr.write(`wywo: ${why} Nothing was uploaded.\n`);
+      process.stderr.write(`wywa: ${why} Nothing was uploaded.\n`);
       process.exitCode = 1;
     }
     if (tty) {
@@ -599,7 +599,7 @@ async function terminalLoop({ o, files, share, rendering, post, urls, recap, age
     }
     for (const c of share.cards ?? []) say(`  ${dim("Card")}   ${tilde(c)}`);
   }
-  say(`  ${bold(star("while you were out"))} ${dim("· npx whileyouwereout")}`);
+  say(`  ${bold(star("while you were away"))} ${dim("· npx wywa")}`);
   await interrupt(0);
 }
 

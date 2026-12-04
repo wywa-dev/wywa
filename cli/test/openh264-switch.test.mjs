@@ -48,11 +48,11 @@ test("off: no library loaded, no question, the cached copy kept, and one reason 
   const { dir, keep, sw, forClip } = setup(t);
   keep();
   const lines = await sw("off");
-  assert.match(lines[0], /^Cisco's OpenH264 is off\. wywo will not use it or ask to download it/);
-  assert.ok(lines.some((l) => l.includes("npx whileyouwereout --openh264 remove deletes it")), "offers to delete the kept copy");
+  assert.match(lines[0], /^Cisco's OpenH264 is off\. wywa will not use it or ask to download it/);
+  assert.ok(lines.some((l) => l.includes("npx wywa --openh264 remove deletes it")), "offers to delete the kept copy");
   assert.equal(lines.at(-1), CISCO_NOTICE);
   for (const o of [{}, { yesDownload: true }]) {
-    assert.deepEqual(await forClip(o, untouchable), { path: null, why: "Cisco's OpenH264 is off. Turn it on with npx whileyouwereout --openh264 on." });
+    assert.deepEqual(await forClip(o, untouchable), { path: null, why: "Cisco's OpenH264 is off. Turn it on with npx wywa --openh264 on." });
   }
   assert.ok(readFileSync(join(dir, WANT.file)).equals(LIB), "the copy is still there, unchanged");
 });
@@ -62,7 +62,7 @@ test("on again: the kept copy makes the clip with no question", async (t) => {
   keep();
   await sw("off");
   const lines = await sw("on");
-  assert.match(lines[0], /^Cisco's OpenH264 is on\. wywo makes the clip with the checked copy in /);
+  assert.match(lines[0], /^Cisco's OpenH264 is on\. wywa makes the clip with the checked copy in /);
   assert.equal(lines.at(-1), CISCO_NOTICE);
   assert.deepEqual(await forClip({}, renderer), { path: join(dir, WANT.file) });
 });
@@ -89,7 +89,7 @@ test("remove turns it off and deletes the copy and its licence; on then asks aga
   assert.equal(existsSync(dir), false);
   assert.equal(openh264Setting(env, home).on, false);
   assert.match((await sw("remove"))[0], /There was no downloaded copy to delete\./);
-  assert.match((await sw("on"))[0], /wywo asks before downloading it from Cisco/);
+  assert.match((await sw("on"))[0], /wywa asks before downloading it from Cisco/);
 });
 
 test("a settings file that cannot be read keeps it off and says which file, rather than loading the library", async (t) => {
@@ -99,7 +99,7 @@ test("a settings file that cannot be read keeps it off and says which file, rath
   writeFileSync(file, "{ not json");
   const got = await forClip({}, untouchable);
   assert.equal(got.path, null);
-  assert.ok(got.why.includes(file) && got.why.includes("npx whileyouwereout --openh264 on"), got.why);
+  assert.ok(got.why.includes(file) && got.why.includes("npx wywa --openh264 on"), got.why);
 });
 
 test("on macOS and Windows the switch says in one line that it does nothing there, and saves nothing", async (t) => {
@@ -107,12 +107,12 @@ test("on macOS and Windows the switch says in one line that it does nothing ther
   for (const [platform, name] of [["darwin", "macOS"], ["win32", "Windows"]]) {
     const lines = await sw("off", platform);
     assert.equal(lines.length, 1);
-    assert.match(lines[0], new RegExp(`only on Linux\\. On ${name} wywo makes the clip with the system's own H\\.264 encoder`));
+    assert.match(lines[0], new RegExp(`only on Linux\\. On ${name} wywa makes the clip with the system's own H\\.264 encoder`));
   }
   assert.equal(existsSync(file), false);
 });
 
-test("every reason for no clip is in wywo's words and names wywo's own commands, never the renderer's --openh264 PATH", async (t) => {
+test("every reason for no clip is in wywa's words and names wywo's own commands, never the renderer's --openh264 PATH", async (t) => {
   const { keep, forClip, sw } = setup(t);
   const reasons = [
     (await forClip({ noDownload: true })).why,
@@ -123,7 +123,7 @@ test("every reason for no clip is in wywo's words and names wywo's own commands,
   await sw("off");
   reasons.push((await forClip({}, untouchable)).why);
   for (const why of reasons) {
-    assert.match(why, /npx whileyouwereout|--no-download|--yes-download/, why);
+    assert.match(why, /npx wywa|--no-download|--yes-download/, why);
     assert.doesNotMatch(why, /PATH/, why);
   }
 });
@@ -135,5 +135,5 @@ test("--openh264 takes on, off, status or remove; --verbose parses; help and the
   assert.equal(parseArgs(["--verbose"]).verbose, true);
   for (const a of ["on", "off", "status", "remove"]) assert.ok(HELP.includes(`--openh264 ${a}`), a);
   const asked = question({ ...WANT, url: "https://ciscobinary.openh264.org/x.so.bz2", bytes: 600_000 }, "/c").join("\n");
-  assert.ok(asked.includes("You can turn it off any time with npx whileyouwereout --openh264 off"));
+  assert.ok(asked.includes("You can turn it off any time with npx wywa --openh264 off"));
 });

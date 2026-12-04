@@ -84,7 +84,7 @@ test("your constellation: at rest every star of the mark stands on its canonical
     }
 });
 
-test("the card: no star but the drifting sky over the share buttons, and npx whileyouwereout where the page's copy button sits", () => {
+test("the card: no star but the drifting sky over the share buttons, and npx wywa where the page's copy button sits", () => {
   for (const { name, recap } of cases)
     for (const shape of SHAPES) {
       const c = contextOf(recap as never);
@@ -98,7 +98,7 @@ test("the card: no star but the drifting sky over the share buttons, and npx whi
           if (over) expect([name, shape, t, i, f.x[i], f.y[i]]).toEqual([name, shape, t, i, -1, -1]);
         }
       }
-      const cmd = drawn(recap, "card", b.ms - 1, { shape, rm: false }).find((x) => x.s === "npx whileyouwereout")!;
+      const cmd = drawn(recap, "card", b.ms - 1, { shape, rm: false }).find((x) => x.s === "npx wywa")!;
       const chip = CHIP[shape];
       expect([name, shape, Math.abs(cmd.y - chip.y) < chip.size * 0.6]).toEqual([name, shape, true]);
     }

@@ -12,7 +12,7 @@
  * Nothing in this document may contain prompt text, file contents, tool output,
  * code, secrets, absolute paths or the text of any message.
  *
- * v1 (2026-11-24) is the "while you were out" story: what ran, not what you
+ * v1 (2026-11-24) is the "while you were away" story: what ran, not what you
  * typed. v0's voice section, catchphrases, second act, roast, awards, streak,
  * model timeline, shell commands and languages are gone.
  */
