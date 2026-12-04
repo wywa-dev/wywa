@@ -143,7 +143,8 @@ To build and run it from source you need Node 18 or later, [Bun](https://bun.sh)
 ```sh
 (cd story && bun install && bun run build)
 sh cli/scripts/build.sh
-npx --yes --package="$PWD/cli/dist/local/wywa-0.1.0.tgz" wywa
+version=$(node -p 'require("./cli/package.json").version')
+npx --yes --package="$PWD/cli/dist/local/wywa-$version.tgz" wywa
 ```
 
 `build.sh` builds from the last commit, not your working tree. `make check` runs every part's checks on a synthetic home and never reads your own history. Run `lefthook install` once, and the pre-push hook runs the checks for the parts you changed.

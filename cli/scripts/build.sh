@@ -23,7 +23,7 @@ export CARGO_TARGET_DIR="$cache/target-cli" CARGO_PROFILE_RELEASE_STRIP=symbols
 host=$(rustc -vV | sed -n 's/^host: //p')
 [ $# -eq 0 ] && set -- "$host"
 
-free_gb=$(df -g "$HOME" | awk 'NR==2 {print $4}')
+free_gb=$(df -Pk "$HOME" | awk 'NR == 2 { print int($4 / 1048576) }')
 [ "$free_gb" -lt 4 ] && { echo "only ${free_gb} GB free; stopping" >&2; exit 1; }
 
 platform_of() {
@@ -72,10 +72,12 @@ for target in "$@"; do
   ok=1
   for crate in engine render-native; do
     start=$(date +%s)
-    if (cd "$src/$crate" && timeout 1800 cargo $cargo_cmd --release --locked --target "$target" > "$cli/dist/build-$platform-${crate##*/}.log" 2>&1); then
+    log="$cli/dist/build-$platform-$crate.log"
+    if (cd "$src/$crate" &&
+        sh "$repo/scripts/run-with-timeout.sh" 1800 cargo "$cargo_cmd" --release --locked --target "$target") > "$log" 2>&1; then
       echo "$target	$crate	$(($(date +%s) - start))" >> "$times"
     else
-      echo "$target	$crate	failed after $(($(date +%s) - start)) s: $(grep -m1 -E '^error' "$cli/dist/build-$platform-${crate##*/}.log")" >> "$times"
+      echo "$target	$crate	failed after $(($(date +%s) - start)) s: $(grep -m1 -E '^error' "$log")" >> "$times"
       ok=0
     fi
   done

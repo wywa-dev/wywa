@@ -261,7 +261,14 @@ jobs:
           set --
           case "$GITHUB_REF" in refs/tags/v*) set -- "$@" --tag "$GITHUB_REF_NAME" ;; esac
           node scripts/release/check-packages.mjs packages "$@" | tee -a "$GITHUB_STEP_SUMMARY"
-          (cd packages && sha256sum -- *.tgz > SHA256SUMS)
+          (
+            cd packages
+            if command -v sha256sum >/dev/null 2>&1; then
+              sha256sum -- *.tgz
+            else
+              shasum -a 256 -- *.tgz
+            fi > SHA256SUMS
+          )
       - uses: actions/upload-artifact@v7
         with:
           name: npm-packages

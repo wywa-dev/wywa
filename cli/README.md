@@ -388,7 +388,8 @@ The checks, each on a synthetic home under `/tmp`:
 
 ```sh
 (cd cli/scripts/measure && bun install)
-T=cli/dist/local/wywa-0.1.0.tgz
+version=$(node -p 'require("./cli/package.json").version')
+T=cli/dist/local/wywa-$version.tgz
 sh cli/scripts/measure/ttff.sh $PWD/$T -- /tmp/home 12 tty      # Enter to first frame and to the story, cold through npx
 WARM=1 HEADED=1 sh cli/scripts/measure/ttff.sh $PWD/$T -- real 3 tty   # the same on your own history, with a browser open: timings only
 sh cli/scripts/measure/non-tty.sh $PWD/$T -- /tmp/home           # what an agent sees
@@ -397,7 +398,7 @@ sh cli/scripts/measure/symbols.sh cli/vendor/*/*                 # socket symbol
 python3 cli/scripts/measure/keys.py /tmp/home -- node cli/bin/wywo.js   # the terminal and its keys
 sh cli/scripts/measure/no-clip.sh /tmp/home [wywa args]          # a machine whose renderer cannot make the clip
 sh cli/scripts/measure/openh264.sh ~/.cache/agent-wrapped/oh264  # Linux arm64 in Docker: Cisco's OpenH264 asked, fetched, checked, reused, switched off and on, removed, refused
-node cli/scripts/measure/e2e.mjs --engine cli/vendor/<platform>/wrapped --clip cli/dist/wywa-0.1.0.tgz cli/dist/wywa-<platform>-0.1.0.tgz -- <work dir>   # npx from the tarballs on a synthetic home, then the story in Chrome (CI's windows-e2e)
+node cli/scripts/measure/e2e.mjs --engine cli/vendor/<platform>/wrapped --clip "cli/dist/wywa-$version.tgz" "cli/dist/wywa-<platform>-$version.tgz" -- <work dir>   # npx from the tarballs on a synthetic home, then the story in Chrome (CI's windows-e2e)
 node cli/scripts/measure/slow-frames.mjs --cost 200 main=story/dist/index.html   # the page's polls of its own file when each drawn frame holds the main thread 200 ms more, as on a machine drawing in software
 ```
 

@@ -64,7 +64,7 @@ The publish job uses npm's [trusted publishing](https://docs.npmjs.com/trusted-p
 
 ## Publishing a version
 
-1. Set `"version"` in `cli/package.json`, commit to `main`, and wait for `Checks` to pass on that commit.
+1. Set `"version"` and all five `optionalDependencies` to the same version in `cli/package.json`. Commit to `main` and wait for `Checks` to pass on that commit.
 2. `git tag v<version> && git push origin v<version>`. The run builds, checks and smoke-tests, then publishes the platform packages and then `wywa`. A version with a hyphen, such as `0.2.0-rc.1`, goes out under the `next` dist-tag instead of `latest`.
 3. If it stops partway, re-run the failed jobs, or run the workflow on the tag with "dry run" unticked. Versions already on npm are skipped, so `wywa` still goes out last.
 
