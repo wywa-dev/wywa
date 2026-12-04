@@ -136,7 +136,8 @@ jobs:
     needs: scope
     if: needs.scope.outputs.targets != ''
     runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '["ubuntu-latest"]') }}
-    timeout-minutes: 45
+    # The full check takes about 20 min on a dedicated runner and over 45 min on GitHub's free ubuntu-latest.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
       - name: Rust
