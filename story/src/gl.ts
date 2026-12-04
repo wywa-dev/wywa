@@ -157,6 +157,27 @@ interface Resources {
   reduceProg: WebGLProgram;
   blurProg: WebGLProgram;
   compProg: WebGLProgram;
+  u: {
+    pointRes: WebGLUniformLocation | null;
+    pointFrame: WebGLUniformLocation | null;
+    pointScale: WebGLUniformLocation | null;
+    downTex: WebGLUniformLocation | null;
+    downTexel: WebGLUniformLocation | null;
+    reduceTex: WebGLUniformLocation | null;
+    reduceTaps: WebGLUniformLocation | null;
+    reduceStep: WebGLUniformLocation | null;
+    blurTex: WebGLUniformLocation | null;
+    blurDir: WebGLUniformLocation | null;
+    compScene: WebGLUniformLocation | null;
+    compBloomA: WebGLUniformLocation | null;
+    compBloomB: WebGLUniformLocation | null;
+    compText: WebGLUniformLocation | null;
+    compExposure: WebGLUniformLocation | null;
+    compBloom: WebGLUniformLocation | null;
+    compBg: WebGLUniformLocation | null;
+    compFrame: WebGLUniformLocation | null;
+    compFrameOrigin: WebGLUniformLocation | null;
+  };
   vao: WebGLVertexArrayObject;
   quadVao: WebGLVertexArrayObject;
   buf: WebGLBuffer;
@@ -450,12 +471,37 @@ export class Renderer {
     attr("aCol", 3, 3);
     gl.bindVertexArray(null);
 
+    const downProg = program(gl, QUAD_VS, DOWN_FS);
+    const reduceProg = program(gl, QUAD_VS, REDUCE_FS);
+    const blurProg = program(gl, QUAD_VS, BLUR_FS);
+    const compProg = program(gl, QUAD_VS, COMPOSITE_FS);
     const res: Resources = {
       pointProg,
-      downProg: program(gl, QUAD_VS, DOWN_FS),
-      reduceProg: program(gl, QUAD_VS, REDUCE_FS),
-      blurProg: program(gl, QUAD_VS, BLUR_FS),
-      compProg: program(gl, QUAD_VS, COMPOSITE_FS),
+      downProg,
+      reduceProg,
+      blurProg,
+      compProg,
+      u: {
+        pointRes: gl.getUniformLocation(pointProg, "uRes"),
+        pointFrame: gl.getUniformLocation(pointProg, "uFrame"),
+        pointScale: gl.getUniformLocation(pointProg, "uScale"),
+        downTex: gl.getUniformLocation(downProg, "uTex"),
+        downTexel: gl.getUniformLocation(downProg, "uTexel"),
+        reduceTex: gl.getUniformLocation(reduceProg, "uTex"),
+        reduceTaps: gl.getUniformLocation(reduceProg, "uTaps"),
+        reduceStep: gl.getUniformLocation(reduceProg, "uStep"),
+        blurTex: gl.getUniformLocation(blurProg, "uTex"),
+        blurDir: gl.getUniformLocation(blurProg, "uDir"),
+        compScene: gl.getUniformLocation(compProg, "uScene"),
+        compBloomA: gl.getUniformLocation(compProg, "uBloomA"),
+        compBloomB: gl.getUniformLocation(compProg, "uBloomB"),
+        compText: gl.getUniformLocation(compProg, "uText"),
+        compExposure: gl.getUniformLocation(compProg, "uExposure"),
+        compBloom: gl.getUniformLocation(compProg, "uBloom"),
+        compBg: gl.getUniformLocation(compProg, "uBg"),
+        compFrame: gl.getUniformLocation(compProg, "uFrame"),
+        compFrameOrigin: gl.getUniformLocation(compProg, "uFrameOrigin"),
+      },
       vao,
       quadVao: gl.createVertexArray()!,
       buf,
@@ -566,58 +612,60 @@ export class Renderer {
     gl.viewport(0, 0, r.scene.w, r.scene.h);
     gl.clearColor(0, 0, 0, 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
-    gl.enable(gl.BLEND);
-    gl.blendFunc(gl.ONE, gl.ONE);
     const [fx, fy, fwFrac, fhFrac, scale] = this.frameRect();
-    gl.useProgram(r.pointProg);
-    gl.uniform2f(gl.getUniformLocation(r.pointProg, "uRes"), this.frame[0], this.frame[1]);
-    gl.uniform4f(gl.getUniformLocation(r.pointProg, "uFrame"), fx, fy, fwFrac, fhFrac);
-    gl.uniform1f(gl.getUniformLocation(r.pointProg, "uScale"), scale);
-    gl.bindBuffer(gl.ARRAY_BUFFER, r.buf);
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, data, 0, n * FLOATS_PER_POINT);
-    gl.bindVertexArray(r.vao);
-    gl.drawArrays(gl.POINTS, 0, n);
-    gl.bindVertexArray(null);
-    gl.disable(gl.BLEND);
+    if (n > 0) {
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE);
+      gl.useProgram(r.pointProg);
+      gl.uniform2f(r.u.pointRes, this.frame[0], this.frame[1]);
+      gl.uniform4f(r.u.pointFrame, fx, fy, fwFrac, fhFrac);
+      gl.uniform1f(r.u.pointScale, scale);
+      gl.bindBuffer(gl.ARRAY_BUFFER, r.buf);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, data, 0, n * FLOATS_PER_POINT);
+      gl.bindVertexArray(r.vao);
+      gl.drawArrays(gl.POINTS, 0, n);
+      gl.bindVertexArray(null);
+      gl.disable(gl.BLEND);
+    }
 
     gl.bindVertexArray(r.quadVao);
-    if (r.scene.w === r.qa.w * 4 && r.scene.h === r.qa.h * 4) this.pass(r.downProg, r.scene, r.qa, { uTexel: [1 / r.scene.w, 1 / r.scene.h] });
+    if (r.scene.w === r.qa.w * 4 && r.scene.h === r.qa.h * 4) this.pass(r.downProg, r.u.downTex, r.scene, r.qa, r.u.downTexel, 1 / r.scene.w, 1 / r.scene.h);
     else {
       const ratio = Math.max(r.scene.w / r.qa.w, r.scene.h / r.qa.h);
       const taps = Math.min(8, Math.max(1, Math.ceil(ratio / 2)));
       gl.useProgram(r.reduceProg);
-      gl.uniform1i(gl.getUniformLocation(r.reduceProg, "uTaps"), taps);
-      this.pass(r.reduceProg, r.scene, r.qa, { uStep: [1 / (r.qa.w * taps), 1 / (r.qa.h * taps)] });
+      gl.uniform1i(r.u.reduceTaps, taps);
+      this.pass(r.reduceProg, r.u.reduceTex, r.scene, r.qa, r.u.reduceStep, 1 / (r.qa.w * taps), 1 / (r.qa.h * taps));
     }
-    this.pass(r.blurProg, r.qa, r.qb, { uDir: [1 / r.qa.w, 0] });
-    this.pass(r.blurProg, r.qb, r.qa, { uDir: [0, 1 / r.qa.h] });
-    this.pass(r.downProg, r.qa, r.ea, { uTexel: [0.5 / r.qa.w, 0.5 / r.qa.h] });
-    this.pass(r.blurProg, r.ea, r.eb, { uDir: [B.levels[1].radius / r.ea.w, 0] });
-    this.pass(r.blurProg, r.eb, r.ea, { uDir: [0, B.levels[1].radius / r.ea.h] });
+    this.pass(r.blurProg, r.u.blurTex, r.qa, r.qb, r.u.blurDir, 1 / r.qa.w, 0);
+    this.pass(r.blurProg, r.u.blurTex, r.qb, r.qa, r.u.blurDir, 0, 1 / r.qa.h);
+    this.pass(r.downProg, r.u.downTex, r.qa, r.ea, r.u.downTexel, 0.5 / r.qa.w, 0.5 / r.qa.h);
+    this.pass(r.blurProg, r.u.blurTex, r.ea, r.eb, r.u.blurDir, B.levels[1].radius / r.ea.w, 0);
+    this.pass(r.blurProg, r.u.blurTex, r.eb, r.ea, r.u.blurDir, 0, B.levels[1].radius / r.ea.h);
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
     gl.useProgram(r.compProg);
-    bindTex(gl, r.compProg, "uScene", r.scene.tex, 0);
-    bindTex(gl, r.compProg, "uBloomA", r.qa.tex, 1);
-    bindTex(gl, r.compProg, "uBloomB", r.ea.tex, 2);
-    bindTex(gl, r.compProg, "uText", r.text, 3);
-    gl.uniform1f(gl.getUniformLocation(r.compProg, "uExposure"), p.exposure);
-    gl.uniform1f(gl.getUniformLocation(r.compProg, "uBloom"), p.bloom);
-    gl.uniform3f(gl.getUniformLocation(r.compProg, "uBg"), this.bg[0], this.bg[1], this.bg[2]);
-    gl.uniform4f(gl.getUniformLocation(r.compProg, "uFrame"), fx, fy, fwFrac, fhFrac);
-    gl.uniform2f(gl.getUniformLocation(r.compProg, "uFrameOrigin"), fx * this.canvas.width, fy * this.canvas.height);
+    bindTex(gl, r.u.compScene, r.scene.tex, 0);
+    bindTex(gl, r.u.compBloomA, r.qa.tex, 1);
+    bindTex(gl, r.u.compBloomB, r.ea.tex, 2);
+    bindTex(gl, r.u.compText, r.text, 3);
+    gl.uniform1f(r.u.compExposure, p.exposure);
+    gl.uniform1f(r.u.compBloom, p.bloom);
+    gl.uniform3f(r.u.compBg, this.bg[0], this.bg[1], this.bg[2]);
+    gl.uniform4f(r.u.compFrame, fx, fy, fwFrac, fhFrac);
+    gl.uniform2f(r.u.compFrameOrigin, fx * this.canvas.width, fy * this.canvas.height);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.bindVertexArray(null);
   }
 
-  private pass(prog: WebGLProgram, src: Target, dst: Target, uniforms: Record<string, [number, number]>): void {
+  private pass(prog: WebGLProgram, texLoc: WebGLUniformLocation | null, src: Target, dst: Target, vecLoc: WebGLUniformLocation | null, vx: number, vy: number): void {
     const gl = this.gl;
     gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fb);
     gl.viewport(0, 0, dst.w, dst.h);
     gl.useProgram(prog);
-    bindTex(gl, prog, "uTex", src.tex, 0);
-    for (const [k, v] of Object.entries(uniforms)) gl.uniform2f(gl.getUniformLocation(prog, k), v[0], v[1]);
+    bindTex(gl, texLoc, src.tex, 0);
+    gl.uniform2f(vecLoc, vx, vy);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 }
@@ -634,10 +682,10 @@ function fitWithin(w: number, h: number, max: number): [number, number] {
   return [Math.max(1, Math.floor(w * k)), Math.max(1, Math.floor(h * k))];
 }
 
-function bindTex(gl: WebGL2RenderingContext, prog: WebGLProgram, name: string, tex: WebGLTexture, unit: number) {
+function bindTex(gl: WebGL2RenderingContext, loc: WebGLUniformLocation | null, tex: WebGLTexture, unit: number) {
   gl.activeTexture(gl.TEXTURE0 + unit);
   gl.bindTexture(gl.TEXTURE_2D, tex);
-  gl.uniform1i(gl.getUniformLocation(prog, name), unit);
+  gl.uniform1i(loc, unit);
 }
 
 function program(gl: WebGL2RenderingContext, vs: string, fs: string): WebGLProgram {

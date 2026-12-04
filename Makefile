@@ -69,8 +69,9 @@ ifneq ($(NODE_DIR),)
 endif
 
 PARTS := fixtures engine render score story cli link scripts
+STORY_SHARD ?=
 
-.PHONY: check $(addprefix check-,$(PARTS)) check-verify home offline-linux
+.PHONY: check $(addprefix check-,$(PARTS)) check-story-sweep check-story-rest check-verify home offline-linux
 
 check: $(addprefix check-,$(PARTS))
 
@@ -111,7 +112,22 @@ check-story: home
 	cd story && $(call T,600) bun install --frozen-lockfile
 	cd story && $(call T,600) bun test test
 	cd story && $(call T,600) bun run build
-	cd story && $(call T,1800) bun scripts/check.ts --headless
+	cd story && $(call T,1800) bun scripts/check.ts --headless $(if $(STORY_SHARD),--shard=$(STORY_SHARD))
+	cd story && $(call T,300) bun scripts/determinism.ts
+	cd story && $(call T,300) bun scripts/determinism.ts "--q=paused=1&nosound=1&frame=wide"
+	cd story && $(call T,600) bun scripts/context-loss.ts
+	cd story && $(call T,300) bun scripts/local-page.ts
+	cd story && $(call T,300) bun scripts/access.ts
+
+check-story-sweep: home
+	cd story && $(call T,600) bun install --frozen-lockfile
+	cd story && $(call T,600) bun run build
+	cd story && $(call T,1200) bun scripts/check.ts --headless $(if $(STORY_SHARD),--shard=$(STORY_SHARD))
+
+check-story-rest: home
+	cd story && $(call T,600) bun install --frozen-lockfile
+	cd story && $(call T,600) bun test test
+	cd story && $(call T,600) bun run build
 	cd story && $(call T,300) bun scripts/determinism.ts
 	cd story && $(call T,300) bun scripts/determinism.ts "--q=paused=1&nosound=1&frame=wide"
 	cd story && $(call T,600) bun scripts/context-loss.ts
@@ -134,4 +150,4 @@ check-verify: home
 	$(call T,600) node --test .agents/skills/verify-wywo/scripts/test/*.test.mjs
 
 offline-linux: home
-	HOME="$(WYWO_REAL_HOME)" $(call T,2400) sh scripts/offline-linux.sh
+	HOME="$(WYWO_REAL_HOME)" $(call T,1800) sh scripts/offline-linux.sh

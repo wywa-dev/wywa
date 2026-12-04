@@ -8,7 +8,7 @@ import type { PlannedBeat } from "../src/scenes/plan";
 import { contextOf } from "../src/story";
 import { ratioText, yearOf } from "../src/year";
 import { yearRecaps } from "../scripts/year-fixtures";
-import { drawn } from "./drawn";
+import { drawn, drawnBeat } from "./drawn";
 
 /**
  * What each locked screen promises (docs/SPEC.md, The look, locked 2 December), as the grill's own verifiers held the
@@ -18,9 +18,25 @@ setDefaultTimeout(120000);
 const SHAPES: Shape[] = ["portrait", "wide"];
 const edge = (name: string) => JSON.parse(readFileSync(join(import.meta.dir, "../../fixtures/edge", `${name}.json`), "utf8"));
 const cases = [{ name: "sample", recap: sampleRecap() }, ...edgeRecaps()];
+const years = yearRecaps();
 const settle = (b: PlannedBeat) => b.ms - 1;
-function frame(b: PlannedBeat, t: number, n: number, rm = false): Buf {
-  const out = makeBuf(n);
+
+const playedCache = new WeakMap<object, Partial<Record<Shape, { c: ReturnType<typeof contextOf>; plan: PlannedBeat[]; played: ReturnType<typeof playStory>["played"] }>>>();
+function storyFor(recap: unknown, shape: Shape) {
+  let byShape = playedCache.get(recap as object);
+  if (!byShape) {
+    byShape = {};
+    playedCache.set(recap as object, byShape);
+  }
+  if (!byShape[shape]) {
+    const c = contextOf(recap as never);
+    const { plan, played } = playStory(c, shape);
+    byShape[shape] = { c, plan, played };
+  }
+  return byShape[shape]!;
+}
+
+function frame(b: PlannedBeat, t: number, n: number, rm = false, out = makeBuf(n)): Buf {
   b.beat.fill(t, out, rm);
   return out;
 }
@@ -28,8 +44,7 @@ function frame(b: PlannedBeat, t: number, n: number, rm = false): Buf {
 test("your clock: the latest night's gold star sits in a clearing of dark", () => {
   for (const { name, recap } of cases)
     for (const shape of SHAPES) {
-      const c = contextOf(recap as never);
-      const { plan, played } = playStory(c, shape);
+      const { c, plan, played } = storyFor(recap, shape);
       const probe = (played.clock as any)?.probe;
       const last = plan.filter((b) => b.scene === "clock").at(-1)!;
       const at = plan.filter((b) => b.scene === "clock").reduce((a, b) => a + b.ms, 0) - 1;
@@ -45,23 +60,23 @@ test("your clock: the latest night's gold star sits in a clearing of dark", () =
 test("the fleet writes each time on its lanes at most once a frame", () => {
   for (const { name, recap } of cases)
     for (const shape of SHAPES) {
-      const plan = playStory(contextOf(recap as never), shape).plan.filter((b) => b.scene === "fleet");
+      const plan = storyFor(recap, shape).plan.filter((b) => b.scene === "fleet");
       for (const b of plan)
         for (const t of [b.ms * 0.55, b.ms - 1]) {
-          const times = drawn(recap, b.id, t, { shape, rm: false }).filter((x) => x.a > 0.05 && /^\d{2}:\d{2}$/.test(x.s)).map((x) => x.s);
+          const times = drawnBeat(b.beat, t, { rm: false }).filter((x) => x.a > 0.05 && /^\d{2}:\d{2}$/.test(x.s)).map((x) => x.s);
           expect([name, shape, b.id, times.length === new Set(times).size]).toEqual([name, shape, b.id, true]);
         }
     }
 });
 
 test("how your year changed: the headline starts on the first month's ratio and ends on the last's", () => {
-  for (const { name, recap } of yearRecaps())
+  for (const { name, recap } of years)
     for (const shape of SHAPES) {
       const y = yearOf(recap as never);
-      const b = playStory(contextOf(recap as never), shape).plan.find((x) => x.id === "year");
+      const b = storyFor(recap, shape).plan.find((x) => x.id === "year");
       if (!y || !b) continue;
       const ratios = y.months.filter((m) => m.ratio !== null).map((m) => ratioText(m.ratio!));
-      const hero = (t: number) => drawn(recap, "year", t, { shape, rm: false }).filter((x) => x.a > 0.05 && /^\d+(\.\d)?$/.test(x.s)).map((x) => x.s);
+      const hero = (t: number) => drawnBeat(b.beat, t, { rm: false }).filter((x) => x.a > 0.05 && /^\d+(\.\d)?$/.test(x.s)).map((x) => x.s);
       const shown = [...Array(40)].flatMap((_, k) => hero((b.ms * k) / 40));
       expect([name, shape, shown[0], hero(b.ms - 1)]).toEqual([name, shape, ratios[0], [ratios.at(-1)]]);
     }
@@ -70,8 +85,7 @@ test("how your year changed: the headline starts on the first month's ratio and 
 test("your constellation: at rest every star of the mark stands on its canonical place, and the card keeps it there", () => {
   for (const { name, recap } of cases.slice(0, 12))
     for (const shape of SHAPES) {
-      const c = contextOf(recap as never);
-      const { played } = playStory(c, shape);
+      const { c, played } = storyFor(recap, shape);
       const s8 = played.constellation as any;
       const s9 = played.card as any;
       const name8 = s8.plan.at(-1);
@@ -87,8 +101,8 @@ test("your constellation: at rest every star of the mark stands on its canonical
 test("the card: no star but the drifting sky over the share buttons, and npx wywa where the page's copy button sits", () => {
   for (const { name, recap } of cases)
     for (const shape of SHAPES) {
-      const c = contextOf(recap as never);
-      const s9 = playStory(c, shape).played.card as any;
+      const { c, played } = storyFor(recap, shape);
+      const s9 = played.card as any;
       const b = s9.plan[0];
       for (const t of [2100, 2500, 4200, b.ms - 1]) {
         const f = frame(b, t, c.d.n);
@@ -98,7 +112,7 @@ test("the card: no star but the drifting sky over the share buttons, and npx wyw
           if (over) expect([name, shape, t, i, f.x[i], f.y[i]]).toEqual([name, shape, t, i, -1, -1]);
         }
       }
-      const cmd = drawn(recap, "card", b.ms - 1, { shape, rm: false }).find((x) => x.s === "npx wywa")!;
+      const cmd = drawnBeat(b.beat, b.ms - 1, { rm: false }).find((x) => x.s === "npx wywa")!;
       const chip = CHIP[shape];
       expect([name, shape, Math.abs(cmd.y - chip.y) < chip.size * 0.6]).toEqual([name, shape, true]);
     }

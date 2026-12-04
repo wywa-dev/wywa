@@ -16,8 +16,19 @@ import { blankContext, said } from "./drawn";
  */
 const cases = [{ name: "sample", recap: sampleRecap() }, ...edgeRecaps(), ...yearRecaps().map(({ name, recap }) => ({ name, recap }))];
 
+const planCache = new WeakMap<object, Partial<Record<Shape, ReturnType<typeof planStory>>>>();
+function planFor(recap: unknown, shape: Shape) {
+  let byShape = planCache.get(recap as object);
+  if (!byShape) {
+    byShape = {};
+    planCache.set(recap as object, byShape);
+  }
+  if (!byShape[shape]) byShape[shape] = planStory(contextOf(recap as never), shape);
+  return byShape[shape]!;
+}
+
 function teller(recap: unknown, shape: Shape, rm: boolean, o: { hide?: boolean; notes?: boolean } = {}) {
-  const plan = planStory(contextOf(recap as never), shape);
+  const plan = planFor(recap, shape);
   const timeline = timelineOf(plan);
   const drawn = textsOf(timeline);
   if (o.notes) drawn.notesBy.fill(syntheticInsights(recap, "access-test"));

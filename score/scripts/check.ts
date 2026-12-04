@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { basename, join } from "node:path";
+import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 import { type Cue, renderScore } from "../src/index.ts";
 import { CLIP, STORY, STORY_LIGHT } from "./cues.ts";
 
@@ -11,9 +13,6 @@ import { CLIP, STORY, STORY_LIGHT } from "./cues.ts";
  *
  *   bun scripts/check.ts [recap.json ...]     defaults to fixtures/recap.sample.json and fixtures/edge/*.json
  */
-const root = join(import.meta.dirname, "../../fixtures");
-const args = process.argv.slice(2);
-const files = args.length ? args : [join(root, "recap.sample.json"), ...readdirSync(join(root, "edge")).filter((f) => f.endsWith(".json")).sort().map((f) => join(root, "edge", f))];
 
 const sha = (s: { left: Float32Array; right: Float32Array }) =>
   createHash("sha256").update(new Uint8Array(s.left.buffer)).update(new Uint8Array(s.right.buffer)).digest("hex").slice(0, 16);
@@ -52,18 +51,54 @@ function inspect(name: string, recap: unknown, cues: Cue[], arrival: string) {
   return { name, lufs: +r.lufs.toFixed(2), truePeak: +r.truePeak.toFixed(2), limited: +r.limited.toFixed(2), margin: +margin.toFixed(1), hash: sha(s), fails };
 }
 
-let failed = 0;
-for (const file of files) {
+function runFile(file: string) {
   const recap = JSON.parse(readFileSync(file, "utf8"));
   const light = !(Array.isArray(recap?.fleet?.peakDay?.sessions) && recap.fleet.peakDay.sessions.length > 0);
-  for (const [label, cues, arrival] of [
+  return ([
     ["story", light ? STORY_LIGHT : STORY, "constellation"],
     ["clip", CLIP, "clip-constellation"],
-  ] as const) {
-    const res = inspect(`${basename(file, ".json")} ${label}`, recap, cues, arrival);
-    if (res.fails.length) failed++;
-    console.log(`${res.fails.length ? "FAIL" : "ok  "} ${res.name.padEnd(28)} ${res.lufs} LUFS  ${res.truePeak} dBTP  limiter ${res.limited} dB  arrival +${res.margin} LU  ${res.hash}${res.fails.length ? "  " + res.fails.join("; ") : ""}`);
-  }
+  ] as const).map(([label, cues, arrival]) => inspect(`${basename(file, ".json")} ${label}`, recap, cues, arrival));
 }
-console.log(failed ? `${failed} failed` : `all ${files.length * 2} passed`);
-process.exit(failed ? 1 : 0);
+
+type Result = ReturnType<typeof inspect>;
+
+if (!isMainThread) {
+  const chunk: { index: number; file: string }[] = workerData;
+  const out = chunk.map(({ index, file }) => ({ index, items: runFile(file) }));
+  parentPort!.postMessage(out);
+} else {
+  const root = join(import.meta.dirname, "../../fixtures");
+  const args = process.argv.slice(2);
+  const files = args.length ? args : [join(root, "recap.sample.json"), ...readdirSync(join(root, "edge")).filter((f) => f.endsWith(".json")).sort().map((f) => join(root, "edge", f))];
+  const workers = Math.min(files.length, Math.max(1, Math.min(8, availableParallelism())));
+  let byFile: Result[][];
+  if (workers <= 1) {
+    byFile = files.map(runFile);
+  } else {
+    byFile = new Array(files.length);
+    const buckets: { index: number; file: string }[][] = Array.from({ length: workers }, () => []);
+    files.forEach((file, index) => buckets[index % workers].push({ index, file }));
+    await Promise.all(
+      buckets.map(
+        (chunk) =>
+          new Promise<void>((resolve, reject) => {
+            const w = new Worker(new URL(import.meta.url), { workerData: chunk });
+            w.on("message", (rows: { index: number; items: Result[] }[]) => {
+              for (const row of rows) byFile[row.index] = row.items;
+            });
+            w.on("error", reject);
+            w.on("exit", (code) => (code === 0 ? resolve() : reject(new Error(`score check worker exited ${code}`))));
+          }),
+      ),
+    );
+  }
+  let failed = 0;
+  for (const items of byFile) {
+    for (const res of items) {
+      if (res.fails.length) failed++;
+      console.log(`${res.fails.length ? "FAIL" : "ok  "} ${res.name.padEnd(28)} ${res.lufs} LUFS  ${res.truePeak} dBTP  limiter ${res.limited} dB  arrival +${res.margin} LU  ${res.hash}${res.fails.length ? "  " + res.fails.join("; ") : ""}`);
+    }
+  }
+  console.log(failed ? `${failed} failed` : `all ${files.length * 2} passed`);
+  process.exit(failed ? 1 : 0);
+}

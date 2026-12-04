@@ -52,10 +52,12 @@ env:
 #   the push before it. Any doubt (no green run, a new branch, a force-push, a
 #   failed or oversized compare) means everything, and so does
 #   workflow_dispatch unless since_green is set.
-# - linux: `make check`, then the command end to end with no network. With the
-#   repo variable CI_SCOPE set to "changed", only the parts the push changed,
-#   as in the pre-push gate. The repo variable CI_RUNS_ON picks the runner;
-#   without it, ubuntu-latest.
+# - linux: `make check` split across parallel Linux jobs (`linux-rust`, `linux-js`,
+#   `linux-story`, four `linux-story-sweep` shards, and `linux-offline`), gated by
+#   `linux` so branch rulesets keep their existing job names. With the repo variable
+#   CI_SCOPE set to "changed", only the parts the push changed run, as in the
+#   pre-push gate. The repo variable CI_RUNS_ON picks the runner; without it,
+#   ubuntu-latest.
 # - windows: the engine and wywo-render built on Windows, the cards, and the
 #   clip from Media Foundation: probed with ffprobe, its sound checked against
 #   the score with render-native/scripts/sync.ts.
@@ -88,6 +90,9 @@ jobs:
       actions: read
     outputs:
       targets: ${{ steps.diff.outputs.targets }}
+      rust_targets: ${{ steps.diff.outputs.rust_targets }}
+      js_targets: ${{ steps.diff.outputs.js_targets }}
+      story: ${{ steps.diff.outputs.story }}
       clip: ${{ steps.diff.outputs.clip }}
       e2e: ${{ steps.diff.outputs.e2e }}
       verify: ${{ steps.diff.outputs.verify }}
@@ -105,7 +110,7 @@ jobs:
           BEFORE: ${{ github.event.before }}
           FORCED: ${{ github.event.forced }}
           SINCE_GREEN: ${{ inputs.since_green }}
-          SCOPED_JOBS: linux windows linux-clip windows-e2e
+          SCOPED_JOBS: linux linux-rust linux-js linux-story linux-story-sweep linux-offline windows linux-clip windows-e2e
           CI_SCOPE: ${{ vars.CI_SCOPE }}
         run: |
           targets=check clip=true e2e=true verify=true only_verify=false scoped=false
@@ -126,24 +131,135 @@ jobs:
           fi
           [ "$CI_SCOPE" = changed ] || targets=check
           [ "$only_verify" = false ] || targets=""
+          rust_targets="" js_targets="" story=false
+          if [ "$targets" = check ]; then
+            rust_targets="check-engine check-render"
+            js_targets="check-fixtures check-score check-cli check-link check-scripts"
+            story=true
+          elif [ -n "$targets" ]; then
+            for t in $targets; do
+              case "$t" in
+                check-engine|check-render) rust_targets="$rust_targets $t" ;;
+                check-story) story=true ;;
+                *) js_targets="$js_targets $t" ;;
+              esac
+            done
+            rust_targets=${rust_targets# }
+            js_targets=${js_targets# }
+          fi
           echo "targets=$targets" >> "$GITHUB_OUTPUT"
+          echo "rust_targets=$rust_targets" >> "$GITHUB_OUTPUT"
+          echo "js_targets=$js_targets" >> "$GITHUB_OUTPUT"
+          echo "story=$story" >> "$GITHUB_OUTPUT"
           echo "clip=$clip" >> "$GITHUB_OUTPUT"
           echo "e2e=$e2e" >> "$GITHUB_OUTPUT"
           echo "verify=$verify" >> "$GITHUB_OUTPUT"
           printf 'linux runs: make %s\n\nclip jobs run: %s\n\nwindows-e2e runs: %s\n\nmac runs make check-verify: %s\n' "${targets:-(nothing)}" "$clip" "$e2e" "$verify" | tee -a "$GITHUB_STEP_SUMMARY"
 
-  linux:
+  linux-rust:
     needs: scope
-    if: needs.scope.outputs.targets != ''
+    if: needs.scope.outputs.rust_targets != ''
     runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '["ubuntu-latest"]') }}
-    # The full check takes about 20 min on a dedicated runner and over 45 min on GitHub's free ubuntu-latest.
-    timeout-minutes: 90
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
       - name: Rust
         run: |
           sh scripts/ci-rust.sh "$RUST_VERSION"
-          echo "CARGO_TARGET=$HOME/.cache/agent-wrapped/target-ci-linux" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET=$HOME/.cache/agent-wrapped/target-ci-linux-rust" >> "$GITHUB_ENV"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.cache/agent-wrapped/target-ci-linux-rust
+          key: linux-rust-${{ env.RUST_VERSION }}-${{ hashFiles('engine/Cargo.lock', 'render-native/Cargo.lock') }}
+          restore-keys: linux-rust-${{ env.RUST_VERSION }}-
+      - name: make ${{ needs.scope.outputs.rust_targets }}, synthetic data only
+        run: make ${{ needs.scope.outputs.rust_targets }}
+
+  linux-js:
+    needs: scope
+    if: needs.scope.outputs.js_targets != ''
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '["ubuntu-latest"]') }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - uses: actions/cache@v6
+        with:
+          path: ~/.bun/install/cache
+          key: linux-bun-${{ hashFiles('fixtures/bun.lock', 'story/bun.lock') }}
+          restore-keys: linux-bun-
+      - name: ffmpeg, for share-link and cli still tests
+        run: command -v ffmpeg || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg; }
+      - name: make ${{ needs.scope.outputs.js_targets }}, synthetic data only
+        run: make ${{ needs.scope.outputs.js_targets }}
+
+  linux-story:
+    needs: scope
+    if: needs.scope.outputs.story == 'true'
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '["ubuntu-latest"]') }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - uses: actions/cache@v6
+        with:
+          path: ~/.bun/install/cache
+          key: linux-bun-${{ hashFiles('story/bun.lock') }}
+          restore-keys: linux-bun-
+      - name: make check-story-rest, synthetic data only
+        run: make check-story-rest
+
+  linux-story-sweep:
+    needs: scope
+    if: needs.scope.outputs.story == 'true'
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '["ubuntu-latest"]') }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - uses: actions/cache@v6
+        with:
+          path: ~/.bun/install/cache
+          key: linux-bun-${{ hashFiles('story/bun.lock') }}
+          restore-keys: linux-bun-
+      - name: Story frame sweep shard ${{ matrix.shard }}/4, synthetic data only
+        run: STORY_SHARD=${{ matrix.shard }}/4 make check-story-sweep
+
+  linux-offline:
+    needs: scope
+    if: needs.scope.outputs.targets != ''
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '["ubuntu-latest"]') }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - name: Rust
+        run: sh scripts/ci-rust.sh "$RUST_VERSION"
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: ${{ env.BUN_VERSION }}
@@ -156,32 +272,71 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-            ~/.cache/agent-wrapped/target-ci-linux
             ~/.cache/agent-wrapped/target-cli
-          key: linux-rust-${{ env.RUST_VERSION }}-${{ hashFiles('engine/Cargo.lock', 'render-native/Cargo.lock') }}
-          restore-keys: linux-rust-${{ env.RUST_VERSION }}-
+          key: linux-cli-rust-${{ env.RUST_VERSION }}-${{ hashFiles('engine/Cargo.lock', 'render-native/Cargo.lock') }}
+          restore-keys: linux-cli-rust-${{ env.RUST_VERSION }}-
       - uses: actions/cache@v6
         with:
           path: ~/.bun/install/cache
           key: linux-bun-${{ hashFiles('story/bun.lock') }}
           restore-keys: linux-bun-
-      - name: ffmpeg, for share-link's synthetic clip
-        run: command -v ffmpeg || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg; }
-      - name: make ${{ needs.scope.outputs.targets }}, synthetic data only
-        run: make ${{ needs.scope.outputs.targets }}
-      # Into a folder of the job's own with --target, which pip exempts from PEP 668's
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/agent-wrapped/zigbuild-0.17.1-0.24.1
+          key: linux-zigbuild-${{ runner.arch }}-0.17.1-0.24.1
+      - name: Build story page for the offline package
+        working-directory: story
+        run: bun install --frozen-lockfile && bun run build
+      # Into a folder of its own with --target, which pip exempts from PEP 668's
       # externally-managed check: a self-hosted Ubuntu runner may refuse a system-wide
       # install and lack the venv module; GitHub's image allows both. cargo-zigbuild fails to find
       # `python3 -m ziglang` there and falls back to the zig binary on PATH.
       - name: zig and cargo-zigbuild, for cli/scripts/build.sh
         run: |
-          dir="$RUNNER_TEMP/zigbuild"
-          python3 -m pip install --quiet --target "$dir" ziglang==0.17.1 cargo-zigbuild==0.24.1
+          dir="$HOME/.cache/agent-wrapped/zigbuild-0.17.1-0.24.1"
+          if [ ! -x "$dir/bin/cargo-zigbuild" ] || [ ! -x "$dir/ziglang/zig" ]; then
+            rm -rf "$dir"
+            python3 -m pip install --quiet --target "$dir" ziglang==0.17.1 cargo-zigbuild==0.24.1
+          fi
           printf '%s\n' "$dir/bin" "$dir/ziglang" >> "$GITHUB_PATH"
           "$dir/ziglang/zig" version
           "$dir/bin/cargo-zigbuild" --version
       - name: The command with no network
         run: make offline-linux
+
+  linux:
+    needs: [scope, linux-rust, linux-js, linux-story, linux-story-sweep, linux-offline]
+    if: ${{ !cancelled() && needs.scope.outputs.targets != '' }}
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '["ubuntu-latest"]') }}
+    timeout-minutes: 5
+    steps:
+      - name: Gate on Linux checks
+        env:
+          SCOPE: ${{ needs.scope.result }}
+          NEED_RUST: ${{ needs.scope.outputs.rust_targets != '' }}
+          NEED_JS: ${{ needs.scope.outputs.js_targets != '' }}
+          NEED_STORY: ${{ needs.scope.outputs.story == 'true' }}
+          RUST: ${{ needs.linux-rust.result }}
+          JS: ${{ needs.linux-js.result }}
+          STORY: ${{ needs.linux-story.result }}
+          SWEEP: ${{ needs.linux-story-sweep.result }}
+          OFFLINE: ${{ needs.linux-offline.result }}
+        run: |
+          echo "scope=$SCOPE rust=$RUST(need=$NEED_RUST) js=$JS(need=$NEED_JS) story=$STORY(need=$NEED_STORY) sweep=$SWEEP(need=$NEED_STORY) offline=$OFFLINE(need=true)"
+          [ "$SCOPE" = success ] || exit 1
+          check_job() {
+            name=$1; need=$2; res=$3
+            if [ "$need" = true ]; then
+              [ "$res" = success ] || { echo "::error::$name was required by scope but ended $res"; exit 1; }
+            else
+              [ "$res" = skipped ] || { echo "::error::$name was not required by scope but ended $res"; exit 1; }
+            fi
+          }
+          check_job linux-rust "$NEED_RUST" "$RUST"
+          check_job linux-js "$NEED_JS" "$JS"
+          check_job linux-story "$NEED_STORY" "$STORY"
+          check_job linux-story-sweep "$NEED_STORY" "$SWEEP"
+          check_job linux-offline true "$OFFLINE"
 
   windows:
     needs: scope
@@ -285,6 +440,11 @@ jobs:
             ~/.cache/agent-wrapped/target-cli
           key: windows-e2e-rust-${{ env.RUST_VERSION }}-${{ hashFiles('engine/Cargo.lock', 'render-native/Cargo.lock') }}
           restore-keys: windows-e2e-rust-${{ env.RUST_VERSION }}-
+      - uses: actions/cache@v6
+        with:
+          path: ~/.bun/install/cache
+          key: windows-e2e-bun-${{ hashFiles('story/bun.lock', 'cli/scripts/measure/bun.lock') }}
+          restore-keys: windows-e2e-bun-
       - name: The story page
         working-directory: story
         run: bun install --frozen-lockfile && bun run build
@@ -353,10 +513,17 @@ jobs:
       - name: Build wywo-render
         working-directory: render-native
         run: CARGO_TARGET_DIR="$HOME/.cache/agent-wrapped/target-ci-linux-clip" cargo build --release --locked
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/agent-wrapped/openh264
+          key: linux-openh264-${{ env.OPENH264_SHA256 }}
       - name: Cisco's OpenH264 for linux-x64
         run: |
-          so="$RUNNER_TEMP/libopenh264-2.7.0-linux64.8.so"
-          curl -fsSL --retry 3 "$OPENH264_URL" | bunzip2 -c > "$so"
+          so="$HOME/.cache/agent-wrapped/openh264/libopenh264-2.7.0-linux64.8.so"
+          if ! echo "$OPENH264_SHA256  $so" | sha256sum -c - >/dev/null 2>&1; then
+            mkdir -p "$(dirname "$so")"
+            curl -fsSL --retry 3 "$OPENH264_URL" | bunzip2 -c > "$so"
+          fi
           echo "$OPENH264_SHA256  $so" | sha256sum -c -
           echo "OPENH264_SO=$so" >> "$GITHUB_ENV"
       - name: Cards and both clips through OpenH264, with MP3 sound

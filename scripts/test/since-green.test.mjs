@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
@@ -117,7 +117,25 @@ test('a run cancelled while pending is covered by the next: scoped from the last
 test('the jobs scope skipped keep a run green; a skipped mac or a scope from before this rule does not', async () => {
   const commits = history(['engine/a.rs'], ['score/b.ts'], ['cli/c.js'], ['look/d.json']);
   const runs = [
-    run(20, commits[0].sha, { ...allPass, linux: 'skipped', windows: 'skipped', 'linux-clip': 'skipped' }, { event: 'workflow_dispatch' }),
+    run(
+      20,
+      commits[0].sha,
+      {
+        ...allPass,
+        linux: 'skipped',
+        'linux-rust': 'skipped',
+        'linux-js': 'skipped',
+        'linux-story': 'skipped',
+        'linux-story-sweep (1)': 'skipped',
+        'linux-story-sweep (2)': 'skipped',
+        'linux-story-sweep (3)': 'skipped',
+        'linux-story-sweep (4)': 'skipped',
+        'linux-offline': 'skipped',
+        windows: 'skipped',
+        'linux-clip': 'skipped',
+      },
+      { event: 'workflow_dispatch' },
+    ),
     run(21, commits[1].sha, { ...allPass, mac: 'skipped' }),
     run(22, commits[2].sha, allPass, { scopeStep: 'Run targets=check clip=true' }),
   ];
@@ -164,4 +182,74 @@ test('300 or more changed paths, more than the compare lists: everything', async
   assert.equal(code, 1);
   assert.deepEqual(paths, []);
   assert.match(stderr, /lists 300 files/);
+});
+
+test('the linux gate fails on any unexpected skip or failure and passes only when required children succeed', () => {
+  const parts = workflow.split('\njobs:\n')[1].split(/^  ([a-z][a-z-]+):\n/m);
+  const blocks = {};
+  for (let i = 1; i < parts.length; i += 2) blocks[parts[i]] = parts[i + 1];
+
+  const evalAtom = (atom, out) => {
+    const m = /^needs\.scope\.outputs\.(\w+) ([!=]=) '([^']*)'$/.exec(atom);
+    assert.ok(m, `unexpected workflow condition atom: ${atom}`);
+    const actual = out[m[1]] ?? '';
+    return m[2] === '==' ? actual === m[3] : actual !== m[3];
+  };
+  const evalJobIf = (job, out, cancelled = false) => {
+    const m = /^    if: (.*)$/m.exec(blocks[job]);
+    assert.ok(m, `missing if: on ${job}`);
+    const expr = m[1].replace(/^\$\{\{\s*/, '').replace(/\s*\}\}$/, '');
+    return expr.split(' && ').every((atom) => (atom === '!cancelled()' ? !cancelled : evalAtom(atom, out)));
+  };
+  const wiredGateEnv = (out, results) => {
+    const env = {};
+    for (const m of blocks.linux.matchAll(/^          ([A-Z_]+): \$\{\{ (.*) \}\}$/gm)) {
+      const res = /^needs\.([a-z-]+)\.result$/.exec(m[2]);
+      env[m[1]] = res ? results[res[1]] : String(evalAtom(m[2], out));
+    }
+    return env;
+  };
+
+  const stepMatch = /- name: Gate on Linux checks[\s\S]*?run: \|\n((?: {10}[^\n]*\n)+)/.exec(blocks.linux);
+  assert.ok(stepMatch, 'found Gate on Linux checks run script');
+  const script = stepMatch[1].replace(/^ {10}/gm, '');
+  const runGate = (env) =>
+    spawnSync('bash', ['-e', '-o', 'pipefail', '-c', script], {
+      env: { PATH: process.env.PATH, ...env },
+      encoding: 'utf8',
+    });
+
+  const children = {
+    RUST: 'linux-rust',
+    JS: 'linux-js',
+    STORY: 'linux-story',
+    SWEEP: 'linux-story-sweep',
+    OFFLINE: 'linux-offline',
+  };
+  const scenarios = [
+    ['full', { targets: 'check', rust_targets: 'check-engine check-render', js_targets: 'check-fixtures check-score check-cli check-link check-scripts', story: 'true' }],
+    ['engine-only', { targets: 'check-engine', rust_targets: 'check-engine', js_targets: '', story: 'false' }],
+    ['cli-only', { targets: 'check-cli', rust_targets: '', js_targets: 'check-cli', story: 'false' }],
+    ['story-only', { targets: 'check-story', rust_targets: '', js_targets: '', story: 'true' }],
+    ['verify-only', { targets: '', rust_targets: '', js_targets: '', story: 'false' }],
+  ];
+  for (const [label, out] of scenarios) {
+    const scheduled = evalJobIf('linux', out);
+    assert.equal(scheduled, out.targets !== '', `${label}: linux if: matches nonempty targets`);
+    assert.equal(evalJobIf('linux', out, true), false, `${label}: linux does not run when cancelled`);
+    const childResults = Object.fromEntries(Object.entries(children).map(([k, job]) => [k, evalJobIf(job, out) ? 'success' : 'skipped']));
+    if (!scheduled) {
+      assert.ok(Object.values(childResults).every((r) => r === 'skipped'), `${label}: no child runs when linux is skipped`);
+      continue;
+    }
+    const needsResults = { scope: 'success', ...Object.fromEntries(Object.entries(children).map(([k, job]) => [job, childResults[k]])) };
+    const baseEnv = wiredGateEnv(out, needsResults);
+    assert.equal(runGate(baseEnv).status, 0, `${label}: expected child results pass`);
+    for (const key of ['SCOPE', ...Object.keys(children)]) {
+      for (const bad of ['success', 'skipped', 'failure', 'cancelled']) {
+        if (bad === baseEnv[key]) continue;
+        assert.notEqual(runGate({ ...baseEnv, [key]: bad }).status, 0, `${label}: ${key}=${bad} must fail`);
+      }
+    }
+  }
 });

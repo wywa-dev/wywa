@@ -40,9 +40,9 @@ export interface Drawn {
  */
 export const audit: { on: boolean; draws: Drawn[]; wraps: { whole: string; lines: string[] }[] } = { on: false, draws: [], wraps: [] };
 
-function record(ctx: Ctx, str: string, left: number, width: number, y: number, size: number, a: number) {
+function record(ctx: Ctx, str: string, left: number, width: number, y: number, size: number, a: number, metrics?: TextMetrics) {
   if (!audit.on) return;
-  const m = ctx.measureText(str);
+  const m = metrics ?? ctx.measureText(str);
   audit.draws.push({ s: str, x0: left, x1: left + width, y0: y - size * 0.78, y1: y + size * 0.22, a, ink: [y - m.actualBoundingBoxAscent, y + m.actualBoundingBoxDescent] });
 }
 
@@ -65,9 +65,10 @@ export function text(ctx: Ctx, str: string, x: number, y: number, s: TextStyle):
   ctx.fillText(str, x, y + (s.rise ?? 0) * (1 - a));
   if (s.literal && rendering !== undefined) c.textRendering = rendering;
   if (audit.on) {
-    const w = ctx.measureText(str).width;
+    const m = ctx.measureText(str);
+    const w = m.width;
     const al = s.align ?? "center";
-    record(ctx, str, al === "center" ? x - w / 2 : al === "right" || al === "end" ? x - w : x, w, y, s.size, a);
+    record(ctx, str, al === "center" ? x - w / 2 : al === "right" || al === "end" ? x - w : x, w, y, s.size, a, m);
   }
   applyTracking(ctx, 0, s.size);
 }

@@ -56,6 +56,8 @@ export interface Story extends Told {
   readonly markSignature: string;
   readonly markFrom: string;
   renderAt(ms: number): void;
+  /** Runs only the beat's text layout into `audit` at `ms`, without rendering WebGL: for text-only checks. */
+  auditTextAt(ms: number): void;
   /** The exposure and bloom the frame at `ms` is drawn with: for the checks, which hold each scene to one bloom peak. */
   lightAt(ms: number): Light;
   /** Lets go of the GL context for good, as when the stage changes shape and a new story takes the canvas's place. */
@@ -305,25 +307,54 @@ export async function createStory(canvas: HTMLCanvasElement, recap: Recap, optio
   const nData = d.nWarm + d.nCool;
   const { size: sizeBoost, alpha: alphaBoost } = sparseBoost(nData);
   let opts: Required<StoryOptions> = { hidePersonal: !!options.hidePersonal, reducedMotion: !!options.reducedMotion };
-  const told = tellerOf(plan, document.createElement("canvas").getContext("2d")!, () => opts, timeline, drawn);
+  const textCtx = document.createElement("canvas").getContext("2d")!;
+  const told = tellerOf(plan, textCtx, () => opts, timeline, drawn);
+  let lastBadPoints = 0;
 
   function pack(buf: Buf, t: number): number {
-    for (let i = 0; i < n; i++) {
-      const k = i * FLOATS_PER_POINT;
-      const a = Math.max(0, buf.a[i]) * alphaBoost;
-      packed[k] = buf.x[i];
-      packed[k + 1] = buf.y[i];
-      packed[k + 2] = buf.s[i] * sizeBoost;
-      packed[k + 3] = buf.r[i] * a;
-      packed[k + 4] = buf.g[i] * a;
-      packed[k + 5] = buf.b[i] * a;
-    }
     const [minX, minY, maxX, maxY] = renderer.viewportBounds;
+    let count = 0;
+    let bad = 0;
+    const bx = buf.x;
+    const by = buf.y;
+    const bs = buf.s;
+    const ba = buf.a;
+    const br = buf.r;
+    const bg = buf.g;
+    const bb = buf.b;
+    for (let i = 0; i < n; i++) {
+      // Check finiteness at packed Float32 precision, matching the Float32Array upload buffer.
+      const x = Math.fround(bx[i]);
+      const y = Math.fround(by[i]);
+      const s = Math.fround(bs[i] * sizeBoost);
+      const a = Math.max(0, ba[i]) * alphaBoost;
+      const cr = Math.fround(br[i] * a);
+      const cg = Math.fround(bg[i] * a);
+      const cb = Math.fround(bb[i] * a);
+      if (!Number.isFinite(x + y + s + cr + cg + cb)) {
+        if (!Number.isFinite(x)) bad++;
+        if (!Number.isFinite(y)) bad++;
+        if (!Number.isFinite(s)) bad++;
+        if (!Number.isFinite(cr)) bad++;
+        if (!Number.isFinite(cg)) bad++;
+        if (!Number.isFinite(cb)) bad++;
+      }
+      if (cr === 0 && cg === 0 && cb === 0) continue;
+      const k = count++ * FLOATS_PER_POINT;
+      packed[k] = x;
+      packed[k + 1] = y;
+      packed[k + 2] = s;
+      packed[k + 3] = cr;
+      packed[k + 4] = cg;
+      packed[k + 5] = cb;
+    }
     const mx = -minX;
     const my = -minY;
     const pad = 16;
-    if (mx < pad + 2 && my < pad + 2) return n;
-    let count = n;
+    if (mx < pad + 2 && my < pad + 2) {
+      lastBadPoints = bad;
+      return count;
+    }
     const rm = opts.reducedMotion;
     for (let i = 0; i < MARGIN_DUST; i++) {
       const m = marginStars[i];
@@ -338,14 +369,30 @@ export async function createStory(canvas: HTMLCanvasElement, recap: Recap, optio
       }
       const dx = rm ? 0 : 12 * Math.sin(0.00019 * t + m.p0);
       const dy = rm ? 0 : 8 * Math.cos(0.00024 * t + m.p1);
+      const px = Math.fround(x + dx);
+      const py = Math.fround(y + dy);
+      const ps = Math.fround(m.size);
+      const pr = Math.fround(DUST[0] * m.alpha);
+      const pg = Math.fround(DUST[1] * m.alpha);
+      const pb = Math.fround(DUST[2] * m.alpha);
+      if (!Number.isFinite(px + py + ps + pr + pg + pb)) {
+        if (!Number.isFinite(px)) bad++;
+        if (!Number.isFinite(py)) bad++;
+        if (!Number.isFinite(ps)) bad++;
+        if (!Number.isFinite(pr)) bad++;
+        if (!Number.isFinite(pg)) bad++;
+        if (!Number.isFinite(pb)) bad++;
+      }
+      if (pr === 0 && pg === 0 && pb === 0) continue;
       const k = count++ * FLOATS_PER_POINT;
-      packed[k] = x + dx;
-      packed[k + 1] = y + dy;
-      packed[k + 2] = m.size;
-      packed[k + 3] = DUST[0] * m.alpha;
-      packed[k + 4] = DUST[1] * m.alpha;
-      packed[k + 5] = DUST[2] * m.alpha;
+      packed[k] = px;
+      packed[k + 1] = py;
+      packed[k + 2] = ps;
+      packed[k + 3] = pr;
+      packed[k + 4] = pg;
+      packed[k + 5] = pb;
     }
+    lastBadPoints = bad;
     return count;
   }
 
@@ -364,17 +411,22 @@ export async function createStory(canvas: HTMLCanvasElement, recap: Recap, optio
     return light;
   }
 
-  function renderAt(ms: number): void {
+  function beatFrame(ms: number) {
     const t = clamp(Number.isFinite(ms) ? ms : 0, 0, duration);
     const bi = beatAt(t);
     const cur = timeline[bi];
     const local = t - cur.start;
-    plan[bi].beat.fill(local, frame, opts.reducedMotion);
-    const total = pack(frame, t);
-    const light = lightAt(t);
     const last = bi === timeline.length - 1;
     const tf = plan[bi].beat.textFadeMs ?? TEXT_FADE;
     const fade = last ? 1 : 1 - ramp(local, cur.end - cur.start - tf, tf, easeInOutSine);
+    return { t, bi, local, fade };
+  }
+
+  function renderAt(ms: number): void {
+    const { t, bi, local, fade } = beatFrame(ms);
+    plan[bi].beat.fill(local, frame, opts.reducedMotion);
+    const total = pack(frame, t);
+    const light = lightAt(t);
     renderer.ensure();
     const [tw, th] = renderer.textSize;
     if (tw !== layer.canvas.width || th !== layer.canvas.height) layer.resize(tw, th);
@@ -383,6 +435,15 @@ export async function createStory(canvas: HTMLCanvasElement, recap: Recap, optio
     const rows = layer.draw((ctx) => plan[bi].beat.text(envOf(bi, ctx, opts), local, fade));
     renderer.uploadText(layer.canvas, rows);
     renderer.draw(packed, total, light);
+  }
+
+  function auditTextAt(ms: number): void {
+    const { bi, local, fade } = beatFrame(ms);
+    audit.draws.length = 0;
+    audit.wraps.length = 0;
+    textCtx.save();
+    plan[bi].beat.text(envOf(bi, textCtx, opts), local, fade);
+    textCtx.restore();
   }
 
   /**
@@ -482,6 +543,7 @@ export async function createStory(canvas: HTMLCanvasElement, recap: Recap, optio
     markSignature: c.fig.signature,
     markFrom: c.fig.from,
     renderAt,
+    auditTextAt,
     lightAt,
     resize(w, h) {
       renderer.resize(w, h);
@@ -508,11 +570,7 @@ export async function createStory(canvas: HTMLCanvasElement, recap: Recap, optio
     readPixels: () => renderer.readPixels(),
     bandsUploaded: () => layer.lastUploaded,
     marksDrawn: () => [...layer.lastMarks],
-    badPoints() {
-      let bad = 0;
-      for (let k = 0; k < packed.length; k++) if (!Number.isFinite(packed[k])) bad++;
-      return bad;
-    },
+    badPoints: () => lastBadPoints,
     setOptions(o) {
       opts = { hidePersonal: o.hidePersonal ?? opts.hidePersonal, reducedMotion: o.reducedMotion ?? opts.reducedMotion };
     },

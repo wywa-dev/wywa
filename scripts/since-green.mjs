@@ -51,11 +51,15 @@ function everything(reason) {
   process.exit(1);
 }
 
+function isScoped(name) {
+  return scoped.some((s) => name === s || name.startsWith(`${s} (`));
+}
+
 function gaps(jobs) {
   const found = [];
   for (const job of jobs) {
     if (job.conclusion === 'success') continue;
-    if (job.conclusion === 'skipped' && scoped.includes(job.name)) continue;
+    if (job.conclusion === 'skipped' && isScoped(job.name)) continue;
     found.push(`${job.name} was ${job.conclusion || job.status}`);
   }
   const marked = jobs.some((job) => (job.steps || []).some((s) => s.name === STEP && s.conclusion === 'success'));

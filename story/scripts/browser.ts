@@ -20,23 +20,28 @@ export async function launch(headed = false): Promise<Browser> {
  */
 export async function openStory(browser: Browser, query = "paused=1", recap?: unknown, viewport = { width: 720, height: 1280 }, deviceScaleFactor = 1, globals: Record<string, unknown> = {}): Promise<Page & { netLog: string[]; errLog: string[] }> {
   const page = (await browser.newPage({ viewport, deviceScaleFactor })) as Page & { netLog: string[]; errLog: string[] };
-  page.netLog = [];
-  page.errLog = [];
-  await page.addInitScript(recordWebGL);
-  if (recap) await page.addInitScript((r) => ((window as any).__recap = r), recap);
-  if (Object.keys(globals).length) await page.addInitScript((g) => Object.assign(window, g), globals);
-  page.on("pageerror", (e) => page.errLog.push(e.message));
-  page.on("console", (m) => m.type() === "error" && page.errLog.push(m.text()));
-  page.on("request", (r) => {
-    const u = r.url();
-    if (!u.startsWith("file:") && !u.startsWith("data:") && !u.startsWith("blob:")) page.netLog.push(u);
-  });
-  const q = new URLSearchParams(query);
-  if (!q.has("frame")) q.set("frame", "portrait");
-  else if (!q.get("frame")) q.delete("frame");
-  await page.goto(`file://${DIST}?${q}`);
-  await page.waitForFunction(() => typeof (window as any).story?.renderAt === "function", null, { timeout: 30000 });
-  return page;
+  try {
+    page.netLog = [];
+    page.errLog = [];
+    await page.addInitScript(recordWebGL);
+    if (recap) await page.addInitScript((r) => ((window as any).__recap = r), recap);
+    if (Object.keys(globals).length) await page.addInitScript((g) => Object.assign(window, g), globals);
+    page.on("pageerror", (e) => page.errLog.push(e.message));
+    page.on("console", (m) => m.type() === "error" && page.errLog.push(m.text()));
+    page.on("request", (r) => {
+      const u = r.url();
+      if (!u.startsWith("file:") && !u.startsWith("data:") && !u.startsWith("blob:")) page.netLog.push(u);
+    });
+    const q = new URLSearchParams(query);
+    if (!q.has("frame")) q.set("frame", "portrait");
+    else if (!q.get("frame")) q.delete("frame");
+    await page.goto(`file://${DIST}?${q}`);
+    await page.waitForFunction(() => typeof (window as any).story?.renderAt === "function", null, { timeout: 30000 });
+    return page;
+  } catch (err) {
+    await page.close().catch(() => {});
+    throw err;
+  }
 }
 
 /** The page side of openStory's WebGL log; runs before any of the page's scripts. */

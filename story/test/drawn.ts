@@ -32,11 +32,8 @@ export function said(beat: Beat, t: number, rm: boolean): string[] {
   return out;
 }
 
-/** What one beat of the story draws at `t` ms into it: each string, its alpha, its baseline and its box. */
-export function drawn(recap: unknown, id: string, t: number, o: { shape?: Shape; note?: string; tagline?: string; voices?: SampledVoices; rm?: boolean } = {}) {
-  const planned = planStory(contextOf(recap as never), o.shape ?? "portrait").find((b) => b.id === id);
-  if (!planned) throw new Error(`The story plays no ${id} beat for this recap.`);
-  const beat = planned.beat;
+/** What one planned beat draws at `t` ms into it: each string, its alpha, its baseline and its box. */
+export function drawnBeat(beat: Beat, t: number, o: { note?: string; tagline?: string; voices?: SampledVoices; rm?: boolean } = {}) {
   audit.on = true;
   audit.draws.length = 0;
   audit.wraps.length = 0;
@@ -44,4 +41,11 @@ export function drawn(recap: unknown, id: string, t: number, o: { shape?: Shape;
   const out = audit.draws.map((x) => ({ s: x.s, a: x.a, y: x.y0 + (x.y1 - x.y0) * 0.78, x0: x.x0, x1: x.x1, y0: x.y0, y1: x.y1 }));
   audit.on = false;
   return out;
+}
+
+/** What one beat of the story draws at `t` ms into it: each string, its alpha, its baseline and its box. */
+export function drawn(recap: unknown, id: string, t: number, o: { shape?: Shape; note?: string; tagline?: string; voices?: SampledVoices; rm?: boolean } = {}) {
+  const planned = planStory(contextOf(recap as never), o.shape ?? "portrait").find((b) => b.id === id);
+  if (!planned) throw new Error(`The story plays no ${id} beat for this recap.`);
+  return drawnBeat(planned.beat, t, o);
 }
