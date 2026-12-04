@@ -22,6 +22,22 @@
       "FONT_WOFF2": {
         "line": "^export const FONT_WOFF2 = Uint8Array\\.from\\(atob\\(\"(?<base64>[^\"]*)\"\\), \\(c\\) => c\\.charCodeAt\\(0\\)\\);$",
         "file": "look/fonts/jost-latin-wght.woff2"
+      },
+      "ICONS.favicon.ico": {
+        "line": "^  \"favicon\\.ico\": \\{ type: \"image/x-icon\", length: \\d+, base64: \"(?<base64>[^\"]*)\" \\},$",
+        "file": "share-link/icons/favicon.ico"
+      },
+      "ICONS.favicon-32.png": {
+        "line": "^  \"favicon-32\\.png\": \\{ type: \"image/png\", length: \\d+, base64: \"(?<base64>[^\"]*)\" \\},$",
+        "file": "share-link/icons/favicon-32.png"
+      },
+      "ICONS.favicon-16.png": {
+        "line": "^  \"favicon-16\\.png\": \\{ type: \"image/png\", length: \\d+, base64: \"(?<base64>[^\"]*)\" \\},$",
+        "file": "share-link/icons/favicon-16.png"
+      },
+      "ICONS.apple-touch-icon.png": {
+        "line": "^  \"apple-touch-icon\\.png\": \\{ type: \"image/png\", length: \\d+, base64: \"(?<base64>[^\"]*)\" \\},$",
+        "file": "share-link/icons/apple-touch-icon.png"
       }
     }
   }

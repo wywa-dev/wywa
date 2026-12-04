@@ -5,8 +5,8 @@
 import { checkSlot, checkStill } from "../shared/media.mjs";
 import { FILE_SLOTS, validateShare } from "../shared/safe-json.mjs";
 import { DEFAULT_RULES, memoryLimiter } from "./limiter.mjs";
-import { FONT_FILE, FONT_WOFF2 } from "./look.gen.mjs";
-import { FAVICON_SVG, renderHome, renderMissing, renderPage, ROBOTS_TXT } from "./page.mjs";
+import { FONT_FILE, FONT_WOFF2, ICONS } from "./look.gen.mjs";
+import { renderHome, renderMissing, renderPage, ROBOTS_TXT } from "./page.mjs";
 import { publicRecord } from "./record.mjs";
 import { bearer, isId, isSecret, newId, newSecret, randomToken, sameHex, sha256Hex } from "./tokens.mjs";
 
@@ -16,6 +16,16 @@ const MAX_CREATE_BYTES = 8 * 1024;
 const DAY_MS = 86_400_000;
 const HOME_MAX_AGE = 300;
 const BASE_HEADERS = { "x-content-type-options": "nosniff", "referrer-policy": "no-referrer" };
+const ICON_CACHE = "public, max-age=86400";
+const decodedIcons = new Map();
+const iconBytes = (name) => {
+  let bytes = decodedIcons.get(name);
+  if (!bytes) {
+    bytes = Uint8Array.from(atob(ICONS[name].base64), (c) => c.charCodeAt(0));
+    decodedIcons.set(name, bytes);
+  }
+  return bytes;
+};
 
 const metaKey = (id) => `links/${id}/meta.json`;
 const fileKey = (id, slot) => `links/${id}/${slot}.${FILE_SLOTS[slot].ext}`;
@@ -327,9 +337,14 @@ export function createHandler(options) {
         return new Response(headOnly ? null : ROBOTS_TXT, { headers: { ...BASE_HEADERS, "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=86400" } });
       }
       if (parts.length === 1 && parts[0] === "favicon.svg") {
-        return new Response(headOnly ? null : FAVICON_SVG, { headers: { ...BASE_HEADERS, "content-type": "image/svg+xml", "cache-control": "public, max-age=86400" } });
+        return new Response(null, { status: 301, headers: { ...BASE_HEADERS, location: "/favicon-32.png", "cache-control": ICON_CACHE } });
       }
-      if (parts.length === 1 && parts[0] === "favicon.ico") return new Response(null, { status: 404, headers: { ...BASE_HEADERS, "cache-control": "no-store" } });
+      if (parts.length === 1 && Object.hasOwn(ICONS, parts[0])) {
+        const icon = ICONS[parts[0]];
+        return new Response(headOnly ? null : iconBytes(parts[0]), {
+          headers: { ...BASE_HEADERS, "content-type": icon.type, "cache-control": ICON_CACHE, "content-length": String(icon.length) },
+        });
+      }
       if (parts.length === 2 && parts[0] === "a" && parts[1] === FONT_FILE) {
         return new Response(headOnly ? null : FONT_WOFF2, {
           headers: { ...BASE_HEADERS, "content-type": "font/woff2", "cache-control": "public, max-age=31536000, immutable", "content-length": String(FONT_WOFF2.length) },

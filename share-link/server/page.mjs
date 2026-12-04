@@ -12,7 +12,12 @@ import { FILE_SLOTS } from "../shared/safe-json.mjs";
 
 export const ROBOTS_TXT = "User-agent: *\nAllow: /\n";
 
-export const FAVICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><radialGradient id="g"><stop offset="0" stop-color="${LOOK.points.warm.from}"/><stop offset=".22" stop-color="${LOOK.points.warm.to}" stop-opacity=".85"/><stop offset=".55" stop-color="${LOOK.points.warm.to}" stop-opacity=".18"/><stop offset="1" stop-color="${LOOK.points.warm.to}" stop-opacity="0"/></radialGradient></defs><rect width="64" height="64" rx="14" fill="${LOOK.color.bg}"/><circle cx="32" cy="32" r="27" fill="url(#g)"/></svg>`;
+export const FAVICON_LINKS = [
+  `<link rel="icon" href="/favicon.ico" sizes="48x48">`,
+  `<link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32">`,
+  `<link rel="icon" href="/favicon-16.png" type="image/png" sizes="16x16">`,
+  `<link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180">`,
+].join("");
 
 export const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const C = LOOK.color;
@@ -216,7 +221,7 @@ function head({ title, description, canonical, image, imageAlt }) {
     `<meta name="robots" content="noindex">`,
     `<meta name="theme-color" content="${C.bg}">`,
     `<meta name="referrer" content="no-referrer">`,
-    `<link rel="icon" href="/favicon.svg" type="image/svg+xml">`,
+    FAVICON_LINKS,
     `<link rel="preload" href="/a/${FONT_FILE}" as="font" type="font/woff2" crossorigin>`,
   ];
   if (canonical) {

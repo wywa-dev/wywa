@@ -5,7 +5,7 @@ import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync 
 import { join } from "node:path";
 import { test } from "node:test";
 import { ARCHETYPE_NAMES, stat } from "../server/copy.mjs";
-import { renderHome } from "../server/page.mjs";
+import { FAVICON_LINKS, renderHome } from "../server/page.mjs";
 import { publicRecord } from "../server/record.mjs";
 import { GITHUB_URL } from "../server/home.mjs";
 import { LOOK } from "../server/look.gen.mjs";
@@ -176,11 +176,58 @@ for (const direct of [false, true]) {
   });
 }
 
-test("a missing favicon is not cacheable", async () => {
+test("the favicon routes serve the project icons, cacheable, and every page links to them", async () => {
   await withServer({}, async (server) => {
-    const missing = await fetch(`${server.url}/favicon.ico`);
-    assert.equal(missing.status, 404);
-    assert.equal(missing.headers.get("cache-control"), "no-store");
+    const routes = [
+      ["/favicon.ico", "image/x-icon", "share-link/icons/favicon.ico"],
+      ["/favicon-32.png", "image/png", "share-link/icons/favicon-32.png"],
+      ["/favicon-16.png", "image/png", "share-link/icons/favicon-16.png"],
+      ["/apple-touch-icon.png", "image/png", "share-link/icons/apple-touch-icon.png"],
+    ];
+    for (const [route, type, file] of routes) {
+      const want = readFileSync(join(REPO, file));
+      const res = await fetch(`${server.url}${route}`);
+      assert.equal(res.status, 200, route);
+      assert.equal(res.headers.get("content-type"), type, route);
+      assert.equal(res.headers.get("cache-control"), "public, max-age=86400", route);
+      assert.equal(res.headers.get("content-length"), String(want.length), route);
+      assert.equal(res.headers.get("x-content-type-options"), "nosniff", route);
+      assert.equal(res.headers.get("referrer-policy"), "no-referrer", route);
+      assert.equal(res.headers.get("set-cookie"), null, route);
+      assert.deepEqual(Buffer.from(await res.arrayBuffer()), want, `${route} serves ${file}`);
+
+      const head = await fetch(`${server.url}${route}`, { method: "HEAD" });
+      assert.equal(head.status, 200, `HEAD ${route}`);
+      assert.equal(head.headers.get("content-type"), type, `HEAD ${route}`);
+      assert.equal(head.headers.get("cache-control"), "public, max-age=86400", `HEAD ${route}`);
+      assert.equal(head.headers.get("content-length"), String(want.length), `HEAD ${route}`);
+      assert.equal(await head.text(), "", `HEAD ${route}`);
+    }
+
+    for (const method of ["GET", "HEAD"]) {
+      const legacy = await fetch(`${server.url}/favicon.svg`, { method, redirect: "manual" });
+      assert.equal(legacy.status, 301, `${method} /favicon.svg`);
+      assert.equal(legacy.headers.get("location"), "/favicon-32.png", `${method} /favicon.svg`);
+      assert.equal(legacy.headers.get("cache-control"), "public, max-age=86400", `${method} /favicon.svg`);
+      assert.equal(legacy.headers.get("x-content-type-options"), "nosniff", `${method} /favicon.svg`);
+    }
+
+    const link = await createLink({ endpoint: server.url, files: feedFiles, share });
+    try {
+      const pages = [
+        ["home", await (await fetch(`${server.url}/`)).text()],
+        ["link", await (await fetch(link.url)).text()],
+        ["missing", await (await fetch(`${server.url}/missing-page`)).text()],
+        ["plain home", (await renderHome({ origin: server.url })).html],
+      ];
+      for (const [label, html] of pages) {
+        const head = html.slice(0, html.indexOf("</head>"));
+        assert.ok(head.includes(FAVICON_LINKS), `${label}: head includes all favicon links`);
+        assert.ok(!head.includes("/favicon.svg"), `${label}: head no longer links to /favicon.svg`);
+      }
+    } finally {
+      await deleteLink({ url: link.url, deleteToken: link.deleteToken });
+    }
   });
 });
 

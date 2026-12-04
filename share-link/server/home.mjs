@@ -11,7 +11,7 @@
 import { ARCHETYPE_NAMES, GITHUB_URL, stat } from "./copy.mjs";
 import { CARD, CARD_INFO, DISPLAY_FONTS, MARKS, SKY_JS } from "./home.gen.mjs";
 import { FONT_FILE, LOOK } from "./look.gen.mjs";
-import { cspHash, esc, keepBrandWhole, rgb } from "./page.mjs";
+import { cspHash, esc, FAVICON_LINKS, keepBrandWhole, rgb } from "./page.mjs";
 
 export { GITHUB_URL };
 
@@ -189,7 +189,7 @@ function headMeta(origin, cardInfo) {
     `<meta name="description" content="${esc(DESCRIPTION)}">`,
     `<meta name="theme-color" content="${K.bg}">`,
     `<meta name="referrer" content="no-referrer">`,
-    `<link rel="icon" href="/favicon.svg" type="image/svg+xml">`,
+    FAVICON_LINKS,
     `<link rel="canonical" href="${esc(url)}">`,
     `<meta property="og:type" content="website">`,
     `<meta property="og:site_name" content="${esc(LOOK.brand.name)}">`,

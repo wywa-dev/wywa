@@ -39,6 +39,26 @@
     "licence": "OFL-1.1 (share-link/home/fonts/InstrumentSerif-OFL.txt)",
     "source": "Instrument Serif Regular by the Instrument Serif Project (github.com/Instrument/instrument-serif)"
   },
+  "share-link/icons/apple-touch-icon.png": {
+    "sha256": "f71b334c694ef5040c4ad5b57325229b626fc3600e3fad9260175dd6045d5b9d",
+    "licence": "MIT (this repository)",
+    "source": "The project's own Eclipse & Orbiting Fleet app icon artwork (180x180 PNG), made for while you were away, with rendering chunks only"
+  },
+  "share-link/icons/favicon-16.png": {
+    "sha256": "6db84936ab807ba8355694f778081c8b6a659a59634fb851368a5e8e97762240",
+    "licence": "MIT (this repository)",
+    "source": "The project's own Eclipse & Orbiting Fleet favicon artwork (16x16 PNG), made for while you were away, with rendering chunks only"
+  },
+  "share-link/icons/favicon-32.png": {
+    "sha256": "622b2b07066af9c22eb5990742b58865dd50dbcc3a49d0410442e29d1a99deb2",
+    "licence": "MIT (this repository)",
+    "source": "The project's own Eclipse & Orbiting Fleet favicon artwork (32x32 PNG), made for while you were away, with rendering chunks only"
+  },
+  "share-link/icons/favicon.ico": {
+    "sha256": "1341f703242ef7600a8d4441c3f27aa53d20f133d79be5fd89c29ed00e19ce14",
+    "licence": "MIT (this repository)",
+    "source": "The project's own Eclipse & Orbiting Fleet multi-size favicon artwork (16x16, 32x32 and 48x48 ICO), made for while you were away"
+  },
   "story/shots/final/02100-ignite.jpg": {
     "sha256": "17377e3313e967b3e3dcceaf0bacc3d70ecb02bb5afcda3cd4ecc758498d17c4",
     "licence": "MIT (this repository)",
