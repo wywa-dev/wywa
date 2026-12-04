@@ -35,7 +35,7 @@ Open every PNG before using it and check it shows the state the claim names.
 
 ## Publish
 
-Publish only files from a run's `captures/`: attach them to the pull request (drop them into its description or a comment, and GitHub hosts them), in its Evidence section, each with the revision it came from, which each capture folder's `meta.json` names. Attaching is publishing: do it only when your task allows posting.
+Publish only files from a run's `captures/`: attach them to the pull request (drop them into its description or a comment, and GitHub hosts them), in its Evidence section, each with the revision it came from, which each capture folder's `meta.json` names. Attaching is publishing: do it only when your task allows posting. [Public repository](https://github.com/wywa-dev/wywa)
 
 Never publish a capture made from real history, or anything holding a path, project name or prompt from it; the verify skill's guards keep runs on synthetic homes so their captures are safe to share.
 

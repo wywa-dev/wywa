@@ -10,7 +10,7 @@ npx wywa
 
 It reads Claude Code, Codex, Pi and T3 Code. It needs Node 18 or later on macOS (Apple silicon or Intel), Linux (x64 or arm64) or Windows (x64). Anywhere else it says so in one line, such as `wywa: while you were away doesn't run on Windows arm64 yet.`, and exits 1.
 
-[Source on GitHub](https://github.com/whileyouwereout/wywo)
+[Source on GitHub](https://github.com/wywa-dev/wywa)
 
 ## What happens
 

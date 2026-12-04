@@ -11,7 +11,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/whileyouwereout/wywo.git"
+    "url": "git+https://github.com/wywa-dev/wywa.git"
   },
   "type": "module",
   "bin": {

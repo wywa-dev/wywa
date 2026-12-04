@@ -18,7 +18,8 @@ import { GITHUB_URL } from '../../share-link/server/copy.mjs';
 clearGitRepoEnv();
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const VERSION = '1.2.3';
-const REPO = 'whileyouwereout/wywo';
+const REPOSITORY_URL = 'git+https://github.com/wywa-dev/wywa.git';
+const REPO = new URL(REPOSITORY_URL).pathname.slice(1).replace(/\.git$/, '');
 const scratch = () => mkdtempSync(join(tmpdir(), 'wywo-release-test-'));
 /** Spelt in halves: the public scan refuses the word anywhere in the tree, this file included. */
 const NO_LICENCE = ['UN', 'LICENSED'].join('');
@@ -53,7 +54,7 @@ function tarball(dir, name, version, files) {
 /** A release of wywa with linux-x64, darwin-arm64 and win32-x64; change() edits each package's parts before packing. */
 function release({ licensed = true, change = (_name, parts) => parts } = {}) {
   const dir = scratch();
-  const common = licensed ? { license: 'MIT', repository: { type: 'git', url: `git+https://github.com/${REPO}.git` } } : { license: NO_LICENCE };
+  const common = licensed ? { license: 'MIT', repository: { type: 'git', url: REPOSITORY_URL } } : { license: NO_LICENCE };
   const platforms = { 'linux-x64': ['linux', 'x64'], 'darwin-arm64': ['darwin', 'arm64'], 'win32-x64': ['win32', 'x64'] };
   for (const [platform, [os, cpu]] of Object.entries(platforms)) {
     const name = `wywa-${platform}`;
@@ -86,12 +87,12 @@ async function check(dir, opts = { repo: REPO }) {
 test('the npm package, website and public docs point to the release repository', () => {
   const url = `https://github.com/${REPO}`;
   const manifest = JSON.parse(readFileSync(join(root, 'cli/package.json'), 'utf8'));
-  assert.equal(manifest.repository?.url, `git+${url}.git`);
+  assert.equal(manifest.repository?.url, REPOSITORY_URL);
   assert.equal(GITHUB_URL, url);
 
   const repoLink = /\b(?:([\w+]+:\/\/[\w.-]+)\/|github\.com\/)([\w.-]+\/[\w.-]+)/gi;
-  const project = /^(?:whileyouwereout\/|[\w.-]+\/(?:wywo|while-you-were-out)(?:\.git)?$)/i;
-  for (const path of ['README.md', 'cli/README.md', 'docs/SPEC.md', 'docs/RELEASE.md']) {
+  const project = /^(?:(?:wywa-dev|whileyouwereout)\/|[\w.-]+\/(?:wywa|wywo|while-you-were-out)(?:\.git)?$)/i;
+  for (const path of ['README.md', 'cli/README.md', 'docs/SPEC.md', 'docs/RELEASE.md', 'AGENTS.md', 'EVIDENCE.md', '.agents/skills/verify-wywo/features/link.md']) {
     const text = readFileSync(join(root, path), 'utf8');
     const links = [...text.matchAll(repoLink)].filter(([, , slug]) => project.test(slug));
     assert.ok(links.length > 0, `${path} links to the public repository`);
@@ -99,7 +100,7 @@ test('the npm package, website and public docs point to the release repository',
       assert.equal(slug.replace(/\.git$/, ''), REPO, `${path} refers to ${link}`);
       if (origin) assert.match(origin, /^(?:git\+)?https:\/\/github\.com$/, `${path} links to ${link}`);
     }
-    for (const slug of text.match(/\bwhileyouwereout\/[\w.-]+/gi) ?? []) {
+    for (const slug of text.match(/\b(?:wywa-dev|whileyouwereout)\/[\w.-]+/gi) ?? []) {
       assert.equal(slug.replace(/\.git$/, ''), REPO, `${path} refers to ${slug}`);
     }
   }
@@ -158,7 +159,7 @@ test('packages that all name a fork fail the release check', async () => {
   }) });
   for (const options of [{}, { repo: fork }]) {
     const { problems } = await check(dir, options);
-    assert.ok(problems.some((problem) => problem.includes(`git+https://github.com/${REPO}.git`)), problems.join('\n'));
+    assert.ok(problems.some((problem) => problem.includes(REPOSITORY_URL)), problems.join('\n'));
   }
 });
 

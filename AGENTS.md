@@ -22,7 +22,7 @@ The machine you work on may hold a real agent history, yours or someone else's: 
 
 ## Trunk-based development
 
-`main` is the trunk. Every commit on it must build, pass its checks and keep `npx wywa` safe to run.
+`main` is the trunk. Every commit on it must build, pass its checks and keep `npx wywa` safe to run. [Public repository](https://github.com/wywa-dev/wywa)
 
 - **Your own checkout.** Work in your own clone or worktree, on a branch made from `origin/main`. Never work in another person's or agent's checkout.
 - **Small and often.** Commit one finished step at a time and land it straight away: `git pull --rebase origin main`, then `git push origin HEAD:main` where you may push to `main`, or a pull request from your branch where you may not. A branch for a short experiment, such as a CI change that must run in CI before it lands, lives hours, not days.

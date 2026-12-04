@@ -3,7 +3,7 @@
 
 import { ARCHETYPES } from "./look.gen.mjs";
 
-export const GITHUB_URL = "https://github.com/whileyouwereout/wywo";
+export const GITHUB_URL = "https://github.com/wywa-dev/wywa";
 
 /** The quiet link from a link page to `/`, the product's front page, for someone who was sent a year and wonders what made it.
  * Its accessible name adds the brand (page.mjs), so the link still says where it goes when read out of context. */

@@ -10,7 +10,7 @@ Only when the person asks, with `l` in the terminal or `--link`, `wywa` lists ex
 - `link-page` the link's page answers with the wide card in its unfurl tags and `npx wywa` on it; the wide card is a 1200 × 675 PNG; the clip's poster is `still.jpg`, the clip's own first frame as a JPEG under 200 KB, and the clip waits for play (`preload="none"`); `share.json` holds numbers and no project name.
 - `link-lead` the page's big numbers and its unfurl lead with the numbers the ready post leads with: time alone, or with none agents at once, or prompts.
 - `link-commands` the page's commands read `npx wywa` and are set with ligatures and contextual alternates off.
-- `link-nav` the link page (and the 404 gone page) links quietly to `/` and to the same GitHub repo URL as the home page, carries the one-line delete note for the maker, sets `referrer-policy: no-referrer`, and stays under a hash-only policy with no third-party requests.
+- `link-nav` the link page (and the 404 gone page) links quietly to `/` and to the same GitHub repo URL as the home page, carries the one-line delete note for the maker, sets `referrer-policy: no-referrer`, and stays under a hash-only policy with no third-party requests. [Public repository](https://github.com/wywa-dev/wywa)
 - `link-delete` the delete token deletes the link; its page answers 404 and nothing of it stays in storage.
 - `link-guarded` a link goes only to the run's own stand-in on loopback.
 - `home-page` the stand-in's `/` sets "The world your agents built while you were away" over the sky's canvas and gives `npx wywa`, the three promise lines and the GitHub link, under a policy of hashes with no `unsafe-inline` and no `data:`.

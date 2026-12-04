@@ -16,8 +16,7 @@ import { pathToFileURL } from "node:url";
 export const MAIN = "wywa";
 /** Its bins: the package's own name, which npx runs, and the compatibility alias, at one entry. */
 export const MAIN_BINS = [MAIN, "wywo"];
-// TODO: Update cli/package.json when the owner chooses the GitHub repository.
-const REPOSITORY_URL = JSON.parse(readFileSync(new URL("../../cli/package.json", import.meta.url), "utf8")).repository.url;
+const REPOSITORY_URL = "git+https://github.com/wywa-dev/wywa.git";
 const BINARIES = ["wrapped", "wywo-render"];
 /** npm's word for "no licence", spelt in two halves so the public scan, which refuses it anywhere, passes this file. */
 const NO_LICENCE = ["UN", "LICENSED"].join("");

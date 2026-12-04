@@ -136,7 +136,7 @@ The clips use H.264, which is patented, and `wywa` never ships an encoder it bui
 
 ## Contributing
 
-Issues and pull requests are welcome at [github.com/whileyouwereout/wywo](https://github.com/whileyouwereout/wywo). Never paste prompts, paths, project names or numbers from a real history into an issue. A synthetic history that shows the problem is the most useful report.
+Issues and pull requests are welcome at [github.com/wywa-dev/wywa](https://github.com/wywa-dev/wywa). Never paste prompts, paths, project names or numbers from a real history into an issue. A synthetic history that shows the problem is the most useful report.
 
 To build and run it from source you need Node 18 or later, [Bun](https://bun.sh) and Rust:
 

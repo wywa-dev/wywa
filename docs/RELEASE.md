@@ -10,7 +10,7 @@
 | mac | `CI_MAC_RUNS_ON` when a maintainer sets it, else macos-latest | `wywa-darwin-arm64` and `wywa-darwin-x64` |
 | linux | `CI_RUNS_ON` when a maintainer sets it, else ubuntu-latest | `wywa-linux-x64` and `wywa-linux-arm64` with cargo-zigbuild, and `wywa` itself |
 | windows | windows-latest | `wywa-win32-x64` with MSVC, as `Checks`' `windows-e2e` builds it, and a check that its binaries import no Visual C++ runtime (they are linked with `+crt-static`) |
-| check | `CI_RUNS_ON` when a maintainer sets it, else ubuntu-latest | `scripts/release/check-packages.mjs` checks that the packages agree on the version, supported platforms and licence, and point to `whileyouwereout/wywo`. It checks each platform's `os`, `cpu` and binaries against its name. Uploads `npm-packages` with `SHA256SUMS` |
+| check | `CI_RUNS_ON` when a maintainer sets it, else ubuntu-latest | `scripts/release/check-packages.mjs` checks that the packages agree on the version, supported platforms and licence, and point to `wywa-dev/wywa`. It checks each platform's `os`, `cpu` and binaries against its name. Uploads `npm-packages` with `SHA256SUMS` |
 | smoke | ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel, windows-latest | `scripts/release/smoke.mjs` installs `wywa` and that machine's platform package from the tarballs with no registry, under Node 18, then runs `npx wywa --help` and a full run on a synthetic home |
 | dry-run | `CI_RUNS_ON` when a maintainer sets it, else ubuntu-latest | `npm publish --dry-run` for each package, platform packages first |
 | publish | ubuntu-latest | `npm publish` in the same order, skipping any version already on the registry |
@@ -26,15 +26,15 @@ The publish job uses npm's [trusted publishing](https://docs.npmjs.com/trusted-p
 - Trusted publishing works only on **GitHub-hosted runners**; self-hosted runners are not supported yet ([npm docs](https://docs.npmjs.com/trusted-publishers#supported-cicd-providers)). The publish job therefore runs on `ubuntu-latest` and publishes the tarballs the build jobs made.
 - It needs npm 11.5.1 or later ([same page](https://docs.npmjs.com/trusted-publishers)); `publish.mjs` stops on an older one.
 - **Provenance** comes with it, without `--provenance`, only when the source repository is **public** ([trusted publishing](https://docs.npmjs.com/trusted-publishers#automatic-provenance-generation), [provenance](https://docs.npmjs.com/generating-provenance-statements#provenance-limitations)). From a private repository the packages would publish without it.
-- `cli/package.json` sets `repository.url` for `wywa` and every platform package. The check job reads that same value. A real publish also checks that the URL names the repository running the workflow.
+- `cli/package.json` sets `repository.url` for `wywa` and every platform package. The check job expects `git+https://github.com/wywa-dev/wywa.git`. A real publish also checks that the URL names the repository running the workflow.
 - npm cannot publish the **first** version of a package through trusted publishing, and a trusted publisher can only be added to a package that already exists ([npm trust](https://docs.npmjs.com/cli/v11/commands/npm-trust#prerequisites), [npm/cli#8544](https://github.com/npm/cli/issues/8544)). The first version of each name is published by hand, below.
 
 ## Before the first real publish
 
 1. **Licence.** MIT, in `LICENSE`, and every `package.json` and `Cargo.toml` says so. `build.sh` copies `LICENSE` into every package. A real publish stops while a package names no licence, uses npm's word for none, or has no `LICENSE`; a dry run lists the same blockers and goes on.
-2. **Publish from the public repository.** Leave `CI_RUNS_ON` and `CI_MAC_RUNS_ON` unset so every job runs on GitHub's free runners. A fork's pull request can run its own workflow on any self-hosted runner the repository has. [Public repository](https://github.com/whileyouwereout/wywo)
+2. **Publish from the public repository.** Leave `CI_RUNS_ON` and `CI_MAC_RUNS_ON` unset so every job runs on GitHub's free runners. A fork's pull request can run its own workflow on any self-hosted runner the repository has. [Public repository](https://github.com/wywa-dev/wywa)
 3. **npm account.** Turn on two-factor authentication. Trusted publishing and `npm trust` need it.
-4. **Claim the six names**, which the SPEC asks for anyway: `wywa`, `wywa-darwin-arm64`, `wywa-darwin-x64`, `wywa-linux-x64`, `wywa-linux-arm64`, `wywa-win32-x64`. Publish a placeholder `0.0.0` of each from your own machine, logged in with `npm login`:
+4. **Claim the six npm package names.** `wywa`, `wywa-darwin-arm64`, `wywa-darwin-x64`, `wywa-linux-x64`, `wywa-linux-arm64`, `wywa-win32-x64`. Publish a placeholder `0.0.0` of each from your own machine, logged in with `npm login`:
 
    ```sh
    repo_url=$(node -p 'require("./cli/package.json").repository.url')
@@ -48,17 +48,17 @@ The publish job uses npm's [trusted publishing](https://docs.npmjs.com/trusted-p
    If npm refuses a name, you find out now rather than on launch day. Until 0.1.0 is out, `npx wywa` finds the placeholder and stops with "could not determine executable to run". The alternative is publishing 0.1.0 itself by hand from a dry run's `npm-packages` artifact (`npm publish <file> --access public` for each, platform packages first, after `shasum -a 256 -c SHA256SUMS`); that version then has no provenance.
 
    On 3 December 2026 npm refused `wywo` with 403 "Package name too similar to existing package yo". The previous release plan used `whileyouwereout` and five `wywo-<os>-<cpu>` packages. npm had accepted those platform placeholders. The current release uses `wywa` and five `wywa-<os>-<cpu>` packages.
-5. **A trusted publisher on each of the six packages** (`wywa` and the five `wywa-<os>-<cpu>` packages; the repository stays `whileyouwereout/wywo`), within two days before the first tag: npm drops a configuration that has not published within two days ([expiry](https://docs.npmjs.com/trusted-publishers#trusted-publisher-configuration-expiry)). On npmjs.com, each package → Settings → Trusted publishing → GitHub Actions:
+5. **A trusted publisher on each of the six packages** (`wywa` and the five `wywa-<os>-<cpu>` packages; the repository is `wywa-dev/wywa`), within two days before the first tag: npm drops a configuration that has not published within two days ([expiry](https://docs.npmjs.com/trusted-publishers#trusted-publisher-configuration-expiry)). On npmjs.com, each package → Settings → Trusted publishing → GitHub Actions:
 
    | Field | Value |
    |---|---|
-   | Organization or user | `whileyouwereout` |
-   | Repository | `wywo` |
+   | Organization or user | `wywa-dev` |
+   | Repository | `wywa` |
    | Workflow filename | `release.yml` |
    | Environment | `npm` |
    | Allowed actions | tick **npm publish**. Configurations made since 3 September 2026 allow only `npm stage publish` unless you do |
 
-   With npm 11.15.0 or later, use `npm trust github <package> --file release.yml --repo whileyouwereout/wywo --env npm --allow-publish --yes` for each package.
+   With npm 11.15.0 or later, use `npm trust github <package> --file release.yml --repo wywa-dev/wywa --env npm --allow-publish --yes` for each package.
    Once a publish has worked, set each package's Publishing access to "Require two-factor authentication and disallow tokens".
 6. **GitHub, in the publishing repository.** The publish job runs in an environment called `npm`, which GitHub creates on first use. In a public repository, add yourself as its required reviewer (Settings → Environments → npm) so a pushed tag waits for your click before anything reaches npm, and limit its deployment tags to `v*`. A ruleset that lets only you create `v*` tags stops anyone else starting a release. On a private repository, GitHub's Free, Pro and Team plans have no required reviewers ([environments](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments)).
 

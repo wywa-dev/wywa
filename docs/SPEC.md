@@ -38,7 +38,7 @@ No other tool counts corrections, agent-started sessions or concurrency locally.
 | Smarter mode | Opt-in (26 November): the person's own signed-in `claude` or `codex` writes agent notes from a facts pack and sharpens "who wrote what" from a sample of their messages. See **The smarter mode** below |
 | Pi | In v1 (26 November): Pi coding agent sessions are a source, with the subagent sessions in a Pi extension's subagent folders |
 | Shape on a computer | Computer-first (screens session, 25 November): wide windows get a 16:9 stage; phones and the vertical share files keep portrait. The canvas draws at the screen's real pixel density |
-| Where development lives | From launch, the one-commit export becomes the working repo for issues, pull requests, releases and npm trusted publishing with provenance. Public CI uses GitHub-hosted runners. The original history stays in the private archive. [Public repository](https://github.com/whileyouwereout/wywo) |
+| Where development lives | From launch, the one-commit export becomes the working repo for issues, pull requests, releases and npm trusted publishing with provenance. Public CI uses GitHub-hosted runners. The original history stays in the private archive. [Public repository](https://github.com/wywa-dev/wywa) |
 
 Also standing, from earlier rounds and not objected to:
 
@@ -316,7 +316,7 @@ The uncommitted round-two work in `engine/` is the starting point: `authorship.r
 ## Before launch, with the owner
 
 - A USPTO search for "while you were away" in classes 9 and 42.
-- Claim `wywa` and the five platform names (`wywa-darwin-arm64`, `wywa-darwin-x64`, `wywa-linux-x64`, `wywa-linux-arm64`, `wywa-win32-x64`) together, so nobody else can register a platform name that would install on users' machines. Choose the GitHub repository before setting up npm trusted publishing.
+- Claim `wywa` and the five platform names (`wywa-darwin-arm64`, `wywa-darwin-x64`, `wywa-linux-x64`, `wywa-linux-arm64`, `wywa-win32-x64`) together, so nobody else can register a platform name that would install on users' machines. Set up npm trusted publishing for `wywa-dev/wywa`.
 - Set up `whileyouwereaway.dev` on Cloudflare Workers Paid. The owner handles the domain and DNS. Deployment follows `share-link/README.md`.
 - The developer test and the real-upload feed check.
 
