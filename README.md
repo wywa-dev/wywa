@@ -2,143 +2,158 @@
 
 `npx wywa` reads the history your coding agents already keep on your machine and plays your year as a short animated story, with a score made from your numbers. It shows what your agents ran while you were away from the keyboard.
 
+![Sample wide card for a made-up year: The Conductor, 188 hours without you, 21 agents at once](share-link/home/wide.png)
+
 ```sh
 npx wywa
 ```
 
-It needs Node 18 or later on macOS, Linux or Windows x64. For a global install, run `npm install --global wywa`. The install also provides `wywo` as an alias. [whileyouwereaway.dev](https://whileyouwereaway.dev) plays the story on a made-up year.
+For a global install, run `npm install --global wywa`, which also provides `wywo` as an alias. The project site is [whileyouwereaway.dev](https://whileyouwereaway.dev).
 
 ## What you get
 
-**The story.** A browser tab plays a story of a minute or so: the hours your agents worked without you, when you work and when they do, your longest run, how many agents ran at once and how many were started by other agents, how your year changed month by month, where you stepped in, what your agents built, and a constellation drawn from your busiest day, with a name. Wide windows play in 16:9 at your screen's pixel density, and phones and narrow windows play in portrait. Click or tap the left third of the tab to go back a scene, the right third to go forward, and the middle third to pause. Holding pauses while held, and Space pauses on a keyboard.
+**The story.** A browser tab opens right away with a reading screen while `wywa` scans your history. Once the scan finishes, it plays a story of about a minute: the hours your agents worked without you, when you work and when they do, your longest run, peak concurrency and agent-started sessions, how your year changed month by month, where you stepped in, what your agents built, and a constellation drawn from your busiest day, with a name. Wide windows play in 16:9 at your screen's pixel density, and phones and narrow windows play in portrait. Click or tap the left third to go back a scene, the right third to go forward, and the middle third to pause. Holding pauses while held. On a keyboard, press Space to pause, Left and Right arrows to skip scenes, `m` to mute, `f` for fullscreen, `h` to hide personal text, and `r` to replay.
 
-**Two clips and three cards.** While the story plays, `wywa` writes these to `~/Downloads/while-you-were-away-<year>/`, with your project names hidden:
+**Two clips and three cards.** While the story plays, `wywa` writes share files to `~/Downloads/while-you-were-away-<year>/`, or `~/while-you-were-away-<year>/` when there is no Downloads folder, with your project names hidden. On Linux it uses your XDG downloads folder.
 
-| File | |
+| File | Description |
 |---|---|
-| `while-you-were-away-<year>.mp4` | 4:5 clip, 1080 × 1350, for Bluesky, LinkedIn, Mastodon and Discord |
-| `while-you-were-away-<year>-vertical.mp4` | 9:16 clip, 1008 × 1792, for X, Stories and Reels |
-| `-wide.png`, `-story.png`, `-feed.png` | Cards at 1200 × 675, 1080 × 1920 and 1080 × 1350 |
+| `while-you-were-away-<year>.mp4` | 4:5 clip at 1080 × 1350 and 60 fps, for Bluesky, LinkedIn, Mastodon and Discord |
+| `while-you-were-away-<year>-vertical.mp4` | 9:16 clip at 1008 × 1792 and 30 fps, for X, Stories and Reels |
+| `while-you-were-away-<year>-wide.png` | Wide card at 1200 × 675, for posts and link previews |
+| `while-you-were-away-<year>-story.png` | Portrait card at 1080 × 1920 |
+| `while-you-were-away-<year>-feed.png` | Feed card at 1080 × 1350 |
 
-Each clip runs 14 seconds with the score and is at most 19 MB. When the story shows how your year changed, the folder also gets a then-and-now card in the same three sizes. Keep `recap.json` and `story.html` from that folder to yourself: both hold your project names.
+Each clip runs 14 seconds with the generated score and stays at or under 19 MB. When the story shows how your year changed, the folder also gets a then-and-now card in the same three sizes. Keep `recap.json` and `story.html` from that folder to yourself, because both hold your project names.
 
-**A ready post.** The terminal stays open with keys to share:
-
-| Key | |
-|---|---|
-| `x` | Open X with the post written, copy the wide card and name the vertical clip |
-| `b` | Open Bluesky with the post written, copy the wide card and name the 4:5 clip |
-| `c` | Copy the wide card |
-| `f` | Show the clip in Finder or your file manager |
-| `l` | Make a link |
-| `a` | Change the smarter mode |
-| `q` | Quit |
-
-The post reads like this, with your numbers:
+**A ready post.** The terminal stays open with keys to copy the wide card, reveal the clip in your file manager, and open a pre-written post on X or Bluesky. The post uses your numbers:
 
 > While I was AFK, my agents worked 188 hours without me, 21 at once at their peak.
 > My constellation: The Conductor.
 >
 > What did yours run while you were away? npx wywa
 
-**A link, only if you ask.** Press `l` or run with `--link`. `wywa` lists the exact files and numbers it would upload (the clip, its first frame, the three cards and the numbers on them) and uploads only after you type `y`. It prints the link and a delete code, once:
+**An optional share link.** Nothing is uploaded unless you ask. Press `l` in the terminal or run `npx wywa --link`. `wywa` lists every file and number it would upload and waits for you to type `y`.
+
+## Agents and platforms
+
+`wywa` reads session history from four coding agents:
+
+- **Claude Code.** `~/.claude`, every `~/.claude-*` folder holding `projects/` or `history.jsonl`, and `CLAUDE_CONFIG_DIR`.
+- **Codex.** `~/.codex`, every `~/.codex-*` folder holding `sessions/`, and `CODEX_HOME`, including `archived_sessions/`.
+- **Pi.** `~/.pi/agent/sessions/`, `PI_CODING_AGENT_DIR`, or the session folder named by `--session-dir`, `PI_CODING_AGENT_SESSION_DIR` or `sessionDir` in `settings.json`, plus extension subagent folders under `state/<extension>/subagents/`.
+- **T3 Code.** Its SQLite database at `~/.t3/userdata/statev2.sqlite` or under `T3CODE_HOME`, opened read-only.
+
+**Requirements.** Node 18 or later on macOS on Apple silicon or Intel, Linux on x64 or arm64, or Windows on x64. On any other platform, `wywa` prints the supported platforms in one line and exits with code 1. Agents you run inside WSL keep their history in that Linux home, so run `npx wywa` inside WSL to read them.
+
+**Terminal playback.** `--here` plays the clip directly in the terminal over the Kitty graphics protocol or iTerm2 inline images, which works in Ghostty, Kitty, WezTerm and iTerm2. Over SSH or on Linux without a display, `wywa` tries terminal playback automatically; when the terminal cannot draw images, it writes the files and prints their paths.
+
+**Video encoding by platform.** `wywa` never ships a self-compiled H.264 encoder. On macOS it uses Apple's VideoToolbox and AudioToolbox. On Windows it uses Media Foundation; Windows N editions without the Media Feature Pack get the story and cards with one line naming the missing pack. On Linux in a terminal, `wywa` asks before downloading Cisco's OpenH264 2.7.0 binary directly from `ciscobinary.openh264.org`, about 0.6 MB. It checks the SHA-256 hash and keeps the binary in `~/.cache/wywo/openh264` so later runs do not ask again. Cisco sees only the download request. Say no and you still get the story and cards without clips. Control it with `--openh264 off`, `on`, `status`, or `remove`, or skip it for one run with `--no-download`. When an agent runs `wywa`, it downloads nothing. Linux clips use MP3 sound because Linux has no licensed AAC encoder.
+
+## Privacy
+
+- `wywa` reads only files already on your machine. Agent homes and T3 Code's database are opened read-only.
+- Nothing leaves your machine unless you ask for a share link or turn on the smarter mode.
+- By default no model reads what you typed. Fixed rules count your prompts and keep none of their text.
+- `story.html` is one self-contained file. It makes no network requests, and its content security policy sets `connect-src 'none'` to block every connection.
+- When an agent runs `wywa` for you, stdout is not a terminal, so `wywa` prints only file paths. Your numbers stay out of the agent's context and do not travel to the agent's provider on its next turn. Pass `--numbers` if you want the agent to see them.
+
+### The smarter mode
+
+The smarter mode is off until you say yes. On your first run in a terminal with `claude` or `codex` signed in, `wywa` asks while it scans, lets you press `v` to inspect every request it would send, and remembers your answer. It never asks when an agent runs `wywa` or when neither `claude` nor `codex` is signed in.
+
+> With the smarter mode on, your own claude or codex reads a summary of your numbers and a sample of your messages. Each message goes back only to the service that already received it. Nothing goes to a service you don't already use.
+
+With it on, your agent writes a line for each scene from that summary of numbers. If you allow project details, the summary also names your projects, stacks, tool mix and shipping counts, and each project name goes only to an agent that worked on it. Your agent also judges a sample of about 300 user messages, with the preceding assistant reply as context, to refine who wrote what and estimate how often you corrected an agent. It returns counts and ranges, never your text. `wywa` runs those calls with session and history persistence turned off so they stay out of your agent history, and the clips, cards and share link never carry agent lines. `wywa` cannot tell when a proxy serves a `claude-` or `gpt-` model name from another service.
+
+Run `npx wywa --agent off` to turn it off, `--agent claude` or `--agent codex` to pick the agent, or press `a` in the terminal.
+
+### Share links
+
+Pressing `l` or running `npx wywa --link` lists the exact files and numbers it would upload: the default clip, the clip's first frame as a JPEG poster, the three cards, and a small JSON object with the numbers shown on the link page. It uploads nothing from your history, no project names, no `recap.json`, no then-and-now cards, and no agent lines. Nothing uploads until you type `y`.
+
+When upload finishes, `wywa` prints the link on `whileyouwereaway.dev` and a delete command with a one-time code:
 
 ```sh
 npx wywa --delete <link> <code>
 ```
 
-A link expires after a year. Once a post shows the link's preview, X, Bluesky and LinkedIn keep their own copy of the wide card, and deleting the link does not remove those copies.
-
-## Privacy
-
-- `wywa` reads only files already on your machine. Agent homes and T3 Code's database are opened read-only.
-- Nothing leaves your machine unless you ask for a link or turn on the smarter mode.
-- By default no model reads what you typed. Fixed rules count your prompts and keep none of their text.
-- The story page is one file. It makes no network request, and its content security policy, `connect-src 'none'`, blocks every connection.
-- When an agent runs `wywa` for you, it prints only file paths. Your numbers stay out of the agent's context, because that context goes to the agent's provider with its next turn. `--numbers` prints them if you want the agent to see them.
-
-### The smarter mode
-
-The smarter mode is off until you say yes. On your first run in a terminal, `wywa` asks while it reads your history, lets you press `v` to see exactly what would be sent, and remembers your answer. It never asks when an agent runs it or when neither `claude` nor `codex` is signed in.
-
-> With the smarter mode on, your own claude or codex reads a summary of your numbers and a sample of your messages. Each message goes back only to the service that already received it. Nothing goes to a service you don't already use.
-
-With it on, your agent writes a line for each scene from that summary of numbers. If you allow it, the summary also names your projects, and a project's name goes only to an agent that worked on it. The agent also judges a sample of about 300 of your messages, to sharpen who wrote what and to estimate how often you corrected an agent. For the sample it returns counts, never your text. Its calls are kept out of your agent history, and the clips, cards and link never carry its lines. `wywa` can't tell when a proxy serves a `claude-` or `gpt-` model name from somewhere else.
-
-`npx wywa --agent off` turns it off, `--agent claude` or `--agent codex` picks the agent, and `a` changes it in the terminal.
+Links expire automatically after 365 days. Once a post unfurls on X, Bluesky or LinkedIn, those platforms keep their own cached copy of the wide card, and deleting the link does not remove their cache.
 
 ### Check it yourself
 
-- **Cut the network.** On macOS, after one normal run, run it again where any network call kills the process:
+- **Run with the network blocked.** On macOS, after one normal run, run `wywa` offline inside a sandbox that kills any process making a network call:
 
   ```sh
   sandbox-exec -p '(version 1)(allow default)(deny network* (with send-signal SIGKILL))' npx --offline wywa --no-open
   ```
 
-  It still writes the story, the clips and the cards; open `story.html` from the folder it names. On Linux, `make offline-linux` runs the packed command end to end in a network namespace with no way out, on a synthetic history.
-- **Read the source.** Two modules open a connection, and each loads only after its own yes: `share-link/client/upload.mjs` makes a link, and `cli/lib/openh264-fetch.js` downloads Cisco's H.264 encoder on Linux. The Rust binaries import no socket functions, which `cli/scripts/measure/symbols.sh` checks.
+  It still writes `story.html`, the clips and the cards. On Linux, `make offline-linux` runs the packed command end to end on a synthetic history inside a network namespace with no routes.
+- **Inspect the network code.** Only two modules open a connection, and each loads only after you say yes: `share-link/client/upload.mjs` makes or deletes a link, and `cli/lib/openh264-fetch.js` downloads Cisco's OpenH264 on Linux. The macOS Rust binaries import no socket functions, verified by `cli/scripts/measure/symbols.sh`.
 
-## Tools and platforms
+## Options and keys
 
-`wywa` reads the session history these agents keep:
+When `wywa` stays open in your terminal after the story starts, use these keys:
 
-- **Claude Code:** `~/.claude`, every `~/.claude-*` that holds a history, and `CLAUDE_CONFIG_DIR`.
-- **Codex:** `~/.codex`, every `~/.codex-*` with sessions, and `CODEX_HOME`.
-- **T3 Code:** its database, `~/.t3/userdata/statev2.sqlite` or the one under `T3CODE_HOME`.
-- **Pi:** `~/.pi/agent/sessions/`, `PI_CODING_AGENT_DIR`, or the session folder named by Pi's `settings.json` or `PI_CODING_AGENT_SESSION_DIR`, with the subagent sessions in a Pi extension's subagent folders (`state/<extension>/subagents/` under the agent home).
-
-It runs on macOS (Apple silicon and Intel), Linux (x64 and arm64) and Windows (x64). Before each release is published, CI installs it from its packages and runs it on all five, under Node 18. On any other platform `wywa` says so in one line and exits. An agent you run inside WSL keeps its history in that Linux home, so run `npx wywa` inside WSL to read it.
-
-`--here` plays the clip in the terminal instead of a browser, in Ghostty, Kitty, WezTerm or iTerm2. With no browser and no image-capable terminal, as over SSH, it writes the files and prints their paths.
-
-## Options
-
-| | |
+| Key | Action |
 |---|---|
-| `--from YYYY-MM-DD`, `--to YYYY-MM-DD` | The period. By default, 1 January to today |
-| `--claude-dir DIR`, `--codex-dir DIR`, `--pi-dir DIR` | Also read this home. Repeatable |
+| `c` | Copy the wide card to the clipboard |
+| `f` | Show the default clip in Finder or your file manager, or the cards when there is no clip |
+| `x` | Open X with the post written, copy the wide card and name the vertical clip |
+| `b` | Open Bluesky with the post written, copy the wide card and name the 4:5 clip |
+| `l` | Make a share link |
+| `a` | Change the smarter mode setting |
+| `q` | Quit |
+
+Common command-line options:
+
+| Option | Effect |
+|---|---|
+| `--from YYYY-MM-DD`, `--to YYYY-MM-DD` | Period to read. Defaults to 1 January of the end date's year through today |
+| `--claude-dir DIR`, `--codex-dir DIR`, `--pi-dir DIR` | Also read this agent home. Repeatable |
 | `--session-dir DIR` | Use this folder for Pi sessions |
 | `--only-dirs` | Read only the homes given on the command line |
-| `--agent claude\|codex\|off` | Use your own agent for the smarter mode, or turn it off |
-| `--here` | Play it in this terminal |
-| `--no-open` | Write the story without opening the browser |
-| `--out-dir DIR` | Where the files go |
-| `--link` | Make a link once the files are ready |
-| `--delete <link> <code>` | Delete a link you made |
-| `--numbers` | Also print the numbers when the output is not a terminal |
-| `--openh264 off\|on\|status\|remove` | Linux: Cisco's encoder for the clips, below |
+| `--agent claude\|codex\|off` | Pick the agent for the smarter mode, or turn it off |
+| `--here` | Play the clip in this terminal instead of a browser tab |
+| `--no-open` | Write the story without opening a browser |
+| `--out-dir DIR` | Folder where files are written |
+| `--recap FILE` | Play an existing recap file instead of scanning history |
+| `--link` | Make a share link once the share files are ready |
+| `--delete <link> <code>` | Delete a share link using its delete code |
+| `--numbers` | Also print the numbers when stdout is not a terminal |
+| `--openh264 off\|on\|status\|remove` | Linux: control Cisco's OpenH264 encoder |
+| `--no-download`, `--yes-download` | Linux: skip OpenH264 downloads, or download in a terminal without asking |
+| `--verbose` | Print the renderer's own reasons when a clip is not made |
 
-`npx wywa --help` lists them all, and [cli/README.md](cli/README.md) describes every option and file.
+Run `npx wywa --help` to see all options, or read [cli/README.md](cli/README.md) for the full CLI and file reference.
 
-## How the numbers are counted
+## How it works
 
-Fixed rules make every number from timestamps and session records. The definitions live in [engine/README.md](engine/README.md).
+A Rust engine (`engine/`) reads timestamps and session records with fixed rules and writes one recap matching `schema/recap.ts`. The browser page (`story/`) renders the animated story from that recap in WebGL with CPU-rasterised type and a procedural audio score (`score/`). A native Rust renderer (`render-native/`) draws the clips, cards and terminal playback using the same palette and point sizes in `look/constellation.json`, with no browser or ffmpeg required.
 
-- **Working.** A session is working while its records are at most 5 minutes apart, or for up to 60 minutes after a tool call starts.
-- **Hours without you.** Clock hours when at least one agent was working and you had not sent a prompt or stopped an agent in the last 5 minutes, in any session. Two agents working the same hour count as one hour. The story gives agent-hours, which add up every session, on a separate line.
-- **At once.** The most sessions working at the same moment.
-- **Started by agents.** T3 Code's own record decides first. Then structure: subagent files, Codex subagent sessions, and a session whose first message matches what another agent sent. Then fixed rules for machine-written messages. When the rules can't tell, the message is marked uncertain, and the story shows a range.
-- **Where you stepped in.** Interruptions come from session records, so they are right in any language.
-- **What it built.** Commits, pull requests and test runs come from the commands your agents ran, and files edited from their edits. They are not read from your git history.
-- **Your constellation.** The mark comes from your busiest day's sessions and how they started each other. Its name is scored from those measurements, never from your words.
+Key definitions, documented in full in [engine/README.md](engine/README.md):
 
-The limits:
+- **Working.** A session counts as working while its records are at most 5 minutes apart, or for up to 60 minutes after a tool call starts.
+- **Hours without you.** Clock hours when at least one agent worked and you had not sent a prompt or stopped an agent in the previous 5 minutes, across any session. Two agents working the same hour count as one clock hour; the story shows summed agent-hours separately.
+- **At once.** The highest number of sessions working at the same instant.
+- **Started by agents.** Decided in order by T3 Code's own record, then structure such as subagent files and matched message tool calls, then fixed rules for machine-written messages. Unsettled messages are marked uncertain and shown as a range.
+- **Where you stepped in.** Interruptions come from session stop records, so they work in any language.
+- **What it built.** Commits, pull requests and test runs come from the shell commands your agents ran, and files edited come from their edit tool calls, not from git history.
+- **Your constellation.** Built deterministically from your busiest day's sessions and parent links, and named from those measurements rather than your prompt text.
 
-- **Presence is a guess.** `wywa` sees you only when you send a prompt or stop an agent. If you watch an agent work for 20 minutes without typing, the last 15 count as without you. A wider window gives fewer hours without you; 5 minutes is the one used.
-- **Claude Code keeps 30 days.** It deletes session transcripts after 30 days by default but keeps your prompt history longer, so your prompts can cover the year while your agents' work covers a month. When that happens, every scene that reads agent work says the date it starts from. To keep a full year next time, set `"cleanupPeriodDays": 365` in `~/.claude/settings.json`.
-- **Corrections need the smarter mode.** Without it, the story gives no correction number. With it, the number is a range from the sample, such as "14–22%", never an exact count, and none is shown when the sample is too small or the range too wide. Text you pasted counts as yours.
-- **The fleet draws at most 500 sessions** on your busiest day and says so when there were more.
-- **Nothing is compared with anyone.** There are no leaderboards and no percentiles.
+Limits to keep in mind:
 
-## Linux and Cisco's OpenH264
+- **Presence is an estimate.** `wywa` sees you only when you send a prompt or stop an agent. If you watch an agent for 20 minutes without typing, the last 15 count as without you.
+- **Claude Code deletes transcripts after 30 days by default.** Prompt history lasts longer, so your prompts can cover the year while agent work covers only the last month. Every scene that reads agent work shows its start date when coverage is partial. To keep a full year next time, set `"cleanupPeriodDays": 365` in `~/.claude/settings.json`.
+- **Corrections require the smarter mode.** With it off, the story shows no correction number. With it on, the story shows a range from the sample, such as 14 to 22%, and hides it when the sample is too small or the range too wide. Pasted text counts as yours.
+- **The fleet draws at most 500 sessions** on your busiest day and notes when there were more.
+- **No leaderboards or percentiles.** Nothing is compared against anyone else.
 
-The clips use H.264, which is patented, and `wywa` never ships an encoder it built itself. On macOS it uses Apple's encoder and on Windows Media Foundation's. On Linux, in a terminal, it asks before downloading Cisco's OpenH264 from Cisco, about 0.6 MB and checked against its SHA-256, because Cisco pays the patent fees only for its own binary. Cisco sees the download request and nothing else. After a yes it keeps the copy and stops asking. Say no and you get the story and the cards without a clip. `npx wywa --openh264 off` turns it off and stops the question, `--openh264 remove` also deletes the copy, and `--no-download` skips it for one run. When an agent runs `wywa`, it downloads nothing. The Linux clips' sound is MP3, because Linux has no licensed AAC encoder.
+## Building from source and contributing
 
-## Contributing
+Issues and pull requests are welcome at [github.com/wywa-dev/wywa](https://github.com/wywa-dev/wywa). Never paste prompts, paths, project names or numbers from a real history into an issue; a synthetic history that reproduces the problem is the best report.
 
-Issues and pull requests are welcome at [github.com/wywa-dev/wywa](https://github.com/wywa-dev/wywa). Never paste prompts, paths, project names or numbers from a real history into an issue. A synthetic history that shows the problem is the most useful report.
-
-To build and run it from source you need Node 18 or later, [Bun](https://bun.sh) and Rust:
+To build and run from source, you need Node 18 or later, [Bun](https://bun.sh) and Rust:
 
 ```sh
 (cd story && bun install && bun run build)
@@ -147,10 +162,22 @@ version=$(node -p 'require("./cli/package.json").version')
 npx --yes --package="$PWD/cli/dist/local/wywa-$version.tgz" wywa
 ```
 
-`build.sh` builds from the last commit, not your working tree. `make check` runs every part's checks on a synthetic home and never reads your own history. Run `lefthook install` once, and the pre-push hook runs the checks for the parts you changed.
+`cli/scripts/build.sh` builds from `HEAD`, not uncommitted files in your working tree.
 
-Read [AGENTS.md](AGENTS.md) before your first change and [docs/SPEC.md](docs/SPEC.md) before changing what the story says. Each part has its own folder: `engine/` reads the history, `story/` plays it, `render-native/` makes the clips and cards, `score/` makes the sound, `cli/` is the command, and `share-link/` is the link and the home page. Fixtures and tests use synthetic histories only.
+Repository layout:
+
+- `schema/` defines the v1 recap contract (`recap.ts`).
+- `engine/` is the Rust scanner that reads agent homes.
+- `story/` builds the single-file browser story.
+- `look/` holds the shared constellation palette, point sizes and fonts.
+- `render-native/` is the Rust renderer for clips, cards and terminal playback.
+- `score/` generates the procedural score in TypeScript.
+- `cli/` is the `wywa` npm package and command.
+- `share-link/` is the hosted site and optional share-link service.
+- `fixtures/` and `copy/` hold synthetic recaps, edge-case generators and archetype copy.
+
+Run `make check` to run all test suites on a synthetic home without touching real agent histories. Run `lefthook install` once to enable the pre-push hook for changed parts. Before each release, CI installs the packed packages and runs `wywa` on all five supported platforms under Node 18. Read [AGENTS.md](AGENTS.md) before your first change and [docs/SPEC.md](docs/SPEC.md) before changing what the story shows.
 
 ## Licence
 
-MIT, in [LICENSE](LICENSE). The typeface, Jost, is under the SIL Open Font License 1.1 in `look/fonts/`. Cisco's OpenH264 is not part of this repo; it comes from Cisco under Cisco's licence, after you say yes.
+MIT, in [LICENSE](LICENSE). The typefaces Jost (`look/fonts/Jost-OFL-1.1.txt`) and Instrument Serif (`share-link/home/fonts/InstrumentSerif-OFL.txt`) are under the SIL Open Font License 1.1. Cisco's OpenH264 is not part of this repository. On Linux, `wywa` downloads it from Cisco under Cisco's licence (`cli/OPENH264-LICENSE.txt`) only after you say yes. OpenH264 Video Codec provided by Cisco Systems, Inc.
