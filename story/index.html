@@ -11,17 +11,31 @@
     <script id="wywo-reading" type="application/json"></script>
     <script id="wywo-recap" type="application/json"></script>
     <script id="wywo-insights" type="application/json"></script>
+    <script id="wywo-keys" type="application/json"></script>
     <script>
-      // A page that is still reading loads its own file in a hidden frame to learn when the story has arrived.
-      // That copy answers with its slots and stops here, before the story's code.
-      if (/[?&]wywo-probe=/.test(location.search) && window.parent !== window) {
-        var slot = function (id) {
-          var el = document.getElementById(id);
-          return el ? el.textContent : "";
-        };
-        window.parent.postMessage({ wywo: "probe", recap: slot("recap"), share: slot("wywo-share"), reading: slot("wywo-reading"), identity: slot("wywo-recap"), insights: slot("wywo-insights") }, "*");
+      (() => {
+        const id = new URLSearchParams(location.search).get("wywo-probe");
+        if (id === null || window.parent === window) return;
+        const slot = (name) => document.getElementById(name).textContent;
+        const keys = JSON.parse(slot("wywo-keys") || "null");
+        // Local files have opaque origins. Only another copy from this run has the challenge.
+        if (location.protocol === "file:" && parent === top && keys &&
+            location.hash === "#" + keys.challenge && /^(read|follow):[1-9][0-9]*$/.test(id)) {
+          const reading = id.startsWith("read:") ? slot("wywo-reading") : undefined;
+          const data = { reading };
+          if (!reading) {
+            data.share = slot("wywo-share");
+            data.identity = slot("wywo-recap");
+            data.insights = slot("wywo-insights");
+            if (id.startsWith("read:")) data.recap = slot("recap");
+          }
+          const channel = new MessageChannel();
+          parent.postMessage({ wywo: "probe", id, challenge: keys.challenge }, "*", [channel.port2]);
+          channel.port1.postMessage(data);
+          channel.port1.close();
+        }
         window.stop();
-      }
+      })();
     </script>
   </head>
   <body>
@@ -56,19 +70,40 @@
         <button class="playmark" id="playmark" type="button" data-state="playing" aria-label="Pause (Space)" aria-pressed="false" hidden><span class="glyph" aria-hidden="true"></span><span class="playmark-label">Paused</span></button>
         <div class="frame" id="frame">
           <button class="cmd" id="cmd" type="button" hidden aria-label="Copy the command npx wywa"><span class="cmd-state" id="cmd-state" aria-live="polite"></span></button>
-          <div class="share" id="share" hidden>
-            <div class="share-row">
-              <button type="button" id="copy">Copy card</button>
-              <button type="button" id="post-x">Post on X</button>
-              <button type="button" id="post-bsky">Post on Bluesky</button>
-              <button type="button" id="notes-btn" aria-expanded="false" aria-controls="notes-sheet" hidden>Agent notes</button>
+          <div class="end-controls" id="end-controls">
+            <div class="share" id="share" hidden>
+              <div class="share-controls" id="share-controls">
+                <div class="shape-picker" id="card-shape" role="radiogroup" aria-label="Card shape">
+                  <button class="shape-opt" type="button" role="radio" data-card-shape="wide" aria-checked="true" tabindex="0"><span class="shape-dot" aria-hidden="true"></span>Wide <span class="shape-ratio">16:9</span></button>
+                  <button class="shape-opt" type="button" role="radio" data-card-shape="feed" aria-checked="false" tabindex="-1"><span class="shape-dot" aria-hidden="true"></span>Feed <span class="shape-ratio">4:5</span></button>
+                  <button class="shape-opt" type="button" role="radio" data-card-shape="story" aria-checked="false" tabindex="-1"><span class="shape-dot" aria-hidden="true"></span>Story <span class="shape-ratio">9:16</span></button>
+                </div>
+                <div class="share-row">
+                  <button type="button" id="copy">Copy card</button>
+                  <button type="button" id="post-x">Post on X</button>
+                  <button type="button" id="post-bsky">Post on Bluesky</button>
+                  <button type="button" id="notes-btn" aria-expanded="false" aria-controls="notes-sheet" hidden>Agent notes</button>
+                </div>
+                <div class="share-notes" id="share-notes">
+                  <p class="share-note" id="folder"></p>
+                  <p class="share-note" id="link-note" hidden></p>
+                </div>
+              </div>
+              <p class="share-note share-status" id="share-status" role="status" aria-live="polite"></p>
+              <div class="sr-only" id="card-shape-status" role="status" aria-live="polite"></div>
             </div>
-            <p class="share-note" id="folder"></p>
-            <p class="share-note" id="link-note" hidden>For a link others can open, run <code>npx wywa --link</code>.</p>
-            <p class="share-note" id="share-status" role="status" aria-live="polite"></p>
+            <button class="replay" id="replay" type="button" hidden>Replay</button>
           </div>
-          <button class="replay" id="replay" type="button" hidden>Replay</button>
         </div>
+        <dialog class="card-preview" id="card-preview" aria-label="Card preview" tabindex="-1">
+          <div class="card-preview-head" id="card-preview-head">
+            <button type="button" class="card-preview-close" id="card-preview-close">Close</button>
+          </div>
+          <div class="card-frame" id="card-frame">
+            <img id="card-preview-img" alt="" decoding="async" hidden />
+          </div>
+          <div class="card-preview-controls" id="card-preview-controls"></div>
+        </dialog>
         <dialog class="notes-sheet" id="notes-sheet" aria-label="Notes from your agent" tabindex="-1">
           <div class="notes-head">
             <span class="notes-kicker">Notes from your agent</span>

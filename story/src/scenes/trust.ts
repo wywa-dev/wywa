@@ -97,7 +97,7 @@ export function readTrust(d: Data): Facts {
   const tB = active.length ? active[active.length - 1].num : tA;
   const span = Math.max(1, tB - tA + 1);
   const days = d.days.filter((x) => x.num >= tA && x.num <= tB).map((x) => ({ num: x.num, p: x.prompts, m: x.minutes }));
-  const covFrom = cov.none ? null : cov.partial ? clamp(F.dayNumber(cov.from), tA, tB) : tA;
+  const covFrom = cov.none ? null : cov.partial && F.validDate(cov.from) ? clamp(F.dayNumber(cov.from), tA, tB) : tA;
   const by = new Map<number, number[]>();
   for (let i = 0; i < d.n; i++) {
     if (!d.red[i]) continue;
@@ -472,7 +472,7 @@ export function trust(c: Context, shape: Shape, prior: Prior) {
   const origin = prior.origin;
   const facts = readTrust(d);
   const tm = timingOf(facts);
-  const cover = d.coverage.partial && !d.coverage.none ? `interruptions since ${F.shortDate(d.coverage.from)}` : "";
+  const cover = d.coverage.partial && !d.coverage.none && F.validDate(d.coverage.from) ? `interruptions since ${F.shortDate(d.coverage.from)}` : "";
   const keyItems = ["you", ...(facts.maxM > 1e-6 ? ["your agents"] : [])];
 
   const n = d.n;

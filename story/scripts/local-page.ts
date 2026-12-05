@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Page } from "playwright";
-import { writePage } from "../../cli/lib/page.js";
+import { pageKeys, writePage } from "../../cli/lib/page.js";
+import { startPostHandoff } from "../../cli/lib/post-handoff.js";
 import { sampleRecap } from "../../fixtures/gen";
 import { DIST, launch } from "./browser";
 import { syntheticInsights } from "./insights-fixture";
@@ -339,10 +340,6 @@ async function blockedComposer() {
   await page.waitForFunction(() => document.getElementById("share-status")?.textContent?.includes("Copied the previous card."), null, { timeout: 3000 });
   assert.equal(await draft.getAttribute("href"), newDraft, "the copy acknowledgement keeps the new draft");
   await page.close();
-  const opened = await cardPage("opened");
-  await opened.click("#post-bsky");
-  assert.equal(await opened.locator("#share-status").innerText(), "The post is written. Paste the card into it.");
-  await opened.close();
 }
 
 async function badDropThenGood() {
@@ -455,8 +452,8 @@ async function linksOff() {
 async function linkInstructions() {
   const page = await browser.newPage({ viewport: { width: 540, height: 960 } });
   for (const [interactive, expected] of [
-    [false, "For a link others can open, run npx wywa --link."],
-    [true, "For a link others can open, press l in your terminal (or run npx wywa --link)."],
+    [false, "For a full share link, run npx wywa --link."],
+    [true, "For a full share link, press l in your terminal."],
   ] as const) {
     writePage(template, { recap, share: { ...share, interactive, terminalUntil: Date.now() + 60_000 } }, file);
     await page.goto(`${pathToFileURL(file).href}?paused=1&nosound=1&t=999999`);
@@ -478,7 +475,7 @@ async function terminalQuit() {
   assert.match(await note.innerText(), /press l in your terminal/);
   writePage(template, { recap, share: { ...slot, interactive: false } }, file);
   await page.clock.fastForward(22_000);
-  await page.waitForFunction(() => document.getElementById("link-note")?.textContent === "For a link others can open, run npx wywa --link.", null, { timeout: 6000 });
+  await page.waitForFunction(() => document.getElementById("link-note")?.textContent === "For a full share link, run npx wywa --link.", null, { timeout: 6000 });
   assert.equal(await page.locator("iframe.probe").count(), 0);
   await page.close();
 }
@@ -526,7 +523,7 @@ async function terminalExpires() {
   const url = `${pathToFileURL(file).href}?paused=1&nosound=1&t=999999`;
   const slot = { ...share, terminalRun: "synthetic-terminal", interactive: true };
   const note = page.locator("#link-note");
-  const expired = "If wywa is still open in your terminal, press l there. Otherwise run npx wywa --link.";
+  const expired = "If wywa is still open in your terminal, press l there for a full share link. Otherwise run npx wywa --link.";
   for (const duration of [60_000, 6 * 60_000]) {
     const now = await page.evaluate(() => Date.now());
     writePage(template, { recap, share: { ...slot, terminalUntil: now + duration } }, file);
@@ -604,6 +601,14 @@ async function notesWithTerminalHint() {
 
 async function refusedDropWhileReading() {
   const page = await browser.newPage({ viewport: { width: 540, height: 960 } });
+  await page.addInitScript(() => {
+    Object.defineProperty(crypto, "subtle", { value: undefined });
+    const replies: string[][] = [];
+    Object.assign(window, { probeReplies: replies });
+    addEventListener("message", ({ data }) => {
+      if (data?.wywo === "probe") replies.push(Object.keys(data).sort());
+    });
+  });
   writePage(template, { reading: { state: "reading", writtenAt: Date.now(), homes: { claude: 1 } } }, file);
   await page.goto(`${pathToFileURL(file).href}?paused=1&nosound=1`);
   await page.waitForFunction(() => window.reading?.state() === "reading");
@@ -617,21 +622,147 @@ async function refusedDropWhileReading() {
   writePage(template, { recap, share }, file);
   await page.waitForFunction(() => typeof window.story?.renderAt === "function", null, { timeout: 8000 }).catch(() => assert.fail("the reading screen stopped asking for its story after a refused drop"));
   assert.equal(await page.locator(".error").count(), 0, "the story that arrived clears the refused file's error");
+  const replies = await page.evaluate(() => (window as unknown as { probeReplies: string[][] }).probeReplies);
+  assert.ok(replies.length > 0);
+  for (const keys of replies) assert.deepEqual(keys, ["challenge", "id", "wywo"]);
   await page.close();
 }
 
-async function composeHasNoOpener() {
-  const context = await browser.newContext({ viewport: { width: 540, height: 960 } });
-  await context.route("https://x.com/**", (route) => route.fulfill({ contentType: "text/html", body: "<script>document.title = window.opener === null ? 'no opener' : 'opener'</script>" }));
-  const page = await context.newPage();
-  writePage(template, { recap, share }, file);
-  await page.goto(`${pathToFileURL(file).href}?paused=1&nosound=1&t=999999`);
-  await page.locator("#copy").waitFor({ state: "visible" });
-  const [popup] = await Promise.all([context.waitForEvent("page"), page.click("#post-x")]);
-  await popup.waitForFunction(() => document.title !== "");
-  assert.equal(await popup.title(), "no opener", "the compose page cannot reach the story's page");
-  assert.equal(await page.locator("#share-status").innerText(), "The post is written. Paste the card into it.");
-  await context.close();
+async function composeCopiesSelectedCard() {
+  const context = await browser.newContext({
+    viewport: { width: 540, height: 960 }, permissions: ["clipboard-read", "clipboard-write"],
+  });
+  try {
+    await context.route("https://x.com/**", (route) => route.fulfill({
+      contentType: "text/html", body: "<script>document.title = window.opener === null ? 'no opener' : 'opener'</script>",
+    }));
+    const page = await context.newPage();
+    writePage(template, { recap, share: { ...share, interactive: true, terminalUntil: Date.now() - 1000, postPort: 18181 } }, file);
+    await page.goto(`${pathToFileURL(file).href}?paused=1&nosound=1&t=999999`);
+    await page.locator('[data-card-shape="feed"]').click();
+    await page.waitForFunction(() => document.querySelector<HTMLImageElement>("#card-preview-img")?.naturalHeight === 1350);
+    const [popup] = await Promise.all([context.waitForEvent("page"), page.click("#post-x")]);
+    await popup.waitForFunction(() => document.title !== "");
+    assert.equal(await popup.title(), "no opener", "the compose page cannot reach the story's page");
+    assert.equal(new URL(popup.url()).pathname, "/intent/post");
+    assert.match(new URL(popup.url()).searchParams.get("text") ?? "", /npx wywa$/);
+    await popup.close();
+    await page.bringToFront();
+    const status = page.locator("#share-status");
+    await page.waitForFunction(() => document.getElementById("share-status")?.textContent?.includes("Card copied."));
+    assert.equal(await status.innerText(), "Card copied. Press ⌘V / Ctrl+V in the post to add it.");
+    const dimensions = await page.evaluate(async () => {
+      const [item] = await navigator.clipboard.read();
+      const image = await createImageBitmap(await item.getType("image/png"));
+      return [image.width, image.height];
+    });
+    assert.deepEqual(dimensions, [1080, 1350]);
+  } finally {
+    await context.close();
+  }
+}
+
+async function composeThroughHandoff() {
+  const context = await browser.newContext({ viewport: { width: 568, height: 320 } });
+  const composeUrl = "https://compose.invalid/intent/compose?text=synthetic";
+  const posts: string[] = [];
+  const server = await startPostHandoff(pageKeys.postToken, async (target: string) => {
+    posts.push(target);
+    return composeUrl;
+  });
+  try {
+    await context.route("https://bsky.app/**", (route) => route.fulfill({ body: "synthetic compose window" }));
+    const page = await context.newPage();
+    writePage(template, {
+      recap, share: { ...share, interactive: true, terminalUntil: Date.now() + 60_000, postPort: server.port },
+    }, file);
+    await page.goto(`${pathToFileURL(file).href}?paused=1&nosound=1&t=999999`);
+    await page.locator('[data-card-shape="feed"]').click();
+    const button = page.locator("#post-bsky");
+    assert.match(await button.getAttribute("aria-describedby") ?? "", /\blink-note\b/);
+    assert.match(await page.locator("#link-note").innerText(), /^Opening a post uploads only the wide card, the post numbers, the year and the constellation\./);
+    const [popup] = await Promise.all([
+      context.waitForEvent("page"),
+      context.waitForEvent("response", {
+        predicate: (response) => response.url().startsWith(`http://127.0.0.1:${server.port}/post?`) &&
+          response.status() === 302 && response.headers().location === composeUrl,
+        timeout: 5000,
+      }),
+      button.click(),
+    ]);
+    assert.deepEqual(posts, ["bluesky"]);
+    const status = page.locator("#share-status");
+    assert.match(await status.innerText(), /^If Bluesky didn't open, press b in the terminal\./);
+    const fallback = status.getByRole("button", { name: "Copy card and open post" });
+    assert.equal(await fallback.evaluate((button) => {
+      const { x, y, width, height } = button.getBoundingClientRect();
+      return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+    }), true, "the recovery button is hittable in the pinned slot");
+    await popup.close();
+    const [retry] = await Promise.all([context.waitForEvent("page"), fallback.click()]);
+    await retry.waitForURL("https://bsky.app/intent/compose?text=*");
+    assert.match(new URL(retry.url()).searchParams.get("text") ?? "", /npx wywa$/);
+    assert.deepEqual(posts, ["bluesky"]);
+  } finally {
+    server.close();
+    await context.close();
+  }
+}
+
+async function handoffRejectsOtherRequests() {
+  const context = await browser.newContext();
+  const posts: string[] = [];
+  const server = await startPostHandoff(pageKeys.postToken, async (target: string) => {
+    posts.push(target);
+    return "about:blank";
+  });
+  try {
+    const home = `http://127.0.0.1:${server.port}/test`;
+    const url = `http://127.0.0.1:${server.port}/post?token=${pageKeys.postToken}&to=x`;
+    await context.route(home, (route) => route.fulfill({
+      contentType: "text/html",
+      body: `<img id="image"><iframe name="embedded"></iframe><a href="${url}" target="embedded">Open in frame</a>`,
+    }));
+    const page = await context.newPage();
+    await page.goto(home);
+    const [image] = await Promise.all([
+      page.waitForResponse(url, { timeout: 5000 }),
+      page.locator("#image").evaluate((element: HTMLImageElement, src) => { element.src = src; }, url),
+    ]);
+    assert.equal(image.status(), 403, "image request");
+    assert.equal(await page.evaluate(async (src) => (await fetch(src)).status, url), 403, "fetch request");
+    const [frame] = await Promise.all([
+      page.waitForResponse(url, { timeout: 5000 }),
+      page.getByRole("link", { name: "Open in frame" }).click(),
+    ]);
+    assert.equal(frame.status(), 403, "iframe navigation with a click");
+    assert.deepEqual(posts, []);
+  } finally {
+    server.close();
+    await context.close();
+  }
+}
+
+async function foreignFrameGetsNoProbe() {
+  const page = await browser.newPage();
+  const foreign = join(dir, "foreign.html");
+  const data = syntheticInsights(recap, "foreign-frame");
+  data.tagline = { text: "Synthetic personal note", personal: true };
+  writePage(template, { recap, share, insights: { state: "ready", data } }, file);
+  const storyUrl = pathToFileURL(file).href;
+  writeFileSync(foreign, `<!doctype html><body>
+    <script>window.replies = []; addEventListener("message", (event) => replies.push(event.data));</script>
+    <iframe src="${storyUrl}?wywo-probe=1"></iframe>
+    <iframe src="${storyUrl}?wywo-probe=read:1#foreign-challenge"></iframe>`);
+  await page.goto(pathToFileURL(foreign).href);
+  const frames = page.frames().slice(1);
+  assert.equal(frames.length, 2);
+  for (const frame of frames) {
+    assert.equal(new URL(frame.url()).pathname, new URL(storyUrl).pathname);
+    assert.match(await frame.locator("#wywo-insights").textContent() ?? "", /Synthetic personal note/);
+  }
+  assert.deepEqual(await page.evaluate(() => (window as unknown as { replies: unknown[] }).replies), []);
+  await page.close();
 }
 
 async function reducedMotionCommand() {
@@ -972,14 +1103,331 @@ async function ultrawideTapZones() {
   await page.close();
 }
 
+async function mobileClosedEndLayout() {
+  const hash = "synthetic-mobile-closed";
+  writePage(
+    template,
+    {
+      recap,
+      share: {
+        ...share, interactive: true, terminalUntil: Date.now() + 60_000,
+        postPort: 18181,
+      },
+      recapIdentity: { hash },
+      insights: { state: "ready", data: syntheticInsights(recap, hash) },
+    },
+    file,
+  );
+  const viewports: { width: number; height: number; portrait: boolean; safeBottom?: number }[] = [
+    { width: 320, height: 568, portrait: true },
+    { width: 360, height: 640, portrait: true },
+    { width: 360, height: 720, portrait: true },
+    { width: 390, height: 568, portrait: true },
+    { width: 390, height: 600, portrait: true },
+    { width: 390, height: 667, portrait: true },
+    { width: 390, height: 701, portrait: true },
+    { width: 393, height: 727, portrait: true },
+    { width: 390, height: 844, portrait: true },
+    { width: 568, height: 320, portrait: false },
+    { width: 667, height: 375, portrait: false },
+    { width: 844, height: 390, portrait: false },
+    { width: 844, height: 280, portrait: false, safeBottom: 34 },
+    { width: 580, height: 521, portrait: false },
+    { width: 1024, height: 521, portrait: false },
+    { width: 1280, height: 560, portrait: false },
+    { width: 1440, height: 600, portrait: false },
+  ];
+  for (const { width, height, portrait, safeBottom = 0 } of viewports) {
+    const tag = safeBottom ? `${width}x${height}(insetB=${safeBottom})` : `${width}x${height}`;
+    const page = await browser.newPage({ viewport: { width, height } });
+    if (safeBottom > 0) {
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { bottom: safeBottom } });
+    }
+    // Force image clipboard denial AND blocked popup return value to exercise both recovery flows.
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "clipboard", {
+        value: { write: () => Promise.reject(new Error("denied")), writeText: () => Promise.reject(new Error("denied")) },
+      });
+      window.open = () => null;
+    });
+    await page.goto(`${pathToFileURL(file).href}?paused=1&nosound=1&t=999999`);
+    await page.locator("#link-note").waitFor({ state: "visible" });
+    await page.locator("#notes-btn").waitFor({ state: "visible" });
+    const safeH = height - safeBottom;
+    const measure = () =>
+      page.evaluate(([vw, vh]) => {
+        const probe = (sel: string) => {
+          const el = document.querySelector<HTMLElement>(sel);
+          if (!el) return null;
+          const r = el.getBoundingClientRect();
+          const cx = r.left + r.width / 2;
+          const cy = r.top + r.height / 2;
+          const inBounds = r.top >= -0.5 && r.bottom <= vh + 0.5 && r.left >= -0.5 && r.right <= vw + 0.5 && r.width > 0 && r.height > 0;
+          const hit = inBounds ? document.elementFromPoint(cx, cy) : null;
+          return { sel, top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height, inBounds, hittable: !!hit && (hit === el || el.contains(hit)) };
+        };
+        const box = (id: string) => {
+          const r = document.getElementById(id)!.getBoundingClientRect();
+          return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, height: r.height };
+        };
+        const statusEl = document.getElementById("share-status")!;
+        const sr = statusEl.getBoundingClientRect();
+        const notesDisplay = getComputedStyle(document.getElementById("share-notes")!).display;
+        return {
+          open: (document.getElementById("card-preview") as HTMLDialogElement).open,
+          status: statusEl.textContent ?? "",
+          statusRect: { top: sr.top, bottom: sr.bottom, left: sr.left, right: sr.right, height: sr.height, scrollH: statusEl.scrollHeight },
+          statusLink: probe("#share-status a"),
+          notesDisplay,
+          cmd: box("cmd"),
+          share: box("share"),
+          replayBox: box("replay"),
+          controls: [
+            '#card-shape [data-card-shape="wide"]',
+            '#card-shape [data-card-shape="feed"]',
+            '#card-shape [data-card-shape="story"]',
+            "#copy",
+            "#post-x",
+            "#post-bsky",
+            "#notes-btn",
+            "#replay",
+          ].map((sel) => probe(sel)!),
+          close: probe("#card-preview-close")!,
+        };
+      }, [width, safeH] as const);
+
+    const assertAllHittable = (m: Awaited<ReturnType<typeof measure>>, phase: string, expectStatus = false, expectLink = false) => {
+      assert.notEqual(m.notesDisplay, "none", `${tag} (${phase}): passive share notes must remain reachable (not display:none)`);
+      for (const c of m.controls) {
+        assert.ok(c.inBounds && c.width >= 20 && c.height >= 20 && c.hittable, `${tag} (${phase}): ${c.sel} not fully hittable (${JSON.stringify(c)})`);
+      }
+      if (expectStatus) {
+        assert.ok(
+          m.statusRect.height > 8 &&
+            m.statusRect.top >= m.share.top - 0.5 &&
+            m.statusRect.bottom <= m.share.bottom + 0.5 &&
+            m.statusRect.bottom <= safeH + 0.5 &&
+            m.statusRect.height + 1.5 >= m.statusRect.scrollH,
+          `${tag} (${phase}): status clipped (status=${JSON.stringify(m.statusRect)}, share=${JSON.stringify(m.share)}, safeH=${safeH})`,
+        );
+      }
+      if (expectLink) {
+        assert.ok(m.statusLink && m.statusLink.inBounds && m.statusLink.hittable, `${tag} (${phase}): Open the post link not visible & hittable without scrolling (${JSON.stringify(m.statusLink)})`);
+      }
+      if (!m.open && portrait) {
+        assert.ok(m.cmd.bottom <= m.share.top + 1.5, `${tag} (${phase}): cmd bottom ${m.cmd.bottom} overlaps share top ${m.share.top}`);
+        assert.ok(m.share.bottom <= m.replayBox.top + 0.5, `${tag} (${phase}): share bottom ${m.share.bottom} overlaps replay top ${m.replayBox.top}`);
+      }
+      if (!m.open && !portrait) {
+        const overlapsCmd = (b: { top: number; bottom: number; left: number; right: number }) =>
+          Math.min(b.right, m.cmd.right) - Math.max(b.left, m.cmd.left) > 1 && Math.min(b.bottom, m.cmd.bottom) - Math.max(b.top, m.cmd.top) > 1;
+        assert.equal(overlapsCmd(m.share), false, `${tag} (${phase}): share overlaps cmd`);
+        assert.equal(overlapsCmd(m.replayBox), false, `${tag} (${phase}): replay overlaps cmd`);
+      }
+    };
+
+    const rest = await measure();
+    assert.equal(rest.open, false, `${tag}: preview closed at rest`);
+    assertAllHittable(rest, "closed-rest");
+
+    // On full-height landscape viewports (>= 320 px), prove zero dial-rim occlusion: compare bright pixels on the settled dial rim with controls visible vs hidden.
+    if (!portrait && height >= 320) {
+      const shotWith = await page.screenshot();
+      await page.evaluate(() => {
+        document.getElementById("end-controls")!.style.visibility = "hidden";
+      });
+      const shotClear = await page.screenshot();
+      await page.evaluate(() => {
+        document.getElementById("end-controls")!.style.visibility = "";
+      });
+      const dims = await page.evaluate(
+        async ([aB64, bB64]) => {
+          const load = async (b64: string) => {
+            const img = new Image();
+            img.src = `data:image/png;base64,${b64}`;
+            await img.decode();
+            const c = document.createElement("canvas");
+            c.width = img.naturalWidth;
+            c.height = img.naturalHeight;
+            const ctx = c.getContext("2d")!;
+            ctx.drawImage(img, 0, 0);
+            return { w: c.width, h: c.height, d: ctx.getImageData(0, 0, c.width, c.height).data };
+          };
+          const [wImg, cImg] = await Promise.all([load(aB64), load(bB64)]);
+          const fr = document.getElementById("frame")!.getBoundingClientRect();
+          const sx = wImg.w / window.innerWidth;
+          const sy = wImg.h / window.innerHeight;
+          // Wide card dial: cx=1380/1920, cy=440/1080, R_DIAL=362/1080 of frame height.
+          const cx = (fr.left + fr.width * (1380 / 1920)) * sx;
+          const cy = (fr.top + fr.height * (440 / 1080)) * sy;
+          const r = fr.height * (362 / 1080) * sy;
+          let bright = 0;
+          let dimmed = 0;
+          // Sample lower arc of the dial rim (bottom 120 degrees, ±4 px radial band).
+          for (let deg = 30; deg <= 150; deg += 1) {
+            const th = (deg * Math.PI) / 180;
+            for (let dr = -3; dr <= 3; dr++) {
+              const px = Math.round(cx + (r + dr) * Math.cos(th));
+              const py = Math.round(cy + (r + dr) * Math.sin(th));
+              if (px < 0 || py < 0 || px >= cImg.w || py >= cImg.h) continue;
+              const k = (py * cImg.w + px) * 4;
+              const lumC = 0.2126 * cImg.d[k] + 0.7152 * cImg.d[k + 1] + 0.0722 * cImg.d[k + 2];
+              if (lumC >= 35) {
+                bright++;
+                const lumW = 0.2126 * wImg.d[k] + 0.7152 * wImg.d[k + 1] + 0.0722 * wImg.d[k + 2];
+                if (lumW < lumC * 0.5) dimmed++;
+              }
+            }
+          }
+          return { bright, dimmed };
+        },
+        [shotWith.toString("base64"), shotClear.toString("base64")] as const,
+      );
+      assert.ok(dims.bright > 20 && dims.dimmed === 0, `${tag}: dial rim obscured (${dims.dimmed} of ${dims.bright} bright rim pixels dimmed)`);
+    }
+
+    // Trigger denied-copy status while closed and verify full status + every control stay visible & hittable without scrolling.
+    await page.click("#copy");
+    await page.waitForFunction(() => (document.getElementById("share-status")?.textContent ?? "").includes("saved instead"), null, { timeout: 5000 });
+    const withCopyStatus = await measure();
+    assert.equal(withCopyStatus.open, false, `${tag}: preview still closed after copy fallback`);
+    assertAllHittable(withCopyStatus, "closed-copy-fallback", true, false);
+
+    // Trigger blocked-popup fallback on Post on Bluesky while closed and verify "Open the post" link is visible & hittable without scrolling.
+    await page.click("#post-bsky");
+    await page.waitForFunction(() => !!document.querySelector("#share-status a"), null, { timeout: 5000 });
+    const withPopupStatus = await measure();
+    assert.equal(withPopupStatus.open, false, `${tag}: preview still closed after blocked popup`);
+    assertAllHittable(withPopupStatus, "closed-blocked-popup", true, true);
+
+    // Open preview (Story on portrait, Feed on landscape) and exercise BOTH denied copy AND blocked popup while open.
+    await page.click(`#card-shape [data-card-shape="${portrait ? "story" : "feed"}"]`);
+    await page.waitForFunction(() => (document.getElementById("card-preview") as HTMLDialogElement).open, null, { timeout: 5000 });
+    await page.click("#copy");
+    await page.waitForFunction(() => (document.getElementById("share-status")?.textContent ?? "").includes("saved instead"), null, { timeout: 5000 });
+    const openedCopy = await measure();
+    assert.equal(openedCopy.open, true, `${tag}: preview open after copy fallback`);
+    assert.ok(openedCopy.close.inBounds && openedCopy.close.hittable, `${tag} (open-copy): Close button not fully hittable (${JSON.stringify(openedCopy.close)})`);
+    assertAllHittable(openedCopy, "open-copy-fallback", true, false);
+
+    await page.click("#post-bsky");
+    await page.waitForFunction(() => !!document.querySelector("#share-status a"), null, { timeout: 5000 });
+    const opened = await measure();
+    assert.equal(opened.open, true, `${tag}: preview open after blocked popup`);
+    assert.ok(opened.close.inBounds && opened.close.hittable, `${tag} (open-popup): Close button not fully hittable (${JSON.stringify(opened.close)})`);
+    assertAllHittable(opened, "open-blocked-popup", true, true);
+
+    await page.click("#card-preview-close");
+    const after = await measure();
+    assert.equal(after.open, false, `${tag}: Close button dismissed preview`);
+    assertAllHittable(after, "after-close", true, true);
+    await page.close();
+  }
+}
+
+async function cardPreviewEdgeCases() {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  writePage(template, { recap, share }, file);
+  await page.goto(`${pathToFileURL(file).href}?paused=1&nosound=1&t=999999`);
+  await page.locator("#copy").waitFor({ state: "visible" });
+
+  // 1. Closing and reopening in one task must keep #end-controls inside the open modal after the queued close event runs.
+  const sameTask = await page.evaluate(async () => {
+    const storyBtn = document.querySelector<HTMLButtonElement>('#card-shape [data-card-shape="story"]')!;
+    const closeBtn = document.getElementById("card-preview-close") as HTMLButtonElement;
+    storyBtn.click();
+    closeBtn.click();
+    storyBtn.click();
+    await new Promise((r) => setTimeout(r, 50));
+    const dlg = document.getElementById("card-preview") as HTMLDialogElement;
+    const controls = document.getElementById("card-preview-controls")!;
+    const end = document.getElementById("end-controls")!;
+    return { open: dlg.open, inside: controls.contains(end) };
+  });
+  assert.deepEqual(sameTask, { open: true, inside: true }, "queued close event must not detach controls from a reopened preview");
+
+  // 2. Preview failure on shape switch clears old image src/alt and hides the broken image.
+  await page.waitForFunction(() => (document.getElementById("card-preview-img") as HTMLImageElement).dataset.previewShape === "story", null, { timeout: 10_000 });
+  const failed = await page.evaluate(async () => {
+    const s = window.story! as any;
+    const orig = s.card.bind(s);
+    s.card = (sh: string) => (sh === "feed" ? Promise.reject(new Error("boom")) : orig(sh));
+    document.querySelector<HTMLButtonElement>('#card-shape [data-card-shape="feed"]')!.click();
+    await new Promise((r) => setTimeout(r, 60));
+    const img = document.getElementById("card-preview-img") as HTMLImageElement;
+    return {
+      hasSrc: img.hasAttribute("src"),
+      alt: img.alt,
+      hidden: img.hidden,
+      shape: img.dataset.previewShape ?? "",
+      status: document.getElementById("share-status")?.textContent ?? "",
+    };
+  });
+  assert.deepEqual(
+    failed,
+    { hasSrc: false, alt: "", hidden: true, shape: "", status: "The card preview could not be drawn." },
+    "failed preview clears previous shape image and alt",
+  );
+  await page.click("#card-preview-close");
+
+  // 3. Dropping a recap with 2026-99-99 coverage date, poisoned evidence, poisoned year generations/dates, and invalid run timestamps never throws or leaks.
+  const poisoned = {
+    ...recap,
+    coverage: { ...recap.coverage, partial: true, agentWorkFrom: "2026-99-99" },
+    agentWork: {
+      ...recap.agentWork,
+      longestRun: { ...recap.agentWork.longestRun, startedAt: "2026-10-08T15:15:99+99:99", endedAt: undefined },
+    },
+    archetype: { ...recap.archetype, evidence: [{ label: "Secret", value: "CEDAR HARBOR" }] },
+    timeline: {
+      months: [
+        { month: "2026-05", all: { agentMinutes: 6000, presentMinutes: 4000, longestRunMinutes: 120, longestRunStartedAt: null, maxParallel: 4, activeDays: 18 }, sources: {} },
+        { month: "2026-06", all: { agentMinutes: 8000, presentMinutes: 4000, longestRunMinutes: 180, longestRunStartedAt: null, maxParallel: 6, activeDays: 18 }, sources: {} },
+        { month: "2026-07", all: { agentMinutes: 10000, presentMinutes: 4000, longestRunMinutes: 240, longestRunStartedAt: null, maxParallel: 8, activeDays: 18 }, sources: {} },
+      ],
+      generations: [
+        { family: "claude", version: "5", label: "POISONED MODEL LABEL", firstUsed: "2026-06-10", sessions: 80 },
+        { family: "claude", version: "5.2", label: "Claude 5.2", firstUsed: "2026-05-32", sessions: 90 },
+      ],
+    },
+  };
+  await dropFile(page, JSON.stringify(poisoned));
+  await page.waitForFunction(() => window.story?.recap.coverage.agentWorkFrom === "2026-99-99", null, { timeout: 5000 });
+  const auditLines = await page.evaluate(() => {
+    const s = window.story! as any;
+    const out: string[] = [];
+    for (const id of ["out", "year", "trust", "constellation", "card"]) {
+      const sc = s.scenes.find((x: any) => x.id === id);
+      if (!sc) continue;
+      s.audit.on = true;
+      s.audit.draws.length = 0;
+      s.renderAt(sc.endMs - 100);
+      s.audit.on = false;
+      out.push(...s.audit.draws.map((d: any) => d.s as string));
+    }
+    return out;
+  });
+  assert.equal(errors.length, 0, `no pageerror on poisoned drop: ${errors.join("; ")}`);
+  assert.equal(auditLines.some((s) => /cedar|harbor|poisoned|1 Jan|15:15|00:00/i.test(s)), false, `poisoned drop leaked: ${auditLines.join(" | ")}`);
+  await page.close();
+}
+
 try {
   for (const [name, check] of [
+    ["on portrait (360×640..390×844) and landscape (568×320..844×390) with notes and copy fallback, every control stays hittable open and closed", mobileClosedEndLayout],
+    ["card preview guards queued close events, clears failed previews and rejects invalid drop dates/evidence", cardPreviewEdgeCases],
     ["Play screen opens at 16:9 and 9:16, starts film/sound/fullscreen, and F toggles without pausing", playScreenAndFullscreen],
     ["double-clicking Play, resizing on the Play screen, and dropping a recap on the Play screen stay clean", doubleClickDropAndResizeOnPlay],
     ["missing/disallowed fullscreen hides the toggle while transient refusal keeps it retryable", fullscreenFallbacks],
     ["in 21:9, tap thirds measure the centered frame and outer bands skip back and forward", ultrawideTapZones],
     ["with reduced motion, the share actions and the command to select show as soon as the command does", reducedMotionCommand],
-    ["the compose window it opens has no opener", composeHasNoOpener],
+    ["an expired handoff copies the selected feed PNG, opens X and drops the opener", composeCopiesSelectedCard],
+    ["a live handoff opens a loopback navigation and offers clipboard fallback", composeThroughHandoff],
+    ["the handoff refuses image, fetch and iframe requests with the right token", handoffRejectsOtherRequests],
+    ["a foreign framing page receives no story probe reply", foreignFrameGetsNoProbe],
     ["a refused drop while reading leaves the reading and its poll alone, and its error goes when the story arrives", refusedDropWhileReading],
     ["cards the command could not write are never said to be in the folder, and no link is offered", cardsFailed],
     ["when links are off, a made clip and cards do not advertise a link", linksOff],

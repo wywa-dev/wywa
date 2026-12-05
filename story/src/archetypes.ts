@@ -8,6 +8,5 @@ export const knownArchetype = (id: unknown): id is string => typeof id === "stri
 
 export function archetypeOf(id: unknown): Named {
   if (typeof id === "string" && Object.hasOwn(BY_ID, id)) return BY_ID[id];
-  const words = typeof id === "string" ? id.replace(/[^a-z0-9]+/gi, " ").trim() : "";
-  return { name: words ? `The ${words.replace(/\b\w/g, (c) => c.toUpperCase())}` : "Your constellation", tagline: "" };
+  return { name: "Your constellation", tagline: "" };
 }

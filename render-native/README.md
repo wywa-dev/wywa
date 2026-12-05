@@ -100,7 +100,7 @@ Until the end card, `npx wywa` stands in a warm outline at 56 px along the botto
 
 **The mark** (`src/mark.rs`) is the story's `story/src/mark.ts`, ported step for step: the same stars, lines and warm star for the same recap, rounded to a grid of 10,000 units per unit, with integer arithmetic and IEEE `+ - * /` and `sqrt` only, and sine by polynomial. Up to 14 of the peak day's sessions: the deepest delegation chain, then the sessions working at the peak (`fleet.peakParallel.sessionIds`, or those running at `peakParallel.at` when the recap has no ids), then the most descendants and the longest runs, each with its parent. Started sessions sit off their parent, the rest round a ring by start order and time of day. Lines are parent links, a minimum spanning tree and two short loops. Fewer than 6 sessions: the busiest days; fewer than 3 busy days: the busiest hours of the week. The fleet beat also takes its bodies from `sessionIds` when the recap has them, and each body's points gather on its own star.
 
-**Archetype names and taglines** come from `copy/archetypes.json`, compiled in, the file every surface reads. An id it does not name draws "Your constellation" with the first evidence that repeats no number on screen.
+**Archetype names and taglines** come from `copy/archetypes.json`, compiled in, the file every surface reads. An id it does not name draws "Your constellation" with a fallback tagline derived only from safe numeric totals.
 
 ## The terminal player
 

@@ -112,9 +112,11 @@ async function driveLink(o, run, endpoint, cap, c) {
   const out = outDir(paths, "link");
   const r = spawnSync("python3", [join(paths.src, "cli", "scripts", "measure", "keys.py"), paths.home, "--", "node", join(paths.src, "cli", "bin", "wywo.js"), "--only-dirs", "--claude-dir", join(paths.home, ".claude"), "--out-dir", out], { env: appEnv(paths, { WYWO_LINK_ENDPOINT: endpoint }), encoding: "utf8", timeout: 300_000 });
   const text = `${r.stdout}${r.stderr}`;
-  const command = /npx wywa --delete (\S+) ([A-Za-z0-9_-]{43})/.exec(text);
+  const published = new RegExp(`✦ (${endpoint.replace(/[.]/g, "\\.")}/[A-Za-z0-9_-]{16})\\b`);
+  const url = published.exec(text)?.[1];
+  const commands = [...text.matchAll(/npx wywa --delete (\S+) ([A-Za-z0-9_-]{43})/g)];
+  const command = commands.find(([, target]) => target === url);
   const token = command?.[2] ?? /shown only once: ([A-Za-z0-9_-]{43})/.exec(text)?.[1];
-  const url = new RegExp(`${endpoint.replace(/[.]/g, "\\.")}/([A-Za-z0-9_-]{16})\\b`).exec(text)?.[0];
   writeFileSync(join(cap, "keys.txt"), mask(`${text}exit ${r.status ?? r.signal}\n`, token));
   console.log(mask(text.split("\n").filter((l) => /^(PASS|FAIL) /.test(l)).join("\n"), token));
   const fails = text.match(/^FAIL .*/gm) ?? [];
@@ -219,6 +221,13 @@ async function driveLink(o, run, endpoint, cap, c) {
     const del = await get(`${endpoint}/api/links/${id}`, { method: "DELETE", headers: { authorization: `Bearer ${token}` } });
     c.check("the delete token deletes the link", del.status >= 200 && del.status < 300, `status ${del.status}`);
   }
+  for (const [, target, code] of commands) {
+    if (target === url || !target.startsWith(`${endpoint}/`)) continue;
+    const cardId = target.slice(endpoint.length + 1);
+    if (/^[A-Za-z0-9_-]{16}$/.test(cardId)) {
+      await get(`${endpoint}/api/links/${cardId}`, { method: "DELETE", headers: { authorization: `Bearer ${code}` } });
+    }
+  }
   const gone = await get(url);
   const goneHtml = gone.body.toString("utf8");
   const goneAlso = ctaAlsoHrefs(goneHtml);
@@ -269,8 +278,8 @@ async function driveHome(run, endpoint, cap, c, before = false) {
   const codes = [...html.matchAll(/<code>([^<]*)<\/code>/g)].map((m) => m[1]);
   const source = /<a class="src" href="(https:\/\/github\.com\/[^"]+)"/.exec(html)?.[1];
   check(
-    "home: / sets the headline over the sky and gives npx wywa, three promise lines and the source, under a policy of hashes",
-    home.status === 200 && html.includes('<div class="sky" aria-hidden="true"><canvas>') && /<h1><span>The world your agents built<\/span>/.test(html) && promise.length === 3 && codes.length > 0 && codes.every((t) => t === "npx wywa") && Boolean(source) && /^default-src 'none'/.test(csp) && !/unsafe-inline|data:/.test(csp),
+    "home: / sets the headline over the sky and gives npx wywa, the privacy promise and the source, under a policy of hashes",
+    home.status === 200 && html.includes('<div class="sky" aria-hidden="true"><canvas>') && /<h1><span>The world your agents built<\/span>/.test(html) && promise.length === 4 && promise.includes("Opening a post uploads only the wide card, the post numbers, the year and the constellation.") && codes.length > 0 && codes.every((t) => t === "npx wywa") && Boolean(source) && /^default-src 'none'/.test(csp) && !/unsafe-inline|data:/.test(csp),
     `status ${home.status}; ${promise.length} promise lines; commands ${JSON.stringify(codes)}; source ${source ?? "none"}`,
   );
   const image = /<meta property="og:image" content="([^"]+)"/.exec(html)?.[1] ?? "";

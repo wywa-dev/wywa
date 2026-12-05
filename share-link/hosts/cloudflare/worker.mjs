@@ -3,7 +3,7 @@
 // it. A daily cron sweeps abandoned uploads and expired links. The home page and its files come
 // from server/home.gen.mjs, committed and checked by wrangler's build command (wrangler.toml).
 
-import { createHandler } from "../../server/handler.mjs";
+import { createHandler, DEFAULT_DAILY_LINK_CAP } from "../../server/handler.mjs";
 import { homeSite } from "../../server/home.mjs";
 import { LEGACY_HOST, PUBLIC_ORIGIN } from "../../shared/origin.mjs";
 import { bindingLimiter, r2Store } from "./r2.mjs";
@@ -17,7 +17,7 @@ function handlerFor(env) {
     clientAddress: (request) => request.headers.get("cf-connecting-ip"),
     salt: env.LIMIT_SALT || undefined,
     linkTtlDays: Number(env.LINK_TTL_DAYS ?? 365),
-    dailyLinkCap: Number(env.DAILY_LINK_CAP ?? 5000),
+    dailyLinkCap: Number(env.DAILY_LINK_CAP ?? DEFAULT_DAILY_LINK_CAP),
     adminTokenHash: env.ADMIN_TOKEN_SHA256 || null,
     home: homeSite(),
   });

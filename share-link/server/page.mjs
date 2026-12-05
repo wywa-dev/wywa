@@ -5,6 +5,7 @@
 // view), so on a slow connection the clip's first frame comes before them. Nothing loads from another
 // origin.
 
+import { postHeadline, POST_UPLOAD_PROMISE } from "../shared/post.mjs";
 import { publicRecord } from "./record.mjs";
 import { ARCHETYPE_NAMES, GITHUB_URL, HOME_LINK, SLOT_CAPTIONS, shortDate, stat, UPLOADED_NAMES } from "./copy.mjs";
 import { ARCHETYPES, FONT_FILE, LOOK } from "./look.gen.mjs";
@@ -91,6 +92,9 @@ pre{margin:0;max-width:760px;font:13px/1.55 ui-monospace,SFMono-Regular,Menlo,mo
 .maker{margin:18px 0 0;color:var(--dim);font-size:15px}
 footer{margin-top:40px;display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px 28px;color:var(--dim);font-size:15px}
 .lone{min-height:72vh;display:flex;flex-direction:column;justify-content:center;max-width:720px}
+.card-post{max-width:760px;margin:clamp(24px,4vw,48px) auto 0}
+.card-post img{display:block;width:100%;height:auto;border-radius:18px}
+.card-post h1{margin-top:24px;font-size:clamp(26px,4vw,44px);line-height:1.12}
 .lone p{color:var(--dim);font-size:19px;line-height:1.55}
 @media (max-width:860px){.hero{grid-template-columns:1fr;grid-template-areas:"facts" "clip"}.clip{width:100%;max-width:420px;justify-self:center}.grid .story,.grid .feed{grid-column:1/-1}.grid .story img{max-width:420px;margin:0 auto}}
 @media (prefers-reduced-motion:no-preference){.t1{animation:tw 3.4s ease-in-out infinite}.t2{animation:tw 4.6s ease-in-out -1.3s infinite}.t3{animation:tw 6.1s ease-in-out -2.2s infinite}}
@@ -280,7 +284,28 @@ function clipText(share, named, ending) {
   return `Their clip plays their year as points of light: ${sky}.${under} ${fleet} It ends on their constellation, ${named} ${ending}`.replace(/\s+/g, " ");
 }
 
+async function renderCardPost(meta, origin) {
+  const { share, id } = meta;
+  const canonical = `${origin}/${id}`;
+  const image = `${canonical}/wide.png`;
+  const headline = postHeadline(share.numbers, share.headline);
+  const name = ARCHETYPE_NAMES[share.archetype];
+  const first = stat(share, share.headline[0]);
+  const title = `${first.value} ${first.label} · ${name}`;
+  const description = `${headline} My constellation: ${name}.`;
+  const imageAlt = `${share.year} constellation card. ${description} ${LOOK.brand.command}`;
+  const html = `${head({ title, description, canonical, image, imageAlt })}<body><main>
+<section class="card-post">
+<img src="${esc(image)}" width="1200" height="675" alt="${esc(imageAlt)}">
+<h1>${esc(headline)}</h1>
+${command("See what your agents ran while you were away", '<p class="also"><a href="/">What is this?</a></p>')}
+</section>
+</main><script>${SCRIPT}</script></body></html>`;
+  return { html: keepBrandWhole(html), csp: await csp() };
+}
+
 export async function renderPage(meta, { origin }) {
+  if (meta.kind === "card") return renderCardPost(meta, origin);
   const { share, id } = meta;
   const name = ARCHETYPE_NAMES[share.archetype];
   const link = `${origin}/${id}`;
@@ -355,7 +380,7 @@ export async function renderHome({ origin }) {
 ${brandBar()}
 <section class="lone">
 <h1>What your agents ran while you were away</h1>
-<p>One command reads your coding agents’ history on your own machine and plays it back as a sky of light. Nothing leaves your machine unless you ask for a link, and then only the cards, the clip, its first frame and the numbers on them.</p>
+<p>One command reads your coding agents’ history on your own machine and plays it back as a sky of light. Your recap stays on your machine by default. ${POST_UPLOAD_PROMISE} A full share link asks first and uploads only the cards, the clip, its first frame and the numbers on them.</p>
 ${command("Run it", quietLinks(false))}
 </section>
 </main><script>${SCRIPT}</script></body></html>`;

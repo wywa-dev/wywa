@@ -3,8 +3,8 @@ import { execFile, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
-import { createServer } from "node:http";
-import { hostname, tmpdir } from "node:os";
+import { createServer, get } from "node:http";
+import { hostname, networkInterfaces, tmpdir } from "node:os";
 import { basename, delimiter, join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
@@ -32,6 +32,7 @@ test("--help describes what your coding agents ran while you were AFK", async (t
   const { env } = sandbox(t);
   const { stdout } = await run(process.execPath, [command, "--help"], { env, timeout: 10_000 });
   assert.equal(stdout.split("\n")[0], "while you were away: what your coding agents ran while you were AFK");
+  assert.match(stdout, /Opening a post uploads only the wide card, the post numbers, the year and the constellation\./);
 });
 
 test("the npm description says what your coding agents ran without you", () => {
@@ -133,7 +134,7 @@ test("off disables deletion even with a complete link URL", async (t) => {
 function installWithBinaries(root) {
   const pkg = installCli(root);
   mkdirSync(join(pkg, "page"));
-  writeFileSync(join(pkg, "page", "story.html"), ["recap", "wywo-reading", "wywo-share"].map((id) => `<script id="${id}" type="application/json"></script>`).join("\n"));
+  writeFileSync(join(pkg, "page", "story.html"), ["recap", "wywo-reading", "wywo-share", "wywo-keys"].map((id) => `<script id="${id}" type="application/json"></script>`).join("\n"));
 
   const binaries = join(pkg, "vendor", `${process.platform}-${process.arch}`);
   mkdirSync(binaries, { recursive: true });
@@ -457,7 +458,7 @@ test("link consent and terminal actions use the configured host", posixOnly, asy
   await t.test("the override appears in the prompt alongside the numbers the link page shows", async () => {
     const output = await terminal("override", "http://127.0.0.1:1", decline, ["--link"]);
     assert.match(output, /Upload to 127\.0\.0\.1:1 and make a link\? \[y\/N\]/);
-    const payload = output.match(/and these numbers, which the link page shows:\s*(\{[\s\S]+?\})\s+Nothing else:/);
+    const payload = output.match(/and these numbers, which the link page shows:\s*(\{[\s\S]+?\})\s+No history,/);
     assert.ok(payload, output);
     assert.deepEqual(JSON.parse(payload[1]), {
       v: 1, year: 2026, archetype: "foreman", headline: ["aloneMinutes", "peakParallel"],
@@ -578,7 +579,7 @@ test("the link key offers the vertical clip and a matching poster after a 4:5 en
   const screen = readFileSync(transcript, "utf8");
   assert.equal(result.status, 0, screen + result.stdout + result.stderr);
   assert.equal(JSON.parse(result.stdout).exit, 0, screen);
-  assert.match(screen, /A link uploads exactly these files:/);
+  assert.match(screen, /A full share link uploads these files:/);
   assert.match(screen, /while-you-were-away-2026-vertical\.mp4/);
   assert.deepEqual(JSON.parse(readFileSync(frames, "utf8")).slice(0, 4), ["--at", "0", "--shape", "vertical"]);
   assert.match(screen, /Nothing was uploaded\./);
@@ -704,7 +705,7 @@ sys.exit(os.waitstatus_to_exitcode(code))
       const screen = r.stdout.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "");
       assert.equal(r.status, status, screen);
       assert.ok(!screen.includes("The link failed"), screen);
-      assert.match(screen, /A link uploads exactly these files:/);
+      assert.match(screen, /A full share link uploads these files:/);
       assert.match(screen, /the clip's first frame {2,}\d+ KB/, "the still has its own line, with its size in KB");
       assert.match(screen, said);
       const [call] = readFileSync(frames, "utf8").trim().split("\n").map((l) => JSON.parse(l));
@@ -796,7 +797,7 @@ sys.exit(os.waitstatus_to_exitcode(code))
   });
   const screen = r.stdout.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "");
   assert.ok(readdirSync(out).some((f) => f.includes("then-and-now")), "the cards were made");
-  const list = screen.split("A link uploads exactly these files:")[1]?.split("and these numbers")[0] ?? "";
+  const list = screen.split("A full share link uploads these files:")[1]?.split("and these numbers")[0] ?? "";
   assert.ok(list.includes("-wide.png"), screen);
   assert.ok(!list.includes("then-and-now"), list);
   assert.ok(screen.includes("npx wywa --delete"), screen);
@@ -1527,5 +1528,203 @@ sys.exit(os.waitstatus_to_exitcode(code))
       else if (!name.startsWith("active-")) assert.ok(!existsSync(settings));
       assert.equal(existsSync(join(out, "story.html")), name !== "empty" && name !== "interrupt");
     });
+  }
+});
+
+test("the post keys upload just the wide card, reuse links, and fall back without waiting on an unavailable host", posixOnly, async (t) => {
+  if (spawnSync("ffmpeg", ["-version"]).status !== 0) return t.skip("ffmpeg unavailable");
+  if (spawnSync("python3", ["-c", "import pty"]).status !== 0) return t.skip("Python PTY unavailable");
+  const { root, env } = sandbox(t);
+  const entry = installWithBinaries(root);
+  const media = join(root, "media");
+  const shim = join(root, "shims");
+  mkdirSync(shim);
+  for (const name of ["open", "xdg-open"]) {
+    writeFileSync(join(shim, name), '#!/bin/sh\nprintf "%s\\n" "$1" >> "$TEST_OPENED"\n', { mode: 0o755 });
+  }
+  for (const name of ["osascript", "xclip"]) {
+    writeFileSync(join(shim, name), '#!/bin/sh\nprintf "%s\\n" "$*" >> "$TEST_COPIED"\n', { mode: 0o755 });
+  }
+  await run(process.execPath, [join(repo, "scripts/link-media.mjs"), media], { timeout: 120_000 });
+  const recap = join(root, "recap.json");
+  writeFileSync(recap, JSON.stringify({
+    schema: 1, period: { from: "2026-01-01", to: "2026-03-01" }, totals: { prompts: 17 }, rhythm: {},
+    agentWork: { minutes: 6060, minutesAlone: 120 }, fleet: { peakParallel: { sessions: 2 } },
+    archetype: { id: "foreman" }, coverage: { partial: true, agentWorkFrom: "2026-02-01" },
+  }));
+  const post = "While I was AFK, my agents worked 2 hours without me, 2 at once at their peak.\nMy constellation: The Conductor.\n\nWhat did yours run while you were away? npx wywa";
+
+  for (const mode of ["card", "l", "--link", "rejected", "timeout", "off", "non-TTY"]) {
+    await t.test(mode, async () => {
+      const out = join(root, mode);
+      const transcript = `${out}.txt`;
+      const opened = `${out}.opened`;
+      const copied = `${out}.copied`;
+      const full = mode === "l" || mode === "--link";
+      const live = mode === "card" || full;
+      const requests = [];
+      let local;
+      const endpoint = createServer(async (req, res) => {
+        const parts = [];
+        for await (const chunk of req) parts.push(chunk);
+        const data = Buffer.concat(parts);
+        requests.push({ path: req.url, method: req.method, data });
+        if (mode === "rejected") return res.writeHead(503).end();
+        if (mode === "timeout") return;
+        const result = await local.handler.fetch(new Request(`${host}${req.url}`, {
+          method: req.method, headers: req.headers, ...(data.length ? { body: data } : {}),
+        }));
+        res.writeHead(result.status, Object.fromEntries(result.headers)).end(Buffer.from(await result.arrayBuffer()));
+      });
+      await new Promise((resolve) => endpoint.listen(0, "127.0.0.1", resolve));
+      const host = `http://127.0.0.1:${endpoint.address().port}`;
+      const vars = {
+        ...env, DISPLAY: ":9", WAYLAND_DISPLAY: "", NO_COLOR: "1", TERM: "xterm",
+        PATH: shim + delimiter + env.PATH, WYWO_LINK_ENDPOINT: mode === "off" ? "off" : host,
+        TEST_OPENED: opened, TEST_COPIED: copied, TEST_MEDIA: media,
+      };
+      const args = [entry, "--recap", recap, "--out-dir", out, "--agent", "off", "--no-open", "--no-download"];
+      try {
+        if (live) local = await startLocal({ dir: `${out}.links`, home: null, origin: host });
+        if (mode === "non-TTY") {
+          await run(process.execPath, args, { env: vars, timeout: 10_000 });
+          const page = readFileSync(join(out, "story.html"), "utf8");
+          assert.doesNotMatch(page, /"postPort"/);
+          assert.deepEqual(requests, []);
+          assert.equal(existsSync(opened), false);
+          return;
+        }
+        const keys = full
+          ? [
+              ...(mode === "l" ? ["--send-on", "What did yours run", "l"] : []),
+              "--send-on", "[y/N]", "y\r",
+              "--send-on", "keep their own copy", "x@100",
+            ]
+          : ["--send-on", "What did yours run", "x"];
+        const result = await run("python3", [join(cli, "scripts/measure/pty-term.py"), "--mode", "none",
+          "--transcript", transcript, "--timeout", "12", ...keys,
+          ...(live ? ["--send-on", "X is open with the post written.", "b"] : []),
+          "--quit-after", `${live ? "Bluesky" : "X"} is open with the post written.`,
+          "--", process.execPath, ...args, ...(mode === "--link" ? ["--link"] : []),
+        ], { env: vars, timeout: 15_000 });
+        const screen = readFileSync(transcript, "utf8");
+        assert.equal(JSON.parse(result.stdout).exit, 0, screen);
+        const targets = readFileSync(opened, "utf8").trim().split("\n");
+        if (!live) {
+          assert.deepEqual(targets, [`https://x.com/intent/post?text=${encodeURIComponent(post)}`]);
+          assert.match(readFileSync(copied, "utf8"), /2026-wide\.png/);
+          assert.match(screen, /Paste the card into it/);
+          assert.equal(requests.length, mode === "off" ? 0 : 1);
+          assert.doesNotMatch(screen, /npx wywa --delete/);
+          return;
+        }
+        const [created] = requests;
+        assert.equal(created.method, "POST");
+        assert.equal(created.path, "/api/links");
+        const upload = JSON.parse(created.data);
+        assert.equal(upload.kind, full ? undefined : "card");
+        assert.deepEqual(upload.files.map(({ slot }) => slot), full ? ["clip", "still", "wide", "story", "feed"] : ["wide"]);
+        if (!full) {
+          assert.deepEqual(upload.share, {
+            v: 1, year: 2026, archetype: "foreman", headline: ["aloneMinutes", "peakParallel"],
+            numbers: { aloneMinutes: 120, peakParallel: 2 },
+          });
+          assert.deepEqual(requests[1].data, readFileSync(join(media, "card-wide.png")));
+          assert.doesNotMatch(screen, /\[y\/N\]/);
+        }
+        assert.equal(requests.filter(({ path }) => path === "/api/links").length, 1);
+        const commands = [...screen.matchAll(/npx wywa --delete (http:\/\/127\.0\.0\.1:\d+\/[\w-]+) ([\w-]+)/g)];
+        assert.equal(commands.length, 1, screen);
+        assert.match(screen, /Keep this command to delete the link\. The code is shown only once\.\r?\n  npx wywa --delete/);
+        const [, url, code] = commands[0];
+        const text = encodeURIComponent(post + "\n" + url);
+        assert.deepEqual(targets, [`https://x.com/intent/post?text=${text}`, `https://bsky.app/intent/compose?text=${text}`]);
+        assert.equal(existsSync(copied), false);
+        await run(process.execPath, [entry, "--delete", url, code], { env: vars, timeout: 10_000 });
+        const deleted = await local.handler.fetch(new Request(url));
+        assert.equal(deleted.status, 404);
+      } finally {
+        endpoint.closeAllConnections();
+        endpoint.close();
+        await local?.close();
+      }
+    });
+  }
+});
+
+test("the CLI handoff rejects invalid requests and speculation, redirects Safari, and stops listening on quit", posixOnly, async (t) => {
+  if (spawnSync("python3", ["-c", "import pty"]).status !== 0) return t.skip("Python PTY unavailable");
+  const { root, env } = sandbox(t);
+  const entry = installWithBinaries(root);
+  const out = join(root, "out");
+  const page = join(out, "story.html");
+  const transcript = join(root, "pty.txt");
+  const args = [entry, "--recap", join(repo, "fixtures/recap.sample.json"), "--out-dir", out, "--agent", "off", "--no-open", "--no-download"];
+  const media = join(root, "media");
+  mkdirSync(media);
+  cpSync(join(repo, "share-link/home/wide.png"), join(media, "card-wide.png"));
+  cpSync(join(media, "card-wide.png"), join(media, "card-story.png"));
+  cpSync(join(media, "card-wide.png"), join(media, "card-feed.png"));
+  writeFileSync(join(media, "clip.mp4"), "");
+  writeFileSync(join(media, "clip-vertical.mp4"), "");
+  const worker = await startLocal({ dir: join(root, "links"), home: null });
+  t.after(() => worker.close());
+  const terminal = run("python3", [join(cli, "scripts/measure/pty-term.py"), "--mode", "none",
+    "--transcript", transcript, "--timeout", "10", "--send-on", "What did yours run", "q@3500",
+    "--", process.execPath, ...args,
+  ], { env: { ...env, WYWO_LINK_ENDPOINT: worker.url, TEST_MEDIA: media, NO_COLOR: "1" }, timeout: 13_000 });
+  const slot = (id) => existsSync(page) && JSON.parse(new RegExp(`<script id="${id}" type="application/json">([^<]*)</script>`).exec(readFileSync(page, "utf8"))[1]);
+  try {
+    for (let i = 0; i < 50 && slot("wywo-share")?.cards !== "made"; i++) await delay(100);
+    const share = slot("wywo-share");
+    assert.ok(share.postPort);
+    assert.ok(!JSON.stringify(share).includes(slot("wywo-keys").postToken));
+    const url = new URL(`http://127.0.0.1:${share.postPort}/post?token=${slot("wywo-keys").postToken}&to=x`);
+    const bad = new URL(url);
+    bad.searchParams.set("token", "incorrect");
+    for (const [target, init] of [
+      [bad, {}], [url, { method: "POST" }], [new URL(url.href.replace("/post?", "/other?")), {}],
+    ]) assert.equal((await fetch(target, init)).status, 404);
+    const nonLoopback = Object.values(networkInterfaces()).flat().find((address) => address.family === "IPv4" && !address.internal);
+    if (nonLoopback) {
+      const external = new URL(url);
+      external.hostname = nonLoopback.address;
+      await assert.rejects(fetch(external, { signal: AbortSignal.timeout(1200) }), (error) => error.cause?.code === "ECONNREFUSED");
+    }
+    const safari = { "Sec-Fetch-Dest": "document", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "cross-site" };
+    const navigate = (headers) => new Promise((resolve, reject) => get(url, {
+      signal: AbortSignal.timeout(2000),
+      headers,
+    }, resolve).once("error", reject));
+    for (const headers of [
+      { "Sec-Purpose": "prefetch" },
+      { "Sec-Purpose": "prefetch;prerender" },
+      { Purpose: "prefetch" },
+    ]) {
+      const blocked = await navigate({ ...safari, ...headers });
+      assert.equal(blocked.statusCode, 403);
+      let message = "";
+      for await (const chunk of blocked) message += chunk;
+      assert.match(message, /Go back to the story and choose Copy card and open post\./);
+    }
+    const response = await navigate(safari);
+    response.resume();
+    assert.equal(response.statusCode, 302);
+    assert.equal(response.headers["access-control-allow-origin"], undefined);
+    const legacy = await navigate({});
+    legacy.resume();
+    assert.equal(legacy.statusCode, 302);
+    assert.equal(legacy.headers.location, response.headers.location);
+    const draft = "While I was AFK, my agents worked 188 hours without me, 21 at once at their peak.\nMy constellation: The Conductor.\n\nWhat did yours run while you were away? npx wywa";
+    assert.equal(JSON.parse((await terminal).stdout).exit, 0);
+    const screen = readFileSync(transcript, "utf8");
+    const link = /npx wywa --delete (http:\/\/127\.0\.0\.1:\d+\/[\w-]+) [\w-]+/.exec(screen)?.[1];
+    assert.ok(link, screen);
+    assert.equal(response.headers.location, `https://x.com/intent/post?text=${encodeURIComponent(draft + "\n" + link)}`);
+    assert.equal((await fetch(link)).status, 200);
+    assert.equal(slot("wywo-share").postPort, undefined);
+    await assert.rejects(fetch(url, { redirect: "manual" }), (error) => error.cause?.code === "ECONNREFUSED");
+  } finally {
+    await terminal;
   }
 });

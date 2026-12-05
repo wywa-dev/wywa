@@ -1,10 +1,15 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { closeSync, fstatSync, ftruncateSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { ownedPrefix } from "./output-temps.js";
 import { launch, which } from "./proc.js";
 import { removeTemporary, retrySharing, sharingViolation } from "./sharing.js";
 import { overSsh } from "./term.js";
+
+export const pageKeys = Object.freeze({
+  challenge: randomBytes(24).toString("base64url"),
+  postToken: randomBytes(24).toString("base64url"),
+});
 
 const json = (v) => JSON.stringify(v).replace(/</g, "\\u003c").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
 
@@ -31,7 +36,7 @@ export function fillPage(template, slots) {
     }
     if (value !== undefined) page = page.replace(re, () => script(id, value));
   }
-  return page;
+  return page.replace(slot("wywo-keys"), () => script("wywo-keys", pageKeys));
 }
 
 function script(id, value) {

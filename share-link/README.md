@@ -1,6 +1,6 @@
 # share-link
 
-The home page of `whileyouwereaway.dev` and the optional link for "while you were away". When the person asks for a link, `wywa` uploads the three cards, the clip, the clip's first frame as a JPEG still and a small SAFE JSON of the numbers on them, and gets back a public page that unfurls in X, Bluesky and LinkedIn, plus a delete token shown once. Automated checks use the local stand-in.
+The home page of `whileyouwereaway.dev` and the links for "while you were away". When the person asks for a link, `wywa` uploads the three cards, the clip, the clip's first frame as a JPEG still and a small SAFE JSON of the numbers on them, and gets back a public page that unfurls in X, Bluesky and LinkedIn, plus a delete token shown once. Opening a post uploads only the wide card, the post numbers, the year and the constellation. If a full share link already exists, posting uses it. Automated checks use the local stand-in.
 
 ## Run it
 
@@ -52,10 +52,10 @@ await deleteLink({ url, deleteToken });
 
 | Route | Does |
 |---|---|
-| `POST /api/links` | Takes `{ share, files: [{ slot, bytes, sha256 }] }`, checks both, returns the id, the delete token, one upload URL per file and a commit URL |
+| `POST /api/links` | Takes `{ kind?, share, files: [{ slot, bytes, sha256 }] }`. Use `kind: "card"` for a wide PNG and the post's headline numbers. Checks the document and manifest, returns the id, the delete token, one upload URL per file and a commit URL |
 | `PUT /api/links/:id/:slot` | One file with the upload token; refused unless type, size, SHA-256 and bytes all check |
-| `POST /api/links/:id/commit` | Publishes once all five files are in and the still is the clip's size; files that went straight to storage are checked here |
-| `DELETE /api/links/:id` | With the delete token; removes the record and the five files |
+| `POST /api/links/:id/commit` | Publishes once the required files are in. For full links, the still must match the clip's size. Files uploaded directly to storage are checked here |
+| `DELETE /api/links/:id` | With the delete token; removes the record and its files |
 | `GET /:id`, `/:id/{clip.mp4,still.jpg,wide.png,story.png,feed.png}`, `/:id/share.json` | The page, the files with byte ranges, and the public record |
 
 - **The SAFE JSON** is an allow-list in `shared/safe-json.mjs`. It holds whole numbers from a fixed list of 19, an archetype id from the nine, the one or two numbers to show large, the year and one optional date. There is no free text anywhere. A field named like PERSONAL data (`projects`, `projectLabel`, `label`, `title` and others) is refused by name, any other unknown field as "not a SAFE field". The server stores a canonical copy in fixed key order, at most 1 KB.
@@ -65,7 +65,7 @@ await deleteLink({ url, deleteToken });
 - **The still** is the clip's first frame, which `wywa` renders with `wywo-render frame --at 0` in the uploaded clip's shape (project names hidden, as in every share file) and encodes as a baseline JPEG (`cli/lib/jpeg.js`, quality 90): about 100 KB for the sample year. It must be a JPEG of the clip's own size, at most 500,000 bytes, holding one plain JFIF header (no thumbnail, no extra bytes), tables, a frame header and restart interval of their own exact lengths, and the scan only, so `APP1` (EXIF, XMP), `APP2` (ICC), any other `APPn`, a second `APP0`, a `COM` comment and any byte after the end marker are refused.
 - **Stored per link:** `meta.json` (the canonical share, file sizes, hashes and dimensions, created and expiry times, the delete-token hash) and the five files. Links made before the still have four, and their page falls back to the clip's own first frame. There is no address, user agent or cookie, and the server never logs.
 - **Expiry:** an upload left uncommitted closes after 15 minutes. A link expires after 365 days (`LINK_TTL_DAYS`). `sweep()` removes both, run daily by each host's cron.
-- **Rate limits:** the stand-in allows 5 creates, 40 uploads and 20 deletes per 10 minutes for each address, counted under a salted hash held in memory. Cloudflare uses three `[[ratelimits]]` bindings (3, 20 and 10 a minute; the only windows are 10 or 60 s). Vercel uses a WAF rule plus the same in-memory limiter per instance. Every host also has a daily cap (`DAILY_LINK_CAP`, 5,000) after which creates answer 503 and the files stay on the person's machine.
+- **Rate limits:** the stand-in allows 5 creates, 40 uploads and 20 deletes per 10 minutes for each address, counted under a salted hash held in memory. Cloudflare uses three `[[ratelimits]]` bindings (3, 20 and 10 a minute; the only windows are 10 or 60 s). Vercel uses a WAF rule plus the same in-memory limiter per instance. Every host also has a daily cap (`DAILY_LINK_CAP`, 50,000) after which creates answer 503 and the files stay on the person's machine.
 
 ## The home page
 

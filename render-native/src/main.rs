@@ -194,6 +194,7 @@ fn run(cmd: &str, a: &Args, started: Instant) -> Result<i32, String> {
         "cards" => {
             let r = a.recap()?;
             let dir = a.need("out-dir")?;
+            let layout_out = a.get("layout");
             std::fs::create_dir_all(dir).map_err(|e| format!("{dir}: {e}"))?;
             let t = Instant::now();
             let mut tasks: Vec<(card::Shape, bool)> = Vec::with_capacity(card::Shape::ALL.len() * 2);
@@ -206,8 +207,8 @@ fn run(cmd: &str, a: &Args, started: Instant) -> Result<i32, String> {
             }
             let workers = threads.max(1).min(tasks.len());
             let next = std::sync::atomic::AtomicUsize::new(0);
-            let results: Vec<std::sync::Mutex<Option<Result<Option<String>, String>>>> =
-                (0..tasks.len()).map(|_| std::sync::Mutex::new(None)).collect();
+            type CardOut = Result<(Option<String>, Option<(&'static str, Vec<card::CardText>)>), String>;
+            let results: Vec<std::sync::Mutex<Option<CardOut>>> = (0..tasks.len()).map(|_| std::sync::Mutex::new(None)).collect();
             std::thread::scope(|s| {
                 for _ in 0..workers {
                     s.spawn(|| loop {
@@ -220,23 +221,32 @@ fn run(cmd: &str, a: &Args, started: Instant) -> Result<i32, String> {
                             match then_now::render(&r, &look, shape) {
                                 Some(pix) => {
                                     let p = format!("{dir}/{}", then_now::file_name(shape));
-                                    write_atomic(&p, &encode_png(&pix)).map(|()| Some(p))
+                                    write_atomic(&p, &encode_png(&pix)).map(|()| (Some(p), None))
                                 }
-                                None => Ok(None),
+                                None => Ok((None, None)),
                             }
                         } else {
-                            let pix = card::render(&r, &look, shape);
+                            let (pix, texts) = card::render_with_layout(&r, &look, shape);
                             let p = format!("{dir}/{}", shape.file_name());
-                            write_atomic(&p, &encode_png(&pix)).map(|()| Some(p))
+                            write_atomic(&p, &encode_png(&pix)).map(|()| (Some(p), Some((shape.key(), texts))))
                         };
                         *results[idx].lock().unwrap() = Some(out);
                     });
                 }
             });
+            let mut layouts = std::collections::BTreeMap::new();
             for slot in results {
-                if let Some(p) = slot.into_inner().unwrap().unwrap()? {
+                let (path, layout) = slot.into_inner().unwrap().unwrap()?;
+                if let Some(p) = path {
                     eprintln!("{p}");
                 }
+                if let Some((key, texts)) = layout {
+                    layouts.insert(key, texts);
+                }
+            }
+            if let Some(p) = layout_out {
+                let bytes = serde_json::to_vec_pretty(&layouts).map_err(|e| format!("{p}: {e}"))?;
+                write_atomic(p, &bytes)?;
             }
             eprintln!("cards in {:.0} ms", ms(t));
         }

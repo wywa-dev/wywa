@@ -7,10 +7,21 @@ use crate::draw::*;
 use crate::field::{Field, Rng};
 use crate::look::{mix, Kind, Look, Rgb};
 use crate::mark::Mark;
-use crate::recap::{day_mon, thousands, Recap};
+use crate::recap::{day_mon, days_from_civil, thousands, ymd, Recap};
 use crate::text::{Align, Fonts, Style};
+use serde::Serialize;
 use std::f32::consts::{PI, TAU};
 use tiny_skia::Pixmap;
+
+#[derive(Clone, Debug, Serialize)]
+pub struct CardText {
+    pub text: String,
+    pub x0: f32,
+    pub x1: f32,
+    pub baseline: f32,
+    pub size: f32,
+    pub align: &'static str,
+}
 
 #[derive(Clone, Copy)]
 pub enum Shape {
@@ -26,6 +37,13 @@ impl Shape {
             Shape::Story => (1080, 1920),
             Shape::Wide => (1200, 675),
             Shape::Feed => (1080, 1350),
+        }
+    }
+    pub fn key(&self) -> &'static str {
+        match self {
+            Shape::Story => "story",
+            Shape::Feed => "feed",
+            Shape::Wide => "wide",
         }
     }
     pub fn file_name(&self) -> String {
@@ -126,20 +144,32 @@ fn constellation(field: &mut Field, mark: &Mark, look: &Look, tones: &MarkTones,
     }
 }
 
-/// The story builder's tagline when the look has one; until then the first evidence that repeats neither number on the card.
+/// The archetype's tagline when `copy/archetypes.json` names it; for an unknown id, a fallback line built solely from
+/// allowed numeric measurements so free-text fields in a recap can never leak into a card or clip. Active days are
+/// omitted when they exceed the recap's valid period span so inconsistent inputs never print a contradiction.
 pub fn name_and_tag(r: &Recap, look: &Look, shown: &[&str]) -> (String, String) {
     let (name, tag) = look.archetype(&r.archetype.id);
     if !tag.is_empty() {
         return (name, tag);
     }
-    let tag = r
-        .archetype
-        .evidence
-        .iter()
-        .find(|e| !e.label.is_empty() && !e.value.is_empty() && !shown.contains(&e.value.as_str()))
-        .map(|e| format!("{}: {}", e.label, e.value))
-        .unwrap_or_default();
-    (name, tag)
+    let period_days = ymd(&r.period.from).zip(ymd(&r.period.to)).map(|((fy, fm, fd), (ty, tm, td))| {
+        days_from_civil(ty, tm, td) - days_from_civil(fy, fm, fd) + 1
+    });
+    let mut parts = Vec::new();
+    if r.totals.active_days > 0 && period_days.map_or(true, |span| span > 0 && r.totals.active_days <= span as u64) {
+        let n = r.totals.active_days;
+        parts.push(format!("{} active {}", thousands(n), if n == 1 { "day" } else { "days" }));
+    }
+    if r.totals.sessions > 0 {
+        let n = r.totals.sessions;
+        parts.push(format!("{} {}", thousands(n), if n == 1 { "session" } else { "sessions" }));
+    } else if r.totals.prompts > 0 {
+        let p = thousands(r.totals.prompts);
+        if !shown.contains(&p.as_str()) {
+            parts.push(format!("{p} {}", if r.totals.prompts == 1 { "prompt" } else { "prompts" }));
+        }
+    }
+    (name, parts.join(" · "))
 }
 
 struct Stat {
@@ -243,11 +273,27 @@ pub const COVER_Y: (f32, f32, f32) = (1_508.0, 1_062.0, 404.0);
 /// X crops large images to 2:1, which takes this much off the top and bottom of the wide card. No text goes there.
 pub const WIDE_SAFE_Y: f32 = 38.0;
 
+fn draw_logged(f: &mut Fonts, pix: &mut Pixmap, log: &mut Vec<CardText>, style: &Style, text: &str, x: f32, y: f32, align: Align, color: tiny_skia::Color) {
+    let w = f.width(style, text);
+    let (x0, align_name) = match align {
+        Align::Left => (x, "left"),
+        Align::Center => (x - w / 2.0, "center"),
+        Align::Right => (x - w, "right"),
+    };
+    log.push(CardText { text: text.to_string(), x0, x1: x0 + w, baseline: y, size: style.size, align: align_name });
+    f.draw(pix, style, text, x, y, align, color);
+}
+
 pub fn render(r: &Recap, look: &Look, shape: Shape) -> Pixmap {
+    render_with_layout(r, look, shape).0
+}
+
+pub fn render_with_layout(r: &Recap, look: &Look, shape: Shape) -> (Pixmap, Vec<CardText>) {
     let (w, h) = shape.size();
     let mut field = Field::with_scale(w as usize, h as usize, 1.0, look);
     let mut fonts = Fonts::new(1.0);
     let mut pix = Pixmap::new(w, h).unwrap();
+    let mut log = Vec::new();
     let mut rng = Rng(r.seed() ^ 0xca4d);
     let mark = Mark::build(r);
     let (mc, mr) = match shape {
@@ -272,71 +318,77 @@ pub fn render(r: &Recap, look: &Look, shape: Shape) -> Pixmap {
             let story = matches!(shape, Shape::Story);
             let (name_y, nums_y) = if story { (1_065.0, 1_390.0) } else { (715.0, 960.0) };
             let ns = f.fit(&Style::new(look.w_hero, if story { 112.0 } else { 96.0 }), &name, 940.0);
-            f.draw(&mut pix, &Style::new(look.w_hero, ns), &name, 540.0, name_y, Align::Center, col(look.name_ink, 1.0));
+            draw_logged(f, &mut pix, &mut log, &Style::new(look.w_hero, ns), &name, 540.0, name_y, Align::Center, col(look.name_ink, 1.0));
             if !tag.is_empty() {
                 let ts = f.fit(&Style::new(look.w_body, if story { 36.0 } else { 32.0 }), &tag, 940.0);
-                f.draw(&mut pix, &Style::new(look.w_body, ts), &tag, 540.0, name_y + if story { 64.0 } else { 54.0 }, Align::Center, dim);
+                draw_logged(f, &mut pix, &mut log, &Style::new(look.w_body, ts), &tag, 540.0, name_y + if story { 64.0 } else { 54.0 }, Align::Center, dim);
             }
             rect(&mut pix, 1.0, 90.0, nums_y - if story { 220.0 } else { 148.0 }, 900.0, 1.0, rule);
+            let max_w = if stats.len() == 1 { 900.0 } else { 420.0 };
             for (i, s) in stats.iter().enumerate() {
                 let cx = if stats.len() == 1 { 540.0 } else if i == 0 { 300.0 } else { 780.0 };
-                let size = f.fit(&num_style(if story { 170.0 } else { 150.0 }), &s.num, 420.0).max(look.headline_min / f.cap_height(1.0));
-                f.draw(&mut pix, &num_style(size), &s.num, cx, nums_y, Align::Center, col(look.number_ink(s.key), 1.0));
+                let size = f.fit(&num_style(if story { 170.0 } else { 150.0 }), &s.num, max_w);
+                draw_logged(f, &mut pix, &mut log, &num_style(size), &s.num, cx, nums_y, Align::Center, col(look.number_ink(s.key), 1.0));
                 let ls = Style::new(look.w_label, TALL_LABEL.0);
                 for (j, line) in f.wrap(&ls, &s.label, TALL_LABEL.1).iter().take(2).enumerate() {
-                    f.draw(&mut pix, &ls, line, cx, nums_y + 56.0 + j as f32 * 40.0, Align::Center, dim);
+                    draw_logged(f, &mut pix, &mut log, &ls, line, cx, nums_y + 56.0 + j as f32 * 40.0, Align::Center, dim);
                 }
             }
             if let Some(c) = &cover {
-                f.draw(&mut pix, &Style::new(look.w_label, TALL_LABEL.0), c, 540.0, if story { COVER_Y.0 } else { COVER_Y.1 }, Align::Center, dim);
+                draw_logged(f, &mut pix, &mut log, &Style::new(look.w_label, TALL_LABEL.0), c, 540.0, if story { COVER_Y.0 } else { COVER_Y.1 }, Align::Center, dim);
             }
             if story {
                 rect(&mut pix, 1.0, 90.0, 1_570.0, 900.0, 1.0, rule);
                 let bs = f.fit(&Style::new(300.0, 92.0).track(look.track_brand), &brand, 920.0);
-                f.draw(&mut pix, &Style::new(300.0, bs).track(look.track_brand), &brand, 540.0, 1_690.0, Align::Center, ink);
-                command(f, &mut pix, look, 540.0, 1_826.0, 68.0, warm, Align::Center);
+                draw_logged(f, &mut pix, &mut log, &Style::new(300.0, bs).track(look.track_brand), &brand, 540.0, 1_690.0, Align::Center, ink);
+                log.push(command_logged(f, &mut pix, look, 540.0, 1_826.0, 68.0, warm, Align::Center));
             } else {
                 rect(&mut pix, 1.0, 90.0, 1_100.0, 900.0, 1.0, rule);
                 let bs = f.fit(&Style::new(300.0, 76.0).track(look.track_brand), &brand, 900.0);
-                f.draw(&mut pix, &Style::new(300.0, bs).track(look.track_brand), &brand, 540.0, 1_190.0, Align::Center, ink);
-                command(f, &mut pix, look, 540.0, 1_294.0, 56.0, warm, Align::Center);
+                draw_logged(f, &mut pix, &mut log, &Style::new(300.0, bs).track(look.track_brand), &brand, 540.0, 1_190.0, Align::Center, ink);
+                log.push(command_logged(f, &mut pix, look, 540.0, 1_294.0, 56.0, warm, Align::Center));
             }
         }
         Shape::Wide => {
             let (x, right) = (600.0, 1_150.0);
             let width = right - x;
             let ns = f.fit(&Style::new(look.w_hero, 76.0), &name, width);
-            f.draw(&mut pix, &Style::new(look.w_hero, ns), &name, x, 120.0, Align::Left, col(look.name_ink, 1.0));
+            draw_logged(f, &mut pix, &mut log, &Style::new(look.w_hero, ns), &name, x, 120.0, Align::Left, col(look.name_ink, 1.0));
             if !tag.is_empty() {
                 let ts = Style::new(look.w_body, 24.0);
                 for (j, line) in f.wrap_balanced(&ts, &tag, width).iter().take(2).enumerate() {
-                    f.draw(&mut pix, &ts, line, x, 160.0 + j as f32 * 30.0, Align::Left, dim);
+                    draw_logged(f, &mut pix, &mut log, &ts, line, x, 160.0 + j as f32 * 30.0, Align::Left, dim);
                 }
             }
             for (i, s) in stats.iter().enumerate() {
                 let cx = x + i as f32 * 285.0;
                 let size = f.fit(&num_style(116.0), &s.num, 260.0);
-                f.draw(&mut pix, &num_style(size), &s.num, cx, 330.0, Align::Left, col(look.number_ink(s.key), 1.0));
+                draw_logged(f, &mut pix, &mut log, &num_style(size), &s.num, cx, 330.0, Align::Left, col(look.number_ink(s.key), 1.0));
                 let ls = Style::new(look.w_label, WIDE_LABEL.0);
                 for (j, line) in f.wrap(&ls, &s.label, if stats.len() == 1 { width } else { WIDE_LABEL.1 }).iter().take(2).enumerate() {
-                    f.draw(&mut pix, &ls, line, cx, 366.0 + j as f32 * 28.0, Align::Left, dim);
+                    draw_logged(f, &mut pix, &mut log, &ls, line, cx, 366.0 + j as f32 * 28.0, Align::Left, dim);
                 }
             }
             if let Some(c) = &cover {
-                f.draw(&mut pix, &Style::new(look.w_label, WIDE_LABEL.0), c, x, COVER_Y.2, Align::Left, dim);
+                draw_logged(f, &mut pix, &mut log, &Style::new(look.w_label, WIDE_LABEL.0), c, x, COVER_Y.2, Align::Left, dim);
             }
             rect(&mut pix, 1.0, x, 438.0, width, 1.0, rule);
             let bs = f.fit(&Style::new(300.0, 60.0).track(look.track_brand), &brand, width);
-            f.draw(&mut pix, &Style::new(300.0, bs).track(look.track_brand), &brand, x, 516.0, Align::Left, ink);
-            command(f, &mut pix, look, x, 600.0, 46.0, warm, Align::Left);
+            draw_logged(f, &mut pix, &mut log, &Style::new(300.0, bs).track(look.track_brand), &brand, x, 516.0, Align::Left, ink);
+            log.push(command_logged(f, &mut pix, look, x, 600.0, 46.0, warm, Align::Left));
         }
     }
-    pix
+    (pix, log)
 }
 
 /// `npx wywa` in the warm accent, inside a thin rounded outline. `baseline` is the text's.
 #[allow(clippy::too_many_arguments)]
 pub fn command(f: &mut Fonts, pix: &mut Pixmap, look: &Look, x: f32, baseline: f32, size: f32, c: [u8; 3], align: Align) {
+    command_logged(f, pix, look, x, baseline, size, c, align);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn command_logged(f: &mut Fonts, pix: &mut Pixmap, look: &Look, x: f32, baseline: f32, size: f32, c: [u8; 3], align: Align) -> CardText {
     let st = Style::new(look.w_title, size).track(look.track_brand).literal();
     let w = f.width(&st, &look.command);
     let pad = size * 0.62;
@@ -348,6 +400,14 @@ pub fn command(f: &mut Fonts, pix: &mut Pixmap, look: &Look, x: f32, baseline: f
     let h = size * 1.6;
     chip(pix, 1.0, left, baseline - size * 1.12, w + 2.0 * pad, h, col(c, 0.55));
     f.draw(pix, &st, &look.command, left + pad, baseline, Align::Left, col(c, 1.0));
+    CardText {
+        text: look.command.clone(),
+        x0: left + pad,
+        x1: left + pad + w,
+        baseline,
+        size,
+        align: "left",
+    }
 }
 
 #[cfg(test)]
@@ -462,6 +522,81 @@ mod tests {
             let lit = f.width(&Style::new(400.0, 100.0).literal(), text);
             assert!(lit > 0.0);
             assert_eq!(f.glyph_count(&Style::new(400.0, 100.0).literal(), text), text.chars().count(), "{text}");
+        }
+    }
+
+    #[test]
+    fn unknown_archetype_never_prints_id_or_evidence_and_invalid_coverage_date_is_dropped() {
+        let look = crate::look::Look::bundled();
+        let mut r = Recap::load(repo().join("fixtures/recap.sample.json").to_str().unwrap()).unwrap();
+        r.archetype.id = "moonlit-orchard".into();
+        r.archetype.evidence = vec![crate::recap::Evidence { label: "MOONLIT ORCHARD".into(), value: "MOONLIT ORCHARD".into() }];
+        r.coverage.agent_work_from = "2026-MOONLIT-ORCHARD".into();
+        let (name, tag) = super::name_and_tag(&r, &look, &["188", "21"]);
+        assert_eq!(name, "Your constellation");
+        assert_eq!(tag, "258 active days · 412 sessions");
+        assert!(!name.to_lowercase().contains("moonlit") && !tag.to_lowercase().contains("moonlit"));
+        assert_eq!(crate::clip::coverage_line(&r), None);
+
+        r.coverage.agent_work_from = "2026-02-31".into();
+        assert_eq!(crate::clip::coverage_line(&r), None);
+
+        r.period.from = "2026-10-08".into();
+        r.period.to = "2026-10-08".into();
+        let (name_one, tag_one) = super::name_and_tag(&r, &look, &["188", "21"]);
+        assert_eq!(name_one, "Your constellation");
+        assert_eq!(tag_one, "412 sessions");
+    }
+
+    #[test]
+    fn large_counts_fit_inside_tall_card_columns() {
+        let look = crate::look::Look::bundled();
+        let mut f = Fonts::new(1.0);
+        let base = Recap::load(repo().join("fixtures/recap.sample.json").to_str().unwrap()).unwrap();
+
+        let mut million = base.clone();
+        million.totals.prompts = 7_654_321;
+        million.agent_work.minutes = 180_000;
+        million.agent_work.minutes_alone = 0;
+        million.fleet.peak_parallel.sessions = 1;
+
+        let mut giant = base.clone();
+        giant.agent_work.minutes = 999_999_999_999_999;
+        giant.agent_work.minutes_alone = 882_345_678_901_234;
+        giant.fleet.peak_parallel.sessions = 712_345_678_901_234;
+
+        for r in [&million, &giant] {
+            let ss = stats(r);
+            assert_eq!(ss.len(), 2);
+            for (shape, top) in [(super::Shape::Feed, 150.0), (super::Shape::Story, 170.0)] {
+                for s in &ss {
+                    let st = Style::new(look.w_number, top).tabular();
+                    let size = f.fit(&st, &s.num, 420.0);
+                    let w = f.width(&Style::new(look.w_number, size).tabular(), &s.num);
+                    assert!(w <= 421.0, "{}: {:?} width {w}", shape.file_name(), s.num);
+                }
+                let pix = super::render(r, &look, shape);
+                // Column 0 is centered at x=300 (max [90, 510]) and column 1 at x=780 (max [570, 990]).
+                // Verify the band where the two numbers sit has no bright number ink in the outer margins or column gutter.
+                let (y0, y1) = if matches!(shape, super::Shape::Story) { (1240usize, 1392usize) } else { (830usize, 962usize) };
+                let row_stride = pix.width() as usize * 4;
+                let bg = look.bg.map(|v| (v * 255.0).round() as u8);
+                let max_delta = |xs: std::ops::Range<usize>| {
+                    let mut m = 0u8;
+                    for y in y0..y1 {
+                        for x in xs.clone() {
+                            let p = &pix.data()[y * row_stride + x * 4..y * row_stride + x * 4 + 3];
+                            for c in 0..3 {
+                                m = m.max(p[c].abs_diff(bg[c]));
+                            }
+                        }
+                    }
+                    m
+                };
+                assert!(max_delta(0..75) < 25, "{}: left margin bleed", shape.file_name());
+                assert!(max_delta(525..555) < 25, "{}: center gutter bleed", shape.file_name());
+                assert!(max_delta(1005..1080) < 25, "{}: right margin bleed", shape.file_name());
+            }
         }
     }
 }

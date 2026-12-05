@@ -74,9 +74,9 @@ export function readFleet(c: Context) {
   const active = many ? FL.atPeak : [];
   const topLane = active.reduce((m, j) => Math.max(m, FL.lanes[j]), 0);
   const peakAt = R.fleet?.peakParallel?.at;
-  const pc = peakAt ? F.clockOf(peakAt) : null;
+  const pc = F.validClock(peakAt);
   const peakClock = pc ? F.hhmm(pc.h, pc.m) : clockText(FL.peakMin);
-  const when = peakAt && /^\d{4}-\d{2}-\d{2}/.test(peakAt) ? `${F.longDate(peakAt.slice(0, 10))}, ${peakClock}` : null;
+  const when = F.validDate(peakAt) ? (pc ? `${F.longDate(peakAt)}, ${F.hhmm(pc.h, pc.m)}` : F.longDate(peakAt)) : null;
   const dayChain = FL.chain.length;
   const deepestYear = num(R.fleet?.deepestDelegation);
   const maxDepth = S.reduce((m, x) => Math.max(m, x.depth), 1);

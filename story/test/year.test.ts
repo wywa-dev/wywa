@@ -37,7 +37,9 @@ function randomYear(seed: number): Recap {
   const generations: Generation[] = Array.from({ length: Math.floor(r() * 10) }, (_, k) => {
     const key = keys[Math.floor(r() * keys.length)];
     const [y, m] = [+key.slice(0, 4), +key.slice(5) - 1];
-    return { family: (["claude", "gpt", "gemini"] as const)[k % 3], version: String(k), label: `Model ${k}`, firstUsed: `${key}-${pad(1 + Math.floor(r() * daysIn(y, m)))}`, sessions: Math.floor(r() * 300) };
+    const family = (["claude", "gpt", "gemini"] as const)[k % 3];
+    const display = { claude: "Claude", gpt: "GPT", gemini: "Gemini" }[family];
+    return { family, version: String(k), label: `${display} ${k}`, firstUsed: `${key}-${pad(1 + Math.floor(r() * daysIn(y, m)))}`, sessions: Math.floor(r() * 300) };
   });
   return {
     generatedAt,
@@ -160,6 +162,27 @@ test("no mark sits before its first use or outside the months shown, at most 6 a
     for (const g of inWindow) if (g.sessions > floor) expect(labels).toContain(g.label);
     expect(labels.length).toBe(Math.min(SPEC.maxMarks, inWindow.length));
   }
+});
+
+test("year scene ignores arbitrary generation labels and drops impossible mark dates without failing", () => {
+  const climbing = yearRecaps()[0].recap;
+  const poisoned: Recap = {
+    ...climbing,
+    timeline: {
+      ...climbing.timeline,
+      generations: [
+        { family: "claude", version: "5", label: "POISONED SECRET LABEL", firstUsed: "2026-06-11", sessions: 200 },
+        { family: "other" as any, version: "9", label: "SECRET PROVIDER", firstUsed: "2026-07-10", sessions: 300 },
+        { family: "claude", version: "5.2", label: "Claude 5.2", firstUsed: "2026-05-32", sessions: 400 },
+        { family: "gpt", version: "4o", label: "IGNORED RAW", firstUsed: "2026-08-12", sessions: 150 },
+      ],
+    },
+  };
+  const y = yearOf(poisoned);
+  expect(y).not.toBeNull();
+  const labels = y!.marks.flatMap((m) => m.labels);
+  expect(labels).toEqual(["Claude 5", "GPT 4o"]);
+  expect(labels.some((l) => /POISONED|SECRET|IGNORED/.test(l))).toBe(false);
 });
 
 test("each made-up year does what its case says", () => {

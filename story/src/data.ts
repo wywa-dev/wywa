@@ -1,6 +1,6 @@
 import type { Recap } from "../../schema/recap";
 import { allocate, rng, shuffleInPlace } from "./util";
-import { clockOf, dayNumber, parseDate, shortDate } from "./format";
+import { clockOf, dayNumber, parseDate, shortDate, validDate } from "./format";
 
 /** Points that stand for data; dust fills the sky so a light history still has a sky. */
 export const MAX_DATA = 11000;
@@ -290,10 +290,23 @@ export function derive(recap: Recap): Data {
 
   const coolFromDay = days.findIndex((d) => d.minutes > 0);
   const cov = R.coverage;
-  const covFrom = cov?.agentWorkFrom || (coolFromDay >= 0 ? days[coolFromDay].date : R.period?.to || days[days.length - 1].date);
+  const rawCovFrom = cov?.agentWorkFrom;
+  const covFrom =
+    typeof rawCovFrom === "string" && rawCovFrom.length > 0
+      ? validDate(rawCovFrom)
+        ? rawCovFrom
+        : ""
+      : coolFromDay >= 0 && validDate(days[coolFromDay].date)
+        ? days[coolFromDay].date
+        : validDate(R.period?.to)
+          ? R.period.to
+          : validDate(days[days.length - 1].date)
+            ? days[days.length - 1].date
+            : "";
+  const covLabel = covFrom ? `agent work since ${shortDate(covFrom)}` : "";
   const gone = recordsExpired(R);
   const lost = (Array.isArray(R.sources) ? R.sources : [])
-    .filter((s) => !!s?.promptsFrom && (num(s.sessions) === 0 || (!!s.sessionsFrom && s.sessionsFrom > s.promptsFrom)))
+    .filter((s) => !!s?.promptsFrom && validDate(s.promptsFrom) && (num(s.sessions) === 0 || (validDate(s.sessionsFrom) && s.sessionsFrom > s.promptsFrom)))
     .map((s) => ({ id: String(s.id), from: num(s.sessions) === 0 ? null : s.sessionsFrom! }));
 
   return {
@@ -319,7 +332,7 @@ export function derive(recap: Recap): Data {
     lateIdx,
     maxWarmDay: Math.max(1, ...days.map((d) => d.warmPoints)),
     maxCoolDay: Math.max(1, ...days.map((d) => d.coolPoints)),
-    coverage: { partial: !!cov?.partial, from: covFrom, label: `agent work since ${shortDate(covFrom)}`, lost, none: minutes <= 0, gone },
+    coverage: { partial: !!cov?.partial, from: covFrom, label: covLabel, lost, none: minutes <= 0, gone },
     r0,
     r1,
     r2,

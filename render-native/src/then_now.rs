@@ -65,14 +65,9 @@ fn month_key(s: &str) -> Option<i32> {
     (s.len() == 7 && &s[4..5] == "-" && digits(y) && digits(&s[5..7]) && (1..=12).contains(&m)).then(|| key(y.parse().unwrap(), m))
 }
 
-/// A YYYY-MM-DD at the start of a string, with a real month and day, as year.mjs's `dayOf` reads one.
+/// A YYYY-MM-DD at the start of a string, with a real calendar month and day, as year.mjs's `dayOf` reads one.
 fn day_of(s: &str) -> Option<(i32, u32, u32)> {
-    let (y, m, d) = (s.get(0..4)?, s.get(5..7)?, s.get(8..10)?);
-    if !(digits(y) && digits(m) && digits(d) && &s[4..5] == "-" && &s[7..8] == "-") {
-        return None;
-    }
-    let (m, d): (u32, u32) = (m.parse().ok()?, d.parse().ok()?);
-    ((1..=12).contains(&m) && (1..=31).contains(&d)).then(|| (y.parse().unwrap(), m, d))
+    crate::recap::ymd(s)
 }
 
 /// The months "How your year changed" shows, by the rule in share-link/shared/year.mjs (scripts/then-now-agree.ts holds
@@ -280,17 +275,12 @@ fn rows(shape: Shape) -> [(f32, f32); 3] {
     }
 }
 
-/// The size a pair is drawn at: fitted to its column, and on the tall cards the headline never under the look's minimum.
+/// The size a pair is drawn at: fitted to its column so oversized ratios never spill past the edges or into each other.
 fn pair_size(f: &mut Fonts, look: &Look, shape: Shape, i: usize, a: &str, b: &str) -> f32 {
     let st = number(look, rows(shape)[i].1);
     let wide = matches!(shape, Shape::Wide);
     let (wa, wb) = if wide { (270.0, 260.0) } else { (400.0, 400.0) };
-    let fitted = f.fit(&st, a, wa).min(f.fit(&st, b, wb));
-    if i == 0 && !wide {
-        fitted.max(look.headline_min / f.cap_height(1.0))
-    } else {
-        fitted
-    }
+    f.fit(&st, a, wa).min(f.fit(&st, b, wb))
 }
 
 /// "May 1.6 / November 12.2; 1.8 h / 14.6 h; 3 / 21", as `wywo-render check` prints it, or "none".
@@ -460,5 +450,52 @@ mod tests {
                 assert!(thumb >= 18.0, "{a} / {b} on {}: {thumb:.1} px", shape.file_name());
             }
         }
+    }
+
+    #[test]
+    fn oversized_headline_ratios_fit_inside_tall_card_columns() {
+        let look = Look::bundled();
+        let mut f = Fonts::new(1.0);
+        let huge = [
+            ("2026-05", 123_456_789.0, 1.8, 3, 18, 70.0),
+            ("2026-06", 200_000_000.0, 8.5, 5, 18, 70.0),
+            ("2026-07", 987_654_321.0, 14.6, 21, 18, 70.0),
+        ];
+        let r = recap("2026-07-31", &huge);
+        let y = year_of(&r).unwrap();
+        let (a, b, _) = &pairs(&y)[0];
+        for shape in [Shape::Story, Shape::Feed] {
+            let size = pair_size(&mut f, &look, shape, 0, a, b);
+            let wa = f.width(&number(&look, size), a);
+            let wb = f.width(&number(&look, size), b);
+            assert!(wa <= 401.0 && wb <= 401.0, "{}: {a} ({wa}) / {b} ({wb}) overflowed 400 px", shape.file_name());
+            let pix = render(&r, &look, shape).unwrap();
+            let (y0, y1) = if matches!(shape, Shape::Story) { (920usize, 1064usize) } else { (540usize, 670usize) };
+            let row_stride = pix.width() as usize * 4;
+            let bg = look.bg.map(|v| (v * 255.0).round() as u8);
+            let max_delta = |xs: std::ops::Range<usize>| {
+                let mut m = 0u8;
+                for y in y0..y1 {
+                    for x in xs.clone() {
+                        let p = &pix.data()[y * row_stride + x * 4..y * row_stride + x * 4 + 3];
+                        for c in 0..3 {
+                            m = m.max(p[c].abs_diff(bg[c]));
+                        }
+                    }
+                }
+                m
+            };
+            assert!(max_delta(0..85) < 25, "{}: left margin bleed", shape.file_name());
+            assert!(max_delta(525..555) < 25, "{}: center gutter bleed", shape.file_name());
+            assert!(max_delta(995..1080) < 25, "{}: right margin bleed", shape.file_name());
+        }
+    }
+
+    #[test]
+    fn impossible_calendar_dates_are_rejected_in_year_of() {
+        let mut r = recap("2026-08-24", &CLIMB[..4]);
+        r.period.to = "2026-02-31".into();
+        r.generated_at = "2026-02-31T10:00:00+00:00".into();
+        assert!(year_of(&r).is_none());
     }
 }

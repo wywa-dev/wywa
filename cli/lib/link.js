@@ -1,12 +1,13 @@
 import { existsSync } from "node:fs";
 import { basename } from "node:path";
 import { facts } from "./facts.js";
-import { ask, bold, dim, mb, say, star, warm } from "./term.js";
+import { ask, bold, dim, interactive, mb, say, star, warm } from "./term.js";
 
 /** share-link's modules, copied into the package at build time. Only the client opens a connection. */
-const SAFE = "../link/shared/safe-json.mjs";
-const PREPARE = "../link/client/prepare.mjs";
-const CLIENT = "../link/client/upload.mjs";
+const safeFile = new URL("../link/shared/safe-json.mjs", import.meta.url);
+const SAFE = existsSync(safeFile) ? safeFile : new URL("../../share-link/shared/safe-json.mjs", import.meta.url);
+const clientFile = new URL("../link/client/upload.mjs", import.meta.url);
+const CLIENT = existsSync(clientFile) ? clientFile : new URL("../../share-link/client/upload.mjs", import.meta.url);
 
 const originFile = new URL("../link/shared/origin.mjs", import.meta.url);
 const { PUBLIC_ORIGIN } = await import(existsSync(originFile) ? originFile : new URL("../../share-link/shared/origin.mjs", import.meta.url));
@@ -32,7 +33,7 @@ const LABELS = { still: "the clip's first frame" };
 export async function makeLink(files, recap) {
   say("");
   const { shareFromRecap } = await import(SAFE);
-  const { snapshotUpload } = await import(PREPARE);
+  const { snapshotUpload } = await import(new URL("prepare.mjs", CLIENT));
   const share = shareFromRecap(recap, { headline: facts(recap).lead });
   const snapshot = await snapshotUpload({ files, share }).catch((e) => {
     const measured = e.bytes === undefined ? "" : ` (${size(e.bytes)})`;
@@ -40,11 +41,11 @@ export async function makeLink(files, recap) {
     return null;
   });
   if (!snapshot) return null;
-  say(`  ${bold(star("A link uploads exactly these files:"))}`);
+  say(`  ${bold(star("A full share link uploads these files:"))}`);
   for (const f of snapshot.files) say(`    ${(LABELS[f.slot] ?? basename(f.path)).padEnd(40)} ${dim(size(f.bytes.length))}`);
   say("    and these numbers, which the link page shows:");
   for (const l of JSON.stringify(snapshot.share, null, 2).split("\n")) say(`      ${dim(l)}`);
-  say(`  ${dim("Nothing else: no history, no project names, no recap.")}`);
+  say(`  ${dim("No history, project names or recap.")}`);
   const answer = await ask(`\n  Upload to ${new URL(ENDPOINT).host} and make a link? ${dim("[y/N]")} `);
   if (!/^y(es)?$/i.test(answer)) {
     say(`  ${dim("Nothing was uploaded.")}`);
@@ -54,14 +55,45 @@ export async function makeLink(files, recap) {
   const r = await createLink({
     endpoint: ENDPOINT,
     snapshot,
-    beforeCommit({ url, deleteToken }) {
-      say("");
-      say(`  ${dim("Keep this command to delete the link, even if publishing is interrupted. The code is shown only once.")}`);
-      say(`  npx wywa --delete ${url} ${deleteToken}`);
-    },
+    beforeCommit: printDeleteCommand,
   });
   say("");
   say(`  ${warm("✦")} ${star(r.url)}`);
   say(`  ${dim("Once a post shows the link's preview, X, Bluesky and LinkedIn keep their own copy of the wide card; deleting the link does not remove it.")}`);
   return r;
+}
+
+function printDeleteCommand({ url, deleteToken }) {
+  say(`\n  ${dim("Keep this command to delete the link. The code is shown only once.")}\n  npx wywa --delete ${url} ${deleteToken}\n`);
+}
+
+export function postLinks(recap, wide) {
+  let fullLink;
+  let cardPost;
+  return {
+    useFullLink(link) {
+      if (link) fullLink = link.url;
+    },
+    async url() {
+      if (!interactive || !linksEnabled) return null;
+      if (fullLink) return fullLink;
+      cardPost ??= uploadCard(recap, wide).catch(() => {
+        cardPost = null;
+        return null;
+      });
+      const card = await cardPost;
+      return fullLink ?? card?.url ?? null;
+    },
+  };
+}
+
+async function uploadCard(recap, wide) {
+  const { shareFromRecap } = await import(SAFE);
+  const { createLink } = await import(CLIENT);
+  const kind = "card";
+  const share = shareFromRecap(recap, { kind });
+  return createLink({
+    endpoint: ENDPOINT, kind, share, files: { wide },
+    budgetMs: 4000, cleanupTimeoutMs: 500, beforeCommit: printDeleteCommand,
+  });
 }

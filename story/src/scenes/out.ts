@@ -100,37 +100,44 @@ function readRun(d: Data) {
   const R = d.recap;
   const run = R.agentWork?.longestRun;
   const runMin = d.coverage.none ? 0 : Math.round(num(run?.minutes));
-  const at = run?.startedAt || `${d.days[0].date}T00:00`;
-  const start = F.clockOf(at);
-  const startMin = start.h * 60 + start.m;
+  const rawStart = run?.startedAt;
+  const startDate = F.validDate(rawStart) ? rawStart.slice(0, 10) : null;
+  const startClock = F.validClock(rawStart);
+  const rawEnd = run?.endedAt;
+  const endDateRaw = F.validDate(rawEnd) ? rawEnd.slice(0, 10) : null;
+  const endClockRaw = F.validClock(rawEnd);
+  const startMin = startClock ? startClock.h * 60 + startClock.m : 0;
   const endAbs = startMin + runMin;
-  const date = at.slice(0, 10);
   // The run's own end, with its own offset, where the recap records it: across a clock change the start's clock plus the
-  // run's length is an hour out.
-  const endedAt = run?.endedAt && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(run.endedAt) ? run.endedAt : null;
-  const endClock = endedAt ? F.clockOf(endedAt) : { h: Math.floor(endAbs / 60) % 24, m: endAbs % 60 };
-  const endDate = endedAt ? endedAt.slice(0, 10) : F.dateFromDayNumber(F.dayNumber(date) + Math.floor(endAbs / 1440));
+  // run's length is an hour out. Never fabricate 00:00 or 1 January when timestamps are absent or malformed.
+  const endClock = endClockRaw ?? (startClock ? { h: Math.floor(endAbs / 60) % 24, m: endAbs % 60 } : null);
+  const endDate = endDateRaw ?? (startDate && startClock ? F.dateFromDayNumber(F.dayNumber(startDate) + Math.floor(endAbs / 1440)) : null);
   const unit = beadUnit(runMin);
   // A jewel wherever the clock strikes the unit while the run is out: on the hour for a run of hours, so midnight is one.
   const beads: { u: number; minute: number; midnight: boolean; label: string }[] = [];
-  for (let m = Math.floor(startMin / unit) * unit + unit; runMin > 0 && m < endAbs; m += unit) {
-    const u = (m - startMin) / runMin;
-    if (u < 0.035 || u > 0.965) continue;
-    beads.push({ u, minute: m, midnight: m % 1440 === 0, label: F.hhmm(Math.floor(m / 60) % 24, m % 60) });
-  }
   const midnights: number[] = [];
-  for (let m = Math.ceil(startMin / 1440) * 1440 || 1440; m < endAbs; m += 1440) {
-    const u = (m - startMin) / runMin;
-    if (u > 0 && u < 1) midnights.push(u);
+  if (startClock) {
+    for (let m = Math.floor(startMin / unit) * unit + unit; runMin > 0 && m < endAbs; m += unit) {
+      const u = (m - startMin) / runMin;
+      if (u < 0.035 || u > 0.965) continue;
+      beads.push({ u, minute: m, midnight: m % 1440 === 0, label: F.hhmm(Math.floor(m / 60) % 24, m % 60) });
+    }
+    for (let m = Math.ceil(startMin / 1440) * 1440 || 1440; m < endAbs; m += 1440) {
+      const u = (m - startMin) / runMin;
+      if (u > 0 && u < 1) midnights.push(u);
+    }
   }
   const median = Math.round(num(R.agentWork?.medianRunMinutes));
+  const srcKey = typeof run?.source === "string" ? run.source : "";
   return {
     runMin, unit, beads, midnights,
     mostlyAlone: runMin > 0 && num(run?.minutesAlone) > runMin / 2,
-    source: SOURCE[run?.source ?? ""] ?? (run?.source || "An agent"),
-    date, endDate, multiDay: F.dayNumber(endDate) - F.dayNumber(date) >= 2 || runMin >= 1440,
-    start: F.hhmm(start.h, start.m),
-    end: F.hhmm(endClock.h, endClock.m),
+    source: Object.hasOwn(SOURCE, srcKey) ? SOURCE[srcKey] : "An agent",
+    date: startDate ?? "",
+    endDate: endDate ?? "",
+    multiDay: !!startDate && !!endDate && (F.dayNumber(endDate) - F.dayNumber(startDate) >= 2 || runMin >= 1440),
+    start: startClock ? F.hhmm(startClock.h, startClock.m) : "",
+    end: endClock ? F.hhmm(endClock.h, endClock.m) : "",
     calls: num(run?.toolCalls),
     project: run?.projectLabel || "",
     median: median > 0 && median < runMin ? median : 0,
@@ -679,11 +686,11 @@ function drawFigureLabels(ctx: CanvasRenderingContext2D, shape: Shape, facts: Fa
   const startStyle: T.TextStyle = { size, weight: 500, color: C_WARM, align: "right", alpha: fade * 0.95 * ramp(t, IGNITE_AT, rm ? 0 : 420, smooth) };
   const arrive = rm ? LAUNCH_AT : ARRIVE_AT;
   const endStyle: T.TextStyle = { size, weight: 500, color: C_COOL, alpha: fade * ramp(t, arrive - 60, rm ? 0 : 360, smooth) };
-  const start = boxOf(facts.start, ...place(0, 30), startStyle);
-  const end = boxOf(facts.end, ...place(1, shape === "wide" ? 62 : 66), endStyle);
-  T.text(ctx, facts.start, start.x, start.y, startStyle);
+  const start = facts.start ? boxOf(facts.start, ...place(0, 30), startStyle) : null;
+  const end = facts.end ? boxOf(facts.end, ...place(1, shape === "wide" ? 62 : 66), endStyle) : null;
+  if (start) T.text(ctx, facts.start, start.x, start.y, startStyle);
   // Each midnight's 00:00 gives way to the run's own start and end times, and to another midnight's.
-  const taken = [start.box, end.box];
+  const taken: Box[] = [...(start ? [start.box] : []), ...(end ? [end.box] : [])];
   for (const b of facts.beads) {
     if (!b.midnight) continue;
     const on = uh >= b.u ? (rm ? 1 : ramp(t, passTime(b.u), 360, smooth)) : 0;
@@ -693,7 +700,7 @@ function drawFigureLabels(ctx: CanvasRenderingContext2D, shape: Shape, facts: Fa
     taken.push(m.box);
     T.text(ctx, b.label, m.x, m.y, style);
   }
-  T.text(ctx, facts.end, end.x, end.y, endStyle);
+  if (end) T.text(ctx, facts.end, end.x, end.y, endStyle);
 }
 
 function drawColumn(ctx: CanvasRenderingContext2D, wide: boolean, facts: Facts, t: number, rm: boolean, fade: number, hide: boolean, note: string | null | undefined) {
@@ -713,9 +720,20 @@ function drawColumn(ctx: CanvasRenderingContext2D, wide: boolean, facts: Facts, 
   line(ctx, statement, x, wide ? 448 : 516, wide ? 40 : 44, width, align, C_INK, at(LAUNCH_AT + 220));
 
   const sub = wide ? 30 : 32;
-  const when = facts.multiDay
-    ? `${facts.source} · ${F.longDate(facts.date)}, ${facts.start} to ${F.longDate(facts.endDate)}, ${facts.end}`
-    : `${facts.source} · ${F.longDate(facts.date)} · ${facts.start} to ${facts.end}`;
+  const when =
+    facts.date && facts.start && facts.endDate && facts.end
+      ? facts.multiDay
+        ? `${facts.source} · ${F.longDate(facts.date)}, ${facts.start} to ${F.longDate(facts.endDate)}, ${facts.end}`
+        : `${facts.source} · ${F.longDate(facts.date)} · ${facts.start} to ${facts.end}`
+      : facts.endDate && facts.end
+        ? `${facts.source} · ${F.longDate(facts.endDate)}, ${facts.end}`
+        : facts.date
+          ? `${facts.source} · ${F.longDate(facts.date)}`
+          : facts.endDate
+            ? `${facts.source} · ${F.longDate(facts.endDate)}`
+            : facts.end
+              ? `${facts.source} · ${facts.end}`
+              : facts.source;
   const project = hide || !facts.project ? "one project" : facts.project;
   const calls = `${F.int(facts.calls)} ${facts.calls === 1 ? "tool call" : "tool calls"} in ${project}`;
   const factsY = wide ? 560 : 1580;

@@ -157,7 +157,7 @@ if no_clip:
 else:
     check(any(l.startswith("open [-R]") and l.endswith(".mp4]") for l in new), "f reveals the clip")
 post_close = "What did yours run while you were away? npx wywa"
-check(any(l.startswith("open [https://x.com/intent/tweet?text=") and post_close in unquote(l) for l in new), "x opens X's compose window with the post")
+check(any(l.startswith("open [https://x.com/intent/post?text=") and post_close in unquote(l) for l in new), "x opens X's compose window with the post")
 check(any(l.startswith("open [https://bsky.app/intent/compose?text=") and post_close in unquote(l) for l in new), "b opens Bluesky's compose window with the post")
 if endpoint == "off":
     os.write(fd, b"l")
@@ -167,7 +167,7 @@ elif no_clip:
     check(wait_for(r"A link needs the clip, and this machine made none", 5), "l says a link needs the clip")
 else:
     os.write(fd, b"l")
-    check(wait_for(r"A link uploads exactly these files", 10), "l lists what would upload before asking")
+    check(wait_for(r"A full share link uploads these files", 10), "l lists what would upload before asking")
     check(wait_for(r"make a link\? \[y/N\]", 15), "l asks before uploading")
     check(re.search(r"the clip's first frame +\d+ KB", text()) is not None, "the list names the clip's first frame, the link page's still, on its own line")
     os.write(fd, b"n\r")
@@ -182,8 +182,10 @@ else:
     os.write(fd, b"l")
     wait_for(r"(make a link\? \[y/N\].*){2}", 10)
     os.write(fd, b"y\r")
-    check(wait_for(r"✦ http://127\.0\.0\.1:\d+/[A-Za-z0-9_-]{16}", 60), "yes makes a link on the stand-in")
-    check(wait_for(r"npx wywa --delete http://127\.0\.0\.1:\d+/[A-Za-z0-9_-]{16} [A-Za-z0-9_-]{43}", 5), "the delete command includes the link and its code")
+    published = r"✦ (http://127\.0\.0\.1:\d+/[A-Za-z0-9_-]{16})"
+    check(wait_for(published, 60), "yes makes a link on the stand-in")
+    link = re.search(published, text())
+    check(link is not None and re.search(r"npx wywa --delete " + re.escape(link[1]) + r" [A-Za-z0-9_-]{43}", text()), "the delete command includes the full link and its code")
 started = descendants(pid)
 os.write(fd, b"q")
 end = time.time() + 10

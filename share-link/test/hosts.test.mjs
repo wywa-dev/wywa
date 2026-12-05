@@ -194,6 +194,30 @@ test("Cloudflare: the old domain serves the link API and redirects share pages",
     }
   }
 
+  const wide = readFileSync(files.wide);
+  const cardCreate = await call(oldOrigin + "/api/links", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      kind: "card",
+      share: { v: 1, year: 2026, archetype: "foreman", headline: ["prompts"], numbers: { prompts: 17 } },
+      files: [{ slot: "wide", bytes: wide.length, sha256: sha256(wide) }],
+    }),
+  });
+  assert.equal(cardCreate.status, 201);
+  const card = await cardCreate.json();
+  const [upload] = card.uploads;
+  assert.equal((await call(upload.url, { method: upload.method, headers: upload.headers, body: wide })).status, 200);
+  assert.equal((await call(card.commit.url, { method: card.commit.method, headers: card.commit.headers })).status, 200);
+  const cardPath = new URL(card.url).pathname;
+  const cardRedirect = await call(oldOrigin + cardPath);
+  assert.equal(cardRedirect.status, 301);
+  assert.equal(cardRedirect.headers.get("location"), card.url);
+  const cardPage = await call(card.url);
+  assert.match(await cardPage.text(), /17 prompts to my coding agents/);
+  const cardImage = await call(`${card.url}/wide.png`);
+  assert.deepEqual(Buffer.from(await cardImage.arrayBuffer()), wide);
+
   const doubleSlash = await call(oldOrigin + "//example.invalid/?to=away");
   assert.equal(doubleSlash.headers.get("location"), origin + "//example.invalid/?to=away");
 

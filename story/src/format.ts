@@ -44,10 +44,43 @@ export interface YMD {
   d: number;
 }
 
-export function parseDate(s: string): YMD {
+export function daysInMonth(y: number, m: number): number {
+  if (m === 2) return (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0 ? 29 : 28;
+  if (m === 4 || m === 6 || m === 9 || m === 11) return 30;
+  return m >= 1 && m <= 12 ? 31 : 0;
+}
+
+/** True when `s` starts with a real Gregorian calendar YYYY-MM-DD (rejects e.g. 2026-02-31, 2026-99-99, trailing garbage). */
+export function validDate(s: unknown): s is string {
+  if (typeof s !== "string") return false;
+  if (s.length > 10 && s[10] !== "T") return false;
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s);
-  if (!m) return { y: 1970, m: 1, d: 1 };
-  return { y: +m[1], m: +m[2], d: +m[3] };
+  if (!m) return false;
+  const y = +m[1];
+  const mo = +m[2];
+  const d = +m[3];
+  return mo >= 1 && mo <= 12 && d >= 1 && d <= daysInMonth(y, mo);
+}
+
+/**
+ * Strict whole-timestamp validator: real calendar YYYY-MM-DD, 'T', HH:MM (00:00..23:59), optional :SS(.frac) (00..59),
+ * and optional timezone suffix (Z/z or ±HH:MM within 00..23 / 00..59). Rejects e.g. 15:15:99+99:99.
+ */
+export function validClock(at: unknown): { h: number; m: number } | null {
+  if (!validDate(at)) return null;
+  const m = /^\d{4}-\d{2}-\d{2}T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(Z|z|([+-])(\d{2}):(\d{2}))?$/.exec(at);
+  if (!m) return null;
+  const h = +m[1];
+  const min = +m[2];
+  if (h < 0 || h >= 24 || min < 0 || min >= 60) return null;
+  if (m[3] !== undefined && +m[3] >= 60) return null;
+  if (m[7] !== undefined && (+m[7] >= 24 || +m[8] >= 60)) return null;
+  return { h, m: min };
+}
+
+export function parseDate(s: string): YMD {
+  if (!validDate(s)) return { y: 1970, m: 1, d: 1 };
+  return { y: +s.slice(0, 4), m: +s.slice(5, 7), d: +s.slice(8, 10) };
 }
 
 export function dayNumber(s: string): number {
@@ -88,8 +121,7 @@ export function monthName(i: number): string {
 
 /** Local wall-clock time as logged, without converting zones. */
 export function clockOf(at: string): { h: number; m: number } {
-  const m = /T(\d{2}):(\d{2})/.exec(at);
-  return m ? { h: +m[1], m: +m[2] } : { h: 0, m: 0 };
+  return validClock(at) ?? { h: 0, m: 0 };
 }
 
 export function hhmm(h: number, m: number): string {

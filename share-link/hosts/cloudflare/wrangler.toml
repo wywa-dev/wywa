@@ -47,4 +47,4 @@ crons = ["17 3 * * *"]
 [vars]
 PUBLIC_ORIGIN = "https://whileyouwereaway.dev"
 LINK_TTL_DAYS = "365"
-DAILY_LINK_CAP = "5000"
+DAILY_LINK_CAP = "50000"

@@ -15,7 +15,7 @@ export async function copyImage(png) {
   }
   for (const [cmd, args, tool = cmd] of tries) {
     if (!which(tool)) continue;
-    if ((await run(cmd, args)).code === 0) return tool;
+    if ((await run(cmd, args, { timeout: 1200 })).code === 0) return tool;
   }
   return null;
 }

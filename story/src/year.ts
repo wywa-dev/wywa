@@ -48,6 +48,7 @@ export function yearOf(recap: Recap): Year | null {
     }
     const p = parseDate(g.date);
     const month = w.months.findIndex((x) => x.y === p.y && x.m === p.m - 1);
+    if (month < 0) continue;
     marks.push({ date: g.date, labels: [g.label], month, frac: (p.d - 1) / w.months[month].days });
   }
   return {

@@ -8,6 +8,7 @@
 // home.gen.mjs, which scripts/build-home.mjs writes from share-link/home/ and `make check-link`
 // keeps current, so every host serves the same page without reading a file or running a bundler.
 
+import { POST_UPLOAD_PROMISE } from "../shared/post.mjs";
 import { ARCHETYPE_NAMES, GITHUB_URL, stat } from "./copy.mjs";
 import { CARD, CARD_INFO, DISPLAY_FONTS, MARKS, SKY_JS } from "./home.gen.mjs";
 import { FONT_FILE, LOOK } from "./look.gen.mjs";
@@ -33,7 +34,7 @@ export const HERO = {
 };
 export const DEEP = {
   h2: "We don’t want your prompts.",
-  lines: ["It reads only files already on your machine, and nothing leaves it by default.", "Ask for a link and it uploads only what you approve.", "Turn on the smarter mode and it asks only your own Claude or Codex, never a service you don’t already use."],
+  lines: ["It reads only files already on your machine, and nothing leaves it by default.", POST_UPLOAD_PROMISE, "Ask for a full share link and it uploads only what you approve.", "Turn on the smarter mode and it asks only your own Claude or Codex, never a service you don’t already use."],
   close: "Keep your history local.",
 };
 

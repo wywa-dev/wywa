@@ -19,21 +19,22 @@ export function inspectPng(b) {
   let o = 8;
   let width = 0;
   let height = 0;
-  let first = true;
+  let hasData = false;
   while (o + 12 <= b.length) {
     const len = u32(b, o);
     const type = fourcc(b, o + 4);
     if (len > b.length - o - 12) return { ok: false, error: "PNG chunk runs past the end of the file" };
-    if (first) {
+    if (o === 8) {
       if (type !== "IHDR" || len !== 13) return { ok: false, error: "PNG does not start with IHDR" };
       width = u32(b, o + 8);
       height = u32(b, o + 12);
-      first = false;
-    } else if (!PNG_CHUNKS.has(type)) {
+    } else if (type === "IHDR" || !PNG_CHUNKS.has(type)) {
       return { ok: false, error: `PNG carries a ${printable(type)} chunk; only image data is accepted` };
     }
     o += 12 + len;
+    if (type === "IDAT" && len > 0) hasData = true;
     if (type === "IEND") {
+      if (len !== 0 || !hasData) return { ok: false, error: "PNG ends without a complete picture" };
       if (o !== b.length) return { ok: false, error: "data after the end of the PNG" };
       return { ok: true, type: "image/png", width, height };
     }

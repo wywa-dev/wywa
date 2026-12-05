@@ -1,5 +1,5 @@
 import { COL, FIG, FRAMES, makeBuf, markFromLine, sparseBoost, type Beat, type Buf, type Context, type Light, type Shape } from "../beats";
-import { archetypeOf } from "../archetypes";
+import { archetypeOf, knownArchetype } from "../archetypes";
 import { COOL, DUST } from "../data";
 import { placeFigure } from "../fleet";
 import { C_DIM, C_INK, C_WARM, COOL_A, COOL_B, LOOK, ROLE, WARM_A, WARM_B, hex, mix, type RGB } from "../palette";
@@ -61,6 +61,57 @@ export interface Facts {
   worked: boolean;
 }
 
+const INT_VAL = /^\d{1,3}(,\d{3})*$|^\d+$/;
+const PCT_VAL = /^\d{1,3}%$/;
+const DUR_VAL = /^(none|under a minute|\d+ min|\d+ h( \d+ min)?)$/;
+const FAMILIES = new Set(["claude", "codex", "gemini", "gpt", "o1", "o3", "o4", "llama", "mistral", "qwen", "deepseek", "grok", "other"]);
+const SOURCES = new Set(["Claude Code", "Codex", "Pi", "T3 Code", "Cursor"]);
+
+function listOf(value: string, allowed: Set<string>): boolean {
+  const parts = value
+    .split(/,\s*|\s+and\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return parts.length > 0 && parts.every((p) => allowed.has(p));
+}
+
+const EVIDENCE_CHECK: Record<string, (value: string) => boolean> = {
+  "Most at once": (v) => INT_VAL.test(v),
+  "At once on a typical day": (v) => INT_VAL.test(v),
+  "Alone time overnight": (v) => PCT_VAL.test(v),
+  "Overnight hours alone": (v) => DUR_VAL.test(v),
+  "Longest run": (v) => DUR_VAL.test(v),
+  "Prompts stopped mid-turn": (v) => PCT_VAL.test(v),
+  Interruptions: (v) => INT_VAL.test(v),
+  "Whole sessions agents started": (v) => PCT_VAL.test(v),
+  "Deepest chain": (v) => INT_VAL.test(v),
+  "Typical run": (v) => DUR_VAL.test(v),
+  "Runs a day": (v) => INT_VAL.test(v),
+  "Model families": (v) => listOf(v, FAMILIES),
+  "Sources in steady use": (v) => INT_VAL.test(v) || listOf(v, SOURCES),
+  Prompts: (v) => INT_VAL.test(v),
+  "Active days": (v) => INT_VAL.test(v),
+  "Agent records": (v) => v === "gone",
+};
+
+/**
+ * Only structured engine measurements are ever drawn on the constellation scene: unknown archetypes and arbitrary free
+ * text in `archetype.evidence` are dropped regardless of whether personal text is hidden.
+ */
+function safeEvidence(id: unknown, raw: unknown): { label: string; value: string }[] {
+  if (!knownArchetype(id) || !Array.isArray(raw)) return [];
+  const out: { label: string; value: string }[] = [];
+  for (const e of raw) {
+    if (!e || typeof e.label !== "string" || typeof e.value !== "string") continue;
+    if (!Object.hasOwn(EVIDENCE_CHECK, e.label)) continue;
+    const value = e.value.trim();
+    if (!EVIDENCE_CHECK[e.label](value)) continue;
+    out.push({ label: e.label, value });
+    if (out.length === 3) break;
+  }
+  return out;
+}
+
 export function readFacts(c: Context): Facts {
   const { d, fleet, fig } = c;
   const R = d.recap;
@@ -69,10 +120,7 @@ export function readFacts(c: Context): Facts {
   const dayTotal = Number.isInteger(day?.total) && day!.total >= S ? day!.total : null;
   const provenance = fig.from === "fleet" ? markFromLine(S, dayTotal) : fig.from === "days" ? "Drawn from your busiest days." : "Drawn from the hours you worked.";
   const arch = archetypeOf(R.archetype?.id);
-  const evidence = (Array.isArray(R.archetype?.evidence) ? R.archetype.evidence : [])
-    .filter((e) => e && e.label && e.value)
-    .slice(0, 3)
-    .map((e) => ({ label: String(e.label), value: String(e.value) }));
+  const evidence = safeEvidence(R.archetype?.id, R.archetype?.evidence);
   return { name: arch.name, tagline: arch.tagline, evidence, provenance, worked: num(R.agentWork?.minutes) > 0 };
 }
 

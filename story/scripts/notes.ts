@@ -13,7 +13,7 @@ import { buildFactsPack } from "../../cli/lib/agent/facts-pack.js";
 import { groundInsights } from "../../cli/lib/agent/grounding.js";
 import { notesRequest } from "../../cli/lib/agent/notes.js";
 import { runAgent } from "../../cli/lib/agent/runner.js";
-import { writePage } from "../../cli/lib/page.js";
+import { fillPage, writePage } from "../../cli/lib/page.js";
 
 /**
  * The smarter mode's notes in the story, with synthetic notes for the sample: `bun scripts/notes.ts [--headed]`.
@@ -154,13 +154,8 @@ try {
     const template = readFileSync(DIST, "utf8");
     const other = { ...recap, generatedAt: "2026-11-27T09:00:00", totals: { ...recap.totals, prompts: recap.totals.prompts + 1 } };
     const notesB = syntheticInsights(other, "hash-of-recap-b");
-    const write = (r: unknown, id: unknown, insights: unknown) => {
-      let page = template;
-      for (const [slot, v] of [["recap", r], ["wywo-recap", id], ["wywo-insights", insights], ["wywo-share", { dir: "~/Downloads/while-you-were-away-2026", clip: "pending" }]] as [string, unknown][])
-        page = page.replace(`<script id="${slot}" type="application/json"></script>`, () => `<script id="${slot}" type="application/json">${JSON.stringify(v).replace(/</g, "\\u003c")}</script>`);
-      writeFileSync(`${file}.tmp`, page);
-      renameSync(`${file}.tmp`, file);
-    };
+    const write = (recap: unknown, recapIdentity: unknown, insights: unknown) =>
+      writePage(template, { recap, recapIdentity, insights, share: { dir: "~/Downloads/while-you-were-away-2026", clip: "pending" } }, file);
     write(recap, identity, { state: "pending" });
     const page = await browser.newPage({ viewport: { width: 540, height: 960 } });
     await page.goto(`${pathToFileURL(file).href}?nosound=1&paused=1&t=17000&frame=portrait`);
@@ -196,13 +191,8 @@ try {
     const dir = mkdtempSync(join(tmpdir(), "wywo-notes-"));
     const file = join(dir, "story.html");
     const template = readFileSync(DIST, "utf8");
-    const write = (insights: unknown) => {
-      let page = template;
-      for (const [id, v] of [["recap", recap], ["wywo-recap", identity], ["wywo-insights", insights], ["wywo-share", { dir: "~/Downloads/while-you-were-away-2026", clip: "made" }]] as [string, unknown][])
-        page = page.replace(`<script id="${id}" type="application/json"></script>`, () => `<script id="${id}" type="application/json">${JSON.stringify(v).replace(/</g, "\\u003c")}</script>`);
-      writeFileSync(`${file}.tmp`, page);
-      renameSync(`${file}.tmp`, file);
-    };
+    const write = (insights: unknown) =>
+      writePage(template, { recap, recapIdentity: identity, insights, share: { dir: "~/Downloads/while-you-were-away-2026", clip: "made" } }, file);
     write({ state: "ready", data: { ...notes, corrections: undefined } });
     const page = await browser.newPage({ viewport: { width: 540, height: 960 } });
     const errors: string[] = [];
@@ -226,13 +216,8 @@ try {
     const dir = mkdtempSync(join(tmpdir(), "wywo-notes-"));
     const file = join(dir, "story.html");
     const template = readFileSync(DIST, "utf8");
-    const write = (insights: unknown) => {
-      let page = template;
-      for (const [id, v] of [["recap", recap], ["wywo-recap", identity], ["wywo-insights", insights], ["wywo-share", { dir: "~/Downloads/while-you-were-away-2026", clip: "made" }]] as [string, unknown][])
-        page = page.replace(`<script id="${id}" type="application/json"></script>`, () => `<script id="${id}" type="application/json">${JSON.stringify(v).replace(/</g, "\\u003c")}</script>`);
-      writeFileSync(`${file}.tmp`, page);
-      renameSync(`${file}.tmp`, file);
-    };
+    const write = (insights: unknown) =>
+      writePage(template, { recap, recapIdentity: identity, insights, share: { dir: "~/Downloads/while-you-were-away-2026", clip: "made" } }, file);
     write({ state: "ready", data: { ...notes, corrections: undefined } });
     const probe = await openStory(browser, "paused=1&nosound=1", recap);
     const trustAt = await probe.evaluate(() => (window as any).story.beats.find((b: any) => b.id === "trust").start + 1500);
@@ -324,14 +309,8 @@ try {
     const dir = mkdtempSync(join(tmpdir(), "wywo-notes-"));
     const file = join(dir, "story.html");
     const template = readFileSync(DIST, "utf8");
-    const json = (v: unknown) => JSON.stringify(v).replace(/</g, "\\u003c");
-    const write = (insights: unknown) => {
-      let page = template;
-      for (const [id, v] of [["recap", recap], ["wywo-recap", identity], ["wywo-insights", insights], ["wywo-share", { dir: "~/Downloads/while-you-were-away-2026", clip: "made" }]] as [string, unknown][])
-        page = page.replace(`<script id="${id}" type="application/json"></script>`, () => `<script id="${id}" type="application/json">${json(v)}</script>`);
-      writeFileSync(`${file}.tmp`, page);
-      renameSync(`${file}.tmp`, file);
-    };
+    const write = (insights: unknown) =>
+      writePage(template, { recap, recapIdentity: identity, insights, share: { dir: "~/Downloads/while-you-were-away-2026", clip: "made" } }, file);
     write({ state: "pending" });
     const page = await browser.newPage({ viewport: { width: 540, height: 960 } });
     const errors: string[] = [];
@@ -370,10 +349,10 @@ try {
     const dir = mkdtempSync(join(tmpdir(), "wywo-notes-"));
     const file = join(dir, "story.html");
     const template = readFileSync(DIST, "utf8");
+    const base = fillPage(template, { recap, recapIdentity: identity, share: { dir: "~/Downloads/while-you-were-away-2026", clip: "made" } });
     const write = (insights: string) => {
-      let page = template;
-      for (const [id, v] of [["recap", JSON.stringify(recap)], ["wywo-recap", JSON.stringify(identity)], ["wywo-insights", insights], ["wywo-share", JSON.stringify({ dir: "~/Downloads/while-you-were-away-2026", clip: "made" })]] as [string, string][])
-        page = page.replace(`<script id="${id}" type="application/json"></script>`, () => `<script id="${id}" type="application/json">${v.replace(/</g, "\\u003c")}</script>`);
+      const page = base.replace('<script id="wywo-insights" type="application/json"></script>',
+        () => `<script id="wywo-insights" type="application/json">${insights.replace(/</g, "\\u003c")}</script>`);
       writeFileSync(`${file}.tmp`, page);
       renameSync(`${file}.tmp`, file);
     };

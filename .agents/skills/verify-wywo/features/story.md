@@ -19,7 +19,7 @@
 - `story-copy-card` Copy card puts the 1200 × 675 card on the clipboard.
 - `story-compose` Post on X and Post on Bluesky open the compose window with the post, which carries `npx wywa`, matches the command's post word for word and fits 280 characters.
 - `story-folder` the card scene names the folder the files are in.
-- `story-offline` the page asks for nothing off the disk and throws no error.
+- `story-offline` opening and playing the story makes no network requests and throws no error. The live post buttons open a tab via the CLI's loopback listener.
 
 ## How to get to it (user POV)
 
@@ -48,7 +48,7 @@ Preconditions: a launched run, doctor passing, no other browser of this run open
 - Stand-ins at production boundaries: the slow-read engine (timing only; the engine and its output are real), the `open` logger, the `window.open` recorder, and for **Year** the made-up timeline spliced into the engine's recap, because the synthetic home has no month long enough to qualify. The scenes, hide and share checks use the real page and the real build with none of them.
 - The page plays at real time: under heavy load a tap can land a scene later than expected. Rerun under `What counts as a pass`'s rule before calling it a bug.
 - Copy card runs only in Chromium's headless clipboard, which never reaches the system pasteboard. In WebKit it would, so the drive refuses `--engine webkit --only share`.
-- The page's X link is `x.com/intent/post`, while the terminal's `x` key opens `x.com/intent/tweet`; both carry the same post.
+- The drive opens a story from a non-interactive run. Check the loopback handoff and selected-card clipboard fallback with `make check-story-rest`.
 - Playwright 1.65.1 wants WebKit revision 2388; on 24 November only 2370 was installed, run through `WEBKIT_PATH`.
 - Above a load of about 12 (the core count), headless Chromium paints slowly: the story start has taken 1,103 ms after the scan (over the SPEC's 1 s). Judge a miss by `What counts as a pass` after the load falls, and report it with the load beside it.
 - `story/scripts/controls.ts`, `reading.ts` and `determinism.ts` cover the same page as repository checks against the bundled sample, in Google Chrome; this drive plays the page the command wrote, in Playwright's own browsers.

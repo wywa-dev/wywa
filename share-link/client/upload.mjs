@@ -1,12 +1,3 @@
-// The only code in wywa that opens a network connection. The command imports
-// it after the person has seen the list of files and said yes.
-//
-//   const { createLink } = await import("./share-link/client/upload.mjs");
-//   const { url, deleteToken } = await createLink({ endpoint, files, share });
-//
-// Node 18 or later; no dependencies. Everything is checked on this machine
-// before the first byte is sent, with the same rules the server applies.
-
 import { checkSnapshot, LinkError, snapshotUpload } from "./prepare.mjs";
 
 export { LinkError, snapshotUpload as prepareLink };
@@ -25,6 +16,7 @@ function safeUrl(raw, what) {
 }
 
 async function call(fetchImpl, url, init, stage, timeoutMs) {
+  if (timeoutMs <= 0) throw new LinkError("upload timed out", { stage });
   const target = new URL(url);
   if (process.env.WYWO_LINK_TEST === "1" && !LOOPBACK.has(target.hostname)) {
     throw new LinkError(`automated link requests must use loopback (${target.hostname} refused)`, { stage });
@@ -45,26 +37,30 @@ async function call(fetchImpl, url, init, stage, timeoutMs) {
 }
 
 /**
- * Uploads the clip, its first frame as a still, the three cards and the SAFE numbers. Returns the public
+ * Uploads the files and SAFE numbers for a card post or full share link. Returns the public
  * link and a token that deletes it; the token is shown once and kept nowhere.
  *
  * Supply a snapshot from snapshotUpload, or paths and a SAFE share document.
  */
-export async function createLink({ endpoint, files, share, snapshot, fetch: fetchImpl = globalThis.fetch, onProgress, beforeCommit, timeoutMs = 120_000 }) {
+export async function createLink({
+  endpoint, files, share, kind, snapshot, fetch: fetchImpl = globalThis.fetch, onProgress, beforeCommit,
+  timeoutMs = 120_000, budgetMs = Infinity, cleanupTimeoutMs = 10_000,
+}) {
   const base = safeUrl(endpoint, "the link endpoint");
-  const prepared = snapshot ? checkSnapshot(snapshot) : await snapshotUpload({ files, share });
+  const prepared = snapshot ? checkSnapshot(snapshot) : await snapshotUpload({ files, share, kind });
   const api = new URL("api/links", base.href.endsWith("/") ? base.href : `${base.href}/`).href;
 
-  const created = await call(
-    fetchImpl,
+  const deadline = performance.now() + budgetMs;
+  const request = (url, init, stage) =>
+    call(fetchImpl, url, init, stage, Math.min(timeoutMs, Math.floor(deadline - performance.now())));
+  const created = await request(
     api,
     {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ share: prepared.share, files: prepared.files.map((f) => ({ slot: f.slot, bytes: f.bytes.length, sha256: f.sha256 })) }),
+      body: JSON.stringify({ kind: prepared.kind, share: prepared.share, files: prepared.files.map((f) => ({ slot: f.slot, bytes: f.bytes.length, sha256: f.sha256 })) }),
     },
     "create",
-    timeoutMs,
   );
 
   try {
@@ -76,7 +72,7 @@ export async function createLink({ endpoint, files, share, snapshot, fetch: fetc
     });
     let firstError = null;
     const tasks = uploads.map(({ f, up, target }) => {
-      const done = call(fetchImpl, target.href, { method: up.method ?? "PUT", headers: up.headers, body: f.bytes }, "upload", timeoutMs);
+      const done = request(target.href, { method: up.method ?? "PUT", headers: up.headers, body: f.bytes }, "upload");
       done.catch((err) => {
         if (!firstError) firstError = err;
       });
@@ -95,12 +91,12 @@ export async function createLink({ endpoint, files, share, snapshot, fetch: fetc
     }
     const commitUrl = safeUrl(created.commit.url, "the commit URL").href;
     beforeCommit?.({ url: created.url, deleteToken: created.deleteToken });
-    const done = await call(fetchImpl, commitUrl, { method: "POST", headers: created.commit.headers }, "commit", timeoutMs);
+    const done = await request(commitUrl, { method: "POST", headers: created.commit.headers }, "commit");
     if (typeof done?.url !== "string") throw new LinkError("the server did not confirm publishing", { stage: "commit" });
     return { url: done.url, deleteToken: created.deleteToken, id: created.id, expiresAt: done.expiresAt };
   } catch (e) {
     const error = e instanceof LinkError ? e : new LinkError(e?.message ?? String(e));
-    error.cleanup = await deleteLink({ url: created.url, deleteToken: created.deleteToken, fetch: fetchImpl, timeoutMs: 10_000 }).then(
+    error.cleanup = await deleteLink({ url: created.url, deleteToken: created.deleteToken, fetch: fetchImpl, timeoutMs: cleanupTimeoutMs }).then(
       (result) => result?.deleted === true ? "deleted" : "unconfirmed",
       (failure) => failure?.status === 404 ? "absent" : "unconfirmed",
     );

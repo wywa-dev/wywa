@@ -42,25 +42,11 @@ export function facts(recap) {
   };
 }
 
-const hours = (min) => {
-  if (min > 0 && min < 60) return `${min.toLocaleString("en-US")} ${min === 1 ? "minute" : "minutes"}`;
-  const h = Math.round(min / 60);
-  return `${h.toLocaleString("en-US")} ${h === 1 ? "hour" : "hours"}`;
-};
+const postFile = new URL("../link/shared/post.mjs", import.meta.url);
+const { composeUrls, POST_UPLOAD_PROMISE, postHeadline } = await import(existsSync(postFile) ? postFile : new URL("../../share-link/shared/post.mjs", import.meta.url));
+
+export { composeUrls, POST_UPLOAD_PROMISE };
 
 export function postText(f) {
-  const peak = f.peakParallel.toLocaleString("en-US");
-  const [a, b] = f.lead;
-  let first;
-  if (a === "aloneMinutes" && b === "peakParallel") first = `While I was AFK, my agents worked ${hours(f.aloneMinutes)} without me, ${peak} at once at their peak.`;
-  else if (a === "aloneMinutes") first = `While I was AFK, my agents worked ${hours(f.aloneMinutes)} without me.`;
-  else if (a === "peakParallel" && b === "agentMinutes") first = `My agents ran ${peak} at once and worked ${hours(f.agentMinutes)}.`;
-  else if (a === "peakParallel") first = `My agents ran ${peak} at once.`;
-  else first = `${f.prompts.toLocaleString("en-US")} prompts to my coding agents.`;
-  return `${first}${f.archetype ? `\nMy constellation: ${f.archetype}.` : ""}\n\nWhat did yours run while you were away? npx wywa`;
+  return `${postHeadline(f, f.lead)}${f.archetype ? `\nMy constellation: ${f.archetype}.` : ""}\n\nWhat did yours run while you were away? npx wywa`;
 }
-
-export const composeUrls = (text) => ({
-  x: `https://x.com/intent/tweet?text=${encodeURIComponent(text)}`,
-  bluesky: `https://bsky.app/intent/compose?text=${encodeURIComponent(text)}`,
-});

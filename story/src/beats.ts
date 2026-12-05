@@ -239,9 +239,10 @@ export function voicesLine(lo: number, hi: number): string | null {
  */
 export function recordsGoneLine(lost: { id: string; from: string | null }[]): string | null {
   const and = (xs: string[]) => (xs.length === 1 ? xs[0] : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
-  const name = (id: string) => `${SOURCE_NAMES[id] ?? id}'s`;
-  const all = lost.filter((x) => !x.from).map((x) => name(x.id));
-  const dated = lost.filter((x) => x.from).map((x, k) => `${name(x.id)}${k ? "" : " records"} before ${F.shortDate(x.from!)}`);
+  const known = lost.filter((x) => Object.hasOwn(SOURCE_NAMES, x.id));
+  const name = (id: string) => `${SOURCE_NAMES[id]}'s`;
+  const all = known.filter((x) => !x.from).map((x) => name(x.id));
+  const dated = known.filter((x) => F.validDate(x.from)).map((x, k) => `${name(x.id)}${k ? "" : " records"} before ${F.shortDate(x.from!)}`);
   const out = [all.length ? `${and(all)} records are gone.` : "", dated.length ? `${and(dated)} are gone.` : ""].filter(Boolean).join(" ");
   return out || null;
 }

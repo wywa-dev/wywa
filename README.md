@@ -26,14 +26,30 @@ For a global install, run `npm install --global wywa`, which also provides `wywo
 
 Each clip runs 14 seconds with the generated score and stays at or under 19 MB. When the story shows how your year changed, the folder also gets a then-and-now card in the same three sizes. Keep `recap.json` and `story.html` from that folder to yourself, because both hold your project names.
 
-**A ready post.** The terminal stays open with keys to copy the wide card, reveal the clip in your file manager, and open a pre-written post on X or Bluesky. The post uses your numbers:
+**A ready post.** The terminal stays open so you can share with these keys.
+
+| Key | Action |
+|---|---|
+| `x` | Open X with the post written and a card preview link |
+| `b` | Open Bluesky with the post written and a card preview link |
+| `c` | Copy the wide card to the clipboard |
+| `f` | Show the default clip in Finder or your file manager, or the cards when there is no clip |
+| `l` | Make a share link |
+| `a` | Change the smarter mode setting |
+| `q` | Quit |
+
+The post uses your numbers.
 
 > While I was AFK, my agents worked 188 hours without me, 21 at once at their peak.
 > My constellation: The Conductor.
 >
 > What did yours run while you were away? npx wywa
 
-**An optional share link.** Nothing is uploaded unless you ask. Press `l` in the terminal or run `npx wywa --link`. `wywa` lists every file and number it would upload and waits for you to type `y`.
+When `wywa` makes a card preview link, it adds the link on its own line and prints a delete command. Later posts in the same run reuse the link. If you already made a full share link in that run, the post uses it. If the terminal can't make a link, it still opens the post and copies the wide card when the clipboard is available.
+
+The story's post buttons use the wide card while the terminal is open. If the terminal has closed and the post doesn't open, use **Copy card and open post** to paste the card shape you picked.
+
+**An optional share link.** Press `l` in the terminal or run `npx wywa --link`. `wywa` lists every file and number it would upload and waits for you to type `y`.
 
 ## Agents and platforms
 
@@ -53,9 +69,10 @@ Each clip runs 14 seconds with the generated score and stays at or under 19 MB. 
 ## Privacy
 
 - `wywa` reads only files already on your machine. Agent homes and T3 Code's database are opened read-only.
-- Nothing leaves your machine unless you ask for a share link or turn on the smarter mode.
+- Nothing leaves your machine unless you open a post, approve a share link or turn on the smarter mode. On Linux, `wywa` can download the video encoder with your permission.
+- Opening a post uploads only the wide card, the post numbers, the year and the constellation. The card also shows the activity ring and may show a second number and when partial records start. It contains no personal text.
 - By default no model reads what you typed. Fixed rules count your prompts and keep none of their text.
-- `story.html` is one self-contained file. It makes no network requests, and its content security policy sets `connect-src 'none'` to block every connection.
+- `story.html` is one self-contained file. Its content security policy uses `connect-src 'none'` to block script connections. The post buttons can open a tab through the running command's local listener, which handles the upload and redirects to X or Bluesky.
 - When an agent runs `wywa` for you, stdout is not a terminal, so `wywa` prints only file paths. Your numbers stay out of the agent's context and do not travel to the agent's provider on its next turn. Pass `--numbers` if you want the agent to see them.
 
 ### The smarter mode
@@ -72,38 +89,28 @@ Run `npx wywa --agent off` to turn it off, `--agent claude` or `--agent codex` t
 
 Pressing `l` or running `npx wywa --link` lists the exact files and numbers it would upload: the default clip, the clip's first frame as a JPEG poster, the three cards, and a small JSON object with the numbers shown on the link page. It uploads nothing from your history, no project names, no `recap.json`, no then-and-now cards, and no agent lines. Nothing uploads until you type `y`.
 
-When upload finishes, `wywa` prints the link on `whileyouwereaway.dev` and a delete command with a one-time code:
+When upload finishes, `wywa` prints the link on `whileyouwereaway.dev` and a delete command. Save the command to keep the code, which appears only once.
 
 ```sh
 npx wywa --delete <link> <code>
 ```
 
-Links expire automatically after 365 days. Once a post unfurls on X, Bluesky or LinkedIn, those platforms keep their own cached copy of the wide card, and deleting the link does not remove their cache.
+Full share links and card preview links expire automatically after 365 days. Once a post unfurls on X, Bluesky or LinkedIn, those platforms keep their own cached copy of the wide card, and deleting the link does not remove their cache.
 
 ### Check it yourself
 
-- **Run with the network blocked.** On macOS, after one normal run, run `wywa` offline inside a sandbox that kills any process making a network call:
+- **Run with the network blocked.** On macOS, after one normal run, run `wywa` without terminal input or smarter mode. The sandbox kills any process that attempts to use the network.
 
   ```sh
-  sandbox-exec -p '(version 1)(allow default)(deny network* (with send-signal SIGKILL))' npx --offline wywa --no-open
+  sandbox-exec -p '(version 1)(allow default)(deny network* (with send-signal SIGKILL))' npx --offline wywa --no-open --agent off </dev/null
   ```
 
   It still writes `story.html`, the clips and the cards. On Linux, `make offline-linux` runs the packed command end to end on a synthetic history inside a network namespace with no routes.
-- **Inspect the network code.** Only two modules open a connection, and each loads only after you say yes: `share-link/client/upload.mjs` makes or deletes a link, and `cli/lib/openh264-fetch.js` downloads Cisco's OpenH264 on Linux. The macOS Rust binaries import no socket functions, verified by `cli/scripts/measure/symbols.sh`.
+- **Inspect the network code.** `share-link/client/upload.mjs` uploads post previews and creates or deletes share links. `cli/lib/openh264-fetch.js` downloads Cisco's OpenH264 on Linux with your permission. The macOS Rust binaries import no socket functions, verified by `cli/scripts/measure/symbols.sh`.
 
 ## Options and keys
 
-When `wywa` stays open in your terminal after the story starts, use these keys:
-
-| Key | Action |
-|---|---|
-| `c` | Copy the wide card to the clipboard |
-| `f` | Show the default clip in Finder or your file manager, or the cards when there is no clip |
-| `x` | Open X with the post written, copy the wide card and name the vertical clip |
-| `b` | Open Bluesky with the post written, copy the wide card and name the 4:5 clip |
-| `l` | Make a share link |
-| `a` | Change the smarter mode setting |
-| `q` | Quit |
+The terminal keys are listed under [What you get](#what-you-get).
 
 Common command-line options:
 

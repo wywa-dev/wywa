@@ -3,6 +3,8 @@ import type { Recap } from "../../schema/recap";
 import sample from "../../fixtures/recap.sample.json";
 import { Sound } from "./audio";
 import { CHIP, FRAMES, type Shape } from "./beats";
+import { composeUrls, POST_UPLOAD_PROMISE } from "../../share-link/shared/post.mjs";
+import { CARD_SHAPES, CARD_SPECS, type CardShape } from "./card";
 import { Fullscreen } from "./fullscreen";
 import { drawerOf, notesFor, slotOf, type AgentInsights, type InsightsSlot } from "./insights";
 import { Renderer, WEBGL_FAILED } from "./gl";
@@ -27,6 +29,8 @@ declare global {
       playing: () => boolean;
       sound: () => { state: string; error: string; unlocked: boolean; muted: boolean; renderMs: number; score: string };
       fullscreen: () => { supported: boolean; active: boolean };
+      cardShape: () => CardShape;
+      cardPreview: () => boolean;
     };
     __recap?: Recap;
     __recapIdentity?: { generatedAt?: string; hash?: string };
@@ -47,6 +51,7 @@ interface Share {
   interactive?: boolean;
   terminalRun?: string;
   terminalUntil?: number;
+  postPort?: number;
 }
 
 const q = new URLSearchParams(location.search);
@@ -67,11 +72,22 @@ const replayBtn = $<HTMLButtonElement>("replay");
 const dropEl = $<HTMLDivElement>("drop");
 const hintEl = $<HTMLDivElement>("hint");
 const sampleEl = $<HTMLDivElement>("sample");
+const endControlsEl = $<HTMLDivElement>("end-controls");
 const shareEl = $<HTMLDivElement>("share");
+const cardPreviewEl = $<HTMLDialogElement>("card-preview");
+const cardPreviewHead = $<HTMLDivElement>("card-preview-head");
+const cardPreviewClose = $<HTMLButtonElement>("card-preview-close");
+const cardFrameEl = $<HTMLDivElement>("card-frame");
+const cardPreviewImg = $<HTMLImageElement>("card-preview-img");
+const cardPreviewControls = $<HTMLDivElement>("card-preview-controls");
+const cardShapeGroup = $<HTMLDivElement>("card-shape");
+const cardShapeButtons = [...cardShapeGroup.querySelectorAll<HTMLButtonElement>("[data-card-shape]")];
+const cardShapeStatus = $<HTMLDivElement>("card-shape-status");
 const statusEl = $<HTMLParagraphElement>("share-status");
 const folderEl = $<HTMLParagraphElement>("folder");
 const linkNote = $<HTMLParagraphElement>("link-note");
-const linkCommand = linkNote.querySelector("code")!;
+const linkCommand = document.createElement("code");
+linkCommand.textContent = `${LOOK.brand.command} --link`;
 const linkKey = document.createElement("kbd");
 linkKey.textContent = "l";
 const cmdBtn = $<HTMLButtonElement>("cmd");
@@ -98,6 +114,7 @@ const fullscreen = new Fullscreen(stage, fsBtn, () => {
   fit();
   if (!FIXED_FRAME) void reshape();
   if (notesOpen()) placeNotes();
+  if (cardPreviewOpen()) placeCardPreview();
 });
 const openOnPlayScreen = () => !q.has("paused") && !q.has("t");
 const frameTime = () => (playScreen.active ? PLAY_STILL_MS : pos);
@@ -382,8 +399,11 @@ function placeNotes() {
     ? { top: px(r.top + r.height * 0.11), bottom: "auto", left: px(r.left + r.width * 0.52), right: px(vw - r.right + r.width * 0.04), maxHeight: px(r.height * 0.63) }
     : { top: "auto", bottom: px(vh - r.bottom + r.height * 0.045), left: px(r.left + r.width * 0.055), right: px(vw - r.right + r.width * 0.055), maxHeight: px(r.height * 0.62) });
 }
-window.addEventListener("resize", () => notesOpen() && placeNotes());
-/** A dialog's keys: Escape closes it, and Tab and Shift+Tab go round its own controls. */
+window.addEventListener("resize", () => {
+  if (notesOpen()) placeNotes();
+  if (cardPreviewOpen()) placeCardPreview();
+});
+/** A dialog's keys: Escape closes it, and Tab and Shift+Tab go round its own focusable controls. */
 function trapKeys(sheet: HTMLElement, close: () => void) {
   sheet.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
@@ -393,7 +413,9 @@ function trapKeys(sheet: HTMLElement, close: () => void) {
     } else if (e.key === "Tab") {
       e.preventDefault();
       e.stopPropagation();
-      const stops = [...sheet.querySelectorAll<HTMLElement>('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')].filter((el) => !el.hidden && !(el as HTMLButtonElement).disabled);
+      const stops = [...sheet.querySelectorAll<HTMLElement>('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')].filter(
+        (el) => !el.hidden && !(el as HTMLButtonElement).disabled && el.tabIndex >= 0 && el.getClientRects().length > 0,
+      );
       if (!stops.length) return sheet.focus();
       const k = stops.indexOf(document.activeElement as HTMLElement);
       const to = e.shiftKey ? (k <= 0 ? stops.length - 1 : k - 1) : k < 0 || k === stops.length - 1 ? 0 : k + 1;
@@ -529,9 +551,12 @@ function prev() {
   playing = true;
 }
 
-function replay() {
+function replay(fromKeyboard = false) {
+  if (cardPreviewOpen()) setCardPreview(false, { restoreFocus: false });
   seek(0);
   playing = true;
+  updateChrome();
+  if (fromKeyboard && !playmark.hidden) playmark.focus({ preventScroll: true });
 }
 
 function togglePlay() {
@@ -575,8 +600,10 @@ function updateChrome() {
   // With reduced motion the card's words are all there from commandAt(true), so the share actions come with them.
   const showShare = !playScreen.active && !!card && pos >= card.startMs + (reduced() ? commandAt(true) : 1200);
   if (shareEl.hidden === showShare) shareEl.hidden = !showShare;
+  if (showShare) fadeHint();
   if (!showShare && notesOpen()) setNotesOpen(false);
-  const showCmd = !playScreen.active && !!card && pos > card.startMs + commandAt(reduced());
+  if (!showShare && cardPreviewOpen()) setCardPreview(false, { restoreFocus: false });
+  const showCmd = !playScreen.active && !cardPreviewOpen() && !!card && pos > card.startMs + commandAt(reduced());
   if (cmdBtn.hidden === showCmd) cmdBtn.hidden = !showCmd;
 }
 
@@ -657,6 +684,8 @@ async function load(recap: Recap, fromSample: boolean, again?: { at: number; can
     readingScreen?.dispose();
     readingScreen = null;
     insightsSlot = identity = latestNotes = share = null;
+    clearCardCache();
+    setCardPreview(false, { restoreFocus: false });
     clearShareFeedback();
   }
   if (showPlay) {
@@ -693,6 +722,8 @@ async function load(recap: Recap, fromSample: boolean, again?: { at: number; can
     playing: () => playing && !held,
     sound: () => ({ state: sound.state, error: sound.error, unlocked: sound.unlocked, muted: sound.muted, renderMs: sound.renderMs, score: __SCORE__ }),
     fullscreen: () => fullscreen.state(),
+    cardShape: () => selectedCardShape,
+    cardPreview: () => cardPreviewOpen(),
   });
   updateChrome();
   showSound();
@@ -708,7 +739,7 @@ async function load(recap: Recap, fromSample: boolean, again?: { at: number; can
     if ("requestIdleCallback" in window) requestIdleCallback(start, { timeout: 1500 });
     else setTimeout(start, 300);
   }
-  if (!playScreen.active) showHint();
+  if (!playScreen.active && pos < duration()) showHint();
   return true;
 }
 
@@ -809,7 +840,7 @@ playmark.addEventListener("click", () => {
  * is heard wherever it happens, over a control or outside the window. Holding pauses while held; a release always lets
  * go. A short press is a tap, judged by where it went down.
  */
-const interactive = (e: Event) => !!(e.target as HTMLElement).closest(".chrome, .play-screen, .replay, .share, .cmd, .playmark, .notes-sheet, .read-skip, .text-view");
+const interactive = (e: Event) => !!(e.target as HTMLElement).closest(".chrome, .play-screen, .replay, .share, .card-preview, .cmd, .playmark, .notes-sheet, .read-skip, .text-view");
 let press: { id: number; x: number } | null = null;
 let holdTimer = 0;
 stage.addEventListener("pointerdown", (e) => {
@@ -850,9 +881,9 @@ const release = (e: PointerEvent, tap: boolean) => {
 stage.addEventListener("pointerup", (e) => release(e, true));
 stage.addEventListener("pointercancel", (e) => release(e, false));
 stage.addEventListener("lostpointercapture", (e) => release(e, false));
-replayBtn.addEventListener("click", () => {
+replayBtn.addEventListener("click", (e) => {
   startSound();
-  replay();
+  replay(e.detail === 0);
 });
 
 window.addEventListener("keydown", (e) => {
@@ -863,7 +894,20 @@ window.addEventListener("keydown", (e) => {
     }
     return;
   }
+  if (cardPreviewOpen()) {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      setCardPreview(false);
+    } else if (e.key === "f" || e.key === "F") {
+      if (!e.repeat) void fullscreen.toggle();
+    }
+    return;
+  }
   if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if ((e.target as HTMLElement).closest?.('[role="radiogroup"]')) {
+    if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", " ", "Enter"].includes(e.key)) return;
+  }
   if ((e.target as HTMLElement).closest?.("button, input")) {
     if (e.key === " " || e.key === "Enter") return;
   }
@@ -902,6 +946,7 @@ window.addEventListener("keydown", (e) => {
   }
 });
 
+const pageKeys = readSlot<{ challenge: string; postToken: string }>("wywo-keys");
 let share = readSlot<Share>("wywo-share");
 const terminalRemaining = () => (share?.terminalUntil ?? 0) - Date.now();
 const terminalActive = () => share?.interactive === true && terminalRemaining() > 0;
@@ -913,26 +958,222 @@ function showShare() {
   const missing = lost.length ? `The ${lost.join(" and ")} ${lost.length > 1 || !cards ? "weren’t" : "wasn’t"} made.` : "";
   const what = clip && cards ? "Your clip and cards are" : clip ? "Your clip is" : cards ? "Your cards are" : "";
   folderEl.textContent = share?.dir ? (what ? `${what} in ${share.dir}${missing ? `. ${missing}` : ""}` : missing) : "";
-  linkNote.hidden = !(share?.linksEnabled && clip && cards);
-  if (!linkNote.hidden) {
-    if (terminalActive()) linkNote.replaceChildren("For a link others can open, press ", linkKey, " in your terminal (or run ", linkCommand, ").");
-    else if (share?.interactive) linkNote.replaceChildren("If wywa is still open in your terminal, press ", linkKey, " there. Otherwise run ", linkCommand, ".");
-    else linkNote.replaceChildren("For a link others can open, run ", linkCommand, ".");
+  const fullLink = share?.linksEnabled && clip && cards;
+  const uploading = Boolean(handoffUrl("x"));
+  linkNote.hidden = !fullLink && !uploading;
+  linkNote.replaceChildren();
+  for (const id of ["post-x", "post-bsky"]) {
+    if (uploading) $(id).setAttribute("aria-describedby", "link-note");
+    else $(id).removeAttribute("aria-describedby");
+  }
+  if (uploading) linkNote.append(POST_UPLOAD_PROMISE);
+  if (fullLink) {
+    if (uploading) linkNote.append(" ");
+    if (terminalActive()) linkNote.append("For a full share link, press ", linkKey, " in your terminal.");
+    else if (share?.interactive) linkNote.append("If wywa is still open in your terminal, press ", linkKey, " there for a full share link. Otherwise run ", linkCommand, ".");
+    else linkNote.append("For a full share link, run ", linkCommand, ".");
   }
 }
 
-function say(msg: string) {
-  statusEl.textContent = msg;
+function setStatus(...nodes: (string | Node)[]) {
+  if (nodes.length === 0 || (nodes.length === 1 && nodes[0] === "")) statusEl.replaceChildren();
+  else statusEl.replaceChildren(...nodes);
 }
+
+function say(msg: string) {
+  setStatus(msg);
+}
+
+let selectedCardShape: CardShape = "wide";
+const cardPreviewOpen = () => cardPreviewEl.open;
+let restorePreviewFocus = true;
+let cardCacheGen = -1;
+const cardCache = new Map<CardShape, Promise<{ blob: Blob; url: string }>>();
+const cardUrls: string[] = [];
+let cardRenderSeq = 0;
+let shapeAnnounceFrame = 0;
+
+const selectedCardRadio = () => cardShapeButtons.find((b) => b.dataset.cardShape === selectedCardShape) ?? cardShapeButtons[0];
+
+function clearCardCache() {
+  cardCache.clear();
+  cardCacheGen = -1;
+  while (cardUrls.length) URL.revokeObjectURL(cardUrls.pop()!);
+  cardPreviewImg.removeAttribute("src");
+  cardPreviewImg.alt = "";
+  cardPreviewImg.hidden = true;
+  delete cardPreviewImg.dataset.previewShape;
+}
+
+function getCardAsset(current: Story, s: CardShape, generation: number): Promise<{ blob: Blob; url: string }> {
+  if (cardCacheGen !== generation) {
+    clearCardCache();
+    cardCacheGen = generation;
+  }
+  const existing = cardCache.get(s);
+  if (existing) return existing;
+  const pending = current.card(s).then((blob) => {
+    if (cardCacheGen !== generation) return { blob, url: "" };
+    const url = URL.createObjectURL(blob);
+    cardUrls.push(url);
+    return { blob, url };
+  });
+  pending.catch(() => {
+    if (cardCache.get(s) === pending) cardCache.delete(s);
+  });
+  cardCache.set(s, pending);
+  return pending;
+}
+
+function syncCardRadios() {
+  for (const btn of cardShapeButtons) {
+    const active = btn.dataset.cardShape === selectedCardShape;
+    btn.setAttribute("aria-checked", String(active));
+    btn.tabIndex = active ? 0 : -1;
+  }
+}
+
+/** Sets the card-preview modal dialog over the stage, matching how `placeNotes` positions the notes sheet. */
+function placeCardPreview() {
+  const r = stage.getBoundingClientRect();
+  Object.assign(cardPreviewEl.style, {
+    top: `${Math.round(r.top)}px`,
+    left: `${Math.round(r.left)}px`,
+    width: `${Math.round(r.width)}px`,
+    height: `${Math.round(r.height)}px`,
+  });
+}
+
+async function renderCardPreview(s: CardShape) {
+  const current = story;
+  if (!current) return;
+  const seq = ++cardRenderSeq;
+  const generation = loadGeneration;
+  try {
+    const { url } = await getCardAsset(current, s, generation);
+    if (!url || seq !== cardRenderSeq || generation !== loadGeneration || !cardPreviewOpen()) return;
+    cardPreviewImg.alt = current.cardAlt(s);
+    cardPreviewImg.dataset.previewShape = s;
+    cardPreviewImg.hidden = false;
+    cardPreviewImg.src = url;
+  } catch {
+    if (seq === cardRenderSeq && generation === loadGeneration) {
+      cardPreviewImg.removeAttribute("src");
+      cardPreviewImg.alt = "";
+      cardPreviewImg.hidden = true;
+      delete cardPreviewImg.dataset.previewShape;
+      say("The card preview could not be drawn.");
+    }
+  }
+}
+
+function finishCardPreviewClose() {
+  if (cardPreviewEl.open) return;
+  if (endControlsEl.parentElement !== frameEl) frameEl.append(endControlsEl);
+  if (stage.dataset.cardPreview !== "false") {
+    stage.dataset.cardPreview = "false";
+    updateChrome();
+  }
+  const shouldRestore = restorePreviewFocus;
+  restorePreviewFocus = false;
+  if (shouldRestore && !shareEl.hidden && !notesOpen() && !textOpen()) {
+    selectedCardRadio()?.focus({ preventScroll: true });
+  }
+}
+
+function setCardPreview(open: boolean, opts: { restoreFocus?: boolean } = {}) {
+  if (open === cardPreviewOpen()) return;
+  if (!open) {
+    restorePreviewFocus = opts.restoreFocus ?? true;
+    cardPreviewEl.close();
+    finishCardPreviewClose();
+    return;
+  }
+  restorePreviewFocus = true;
+  cardPreviewControls.append(endControlsEl);
+  placeCardPreview();
+  stage.dataset.cardPreview = "true";
+  cardPreviewEl.showModal();
+  updateChrome();
+  selectedCardRadio()?.focus({ preventScroll: true });
+  void renderCardPreview(selectedCardShape);
+}
+
+cardPreviewEl.addEventListener("cancel", (e) => {
+  e.preventDefault();
+  setCardPreview(false);
+});
+
+cardPreviewEl.addEventListener("close", () => {
+  if (cardPreviewEl.open) return;
+  finishCardPreviewClose();
+});
+
+cardPreviewClose.addEventListener("click", () => setCardPreview(false));
+
+trapKeys(cardPreviewEl, () => setCardPreview(false));
+
+function selectCardShape(nextShape: CardShape, opts: { preview?: boolean; focus?: boolean; announce?: boolean } = {}) {
+  selectedCardShape = nextShape;
+  syncCardRadios();
+  if (opts.focus) selectedCardRadio()?.focus({ preventScroll: true });
+  if (opts.announce) {
+    cancelAnimationFrame(shapeAnnounceFrame);
+    cardShapeStatus.textContent = "";
+    shapeAnnounceFrame = requestAnimationFrame(() => {
+      cardShapeStatus.textContent = `Card shape: ${CARD_SPECS[nextShape].label}`;
+    });
+  }
+  if (opts.preview) {
+    if (!cardPreviewOpen()) setCardPreview(true);
+    else void renderCardPreview(nextShape);
+  }
+}
+
+for (const btn of cardShapeButtons) {
+  btn.addEventListener("click", () => {
+    const next = btn.dataset.cardShape as CardShape;
+    if (!CARD_SHAPES.includes(next)) return;
+    selectCardShape(next, { preview: true, announce: true });
+  });
+}
+
+cardShapeGroup.addEventListener("keydown", (e) => {
+  const cur = CARD_SHAPES.indexOf(selectedCardShape);
+  let nextIdx = -1;
+  if (e.key === "ArrowRight" || e.key === "ArrowDown") nextIdx = (cur + 1) % CARD_SHAPES.length;
+  else if (e.key === "ArrowLeft" || e.key === "ArrowUp") nextIdx = (cur - 1 + CARD_SHAPES.length) % CARD_SHAPES.length;
+  else if (e.key === "Home") nextIdx = 0;
+  else if (e.key === "End") nextIdx = CARD_SHAPES.length - 1;
+  else if (e.key === " " || e.key === "Enter") {
+    const focused = (document.activeElement as HTMLElement | null)?.dataset.cardShape as CardShape | undefined;
+    nextIdx = focused && CARD_SHAPES.includes(focused) ? CARD_SHAPES.indexOf(focused) : cur;
+  } else return;
+  e.preventDefault();
+  e.stopPropagation();
+  selectCardShape(CARD_SHAPES[nextIdx], { preview: true, focus: true, announce: true });
+});
+
+cardPreviewEl.addEventListener("click", (e) => {
+  if (e.target === cardPreviewEl || e.target === cardFrameEl || e.target === cardPreviewHead) setCardPreview(false);
+});
+
+syncCardRadios();
 
 $<HTMLButtonElement>("copy").addEventListener("click", async () => {
   const current = story;
   if (!current) return;
   const generation = loadGeneration;
-  let blob: Blob | undefined;
+  const chosen = selectedCardShape;
+  let blob: Blob;
   try {
-    blob = await current.wideCard();
-    if (generation !== loadGeneration) return;
+    blob = (await getCardAsset(current, chosen, generation)).blob;
+  } catch {
+    if (generation === loadGeneration) say("The card could not be drawn.");
+    return;
+  }
+  if (generation !== loadGeneration) return;
+  try {
     if (!navigator.clipboard || !("ClipboardItem" in window)) throw new Error("no clipboard");
     await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
     if (generation !== loadGeneration) {
@@ -942,11 +1183,9 @@ $<HTMLButtonElement>("copy").addEventListener("click", async () => {
     say(isSample ? "Copied the card. It shows sample data." : "Copied. Paste it into your post.");
   } catch {
     if (generation !== loadGeneration) return;
-    blob ??= await current.wideCard();
-    if (generation !== loadGeneration) return;
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = `while-you-were-away-${year()}.png`;
+    a.download = `while-you-were-away-${year()}${CARD_SPECS[chosen].suffix}.png`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
     say("This browser would not copy an image, so the card was saved instead.");
@@ -992,7 +1231,7 @@ function offerCommand() {
   const code = document.createElement("code");
   code.className = "selectable";
   code.textContent = LOOK.brand.command;
-  statusEl.replaceChildren("This browser wouldn’t copy. Select ", code, " and copy it.");
+  setStatus("This browser wouldn’t copy. Select ", code, " and copy it.");
   getSelection()?.selectAllChildren(code);
 }
 
@@ -1000,6 +1239,7 @@ let copiedTimer = 0;
 function clearShareFeedback() {
   say("");
   cmdState.textContent = "";
+  cardShapeStatus.textContent = "";
   cmdBtn.classList.remove("copied");
   window.clearTimeout(copiedTimer);
 }
@@ -1015,32 +1255,62 @@ cmdBtn.addEventListener("click", async () => {
   copiedTimer = window.setTimeout(() => cmdBtn.classList.remove("copied"), 1800);
 });
 
-/**
- * Opens the compose window. With "noopener" a browser returns no window even when it opens one, so it is opened without
- * and let go of at once: its navigation starts only after this script returns, so its page never sees this one. A
- * browser that refuses it returns none, and the page offers the post as a link instead.
- */
-function compose(base: string) {
-  if (!story) return;
-  const url = base + encodeURIComponent(story.post());
-  const opened = window.open(url, "_blank");
-  if (opened) {
-    try {
-      opened.opener = null;
-    } catch {
-      /* the window just opened is still this page's about:blank, so this does not throw; if a browser ever refuses, the post still opened */
-    }
-    return say("The post is written. Paste the card into it.");
-  }
-  const a = document.createElement("a");
-  a.href = url;
-  a.target = "_blank";
-  a.rel = "noopener noreferrer";
-  a.textContent = "Open the post";
-  statusEl.replaceChildren("The browser didn’t open a new tab. ", a, ", then paste the card into it.");
+type PostTarget = "x" | "bluesky";
+
+function handoffUrl(to: PostTarget) {
+  const port = share?.postPort;
+  if (location.protocol !== "file:" || window.parent !== window || !terminalActive() || share?.cards === "none" ||
+      port === undefined || !Number.isInteger(port) || port < 1 || port > 65535 || !pageKeys) return null;
+  return `http://127.0.0.1:${port}/post?token=${pageKeys.postToken}&to=${to}`;
 }
-$<HTMLButtonElement>("post-x").addEventListener("click", () => compose("https://x.com/intent/post?text="));
-$<HTMLButtonElement>("post-bsky").addEventListener("click", () => compose("https://bsky.app/intent/compose?text="));
+
+function openPost(url: string) {
+  const tab = window.open(url, "_blank");
+  try { if (tab) tab.opener = null; } catch {}
+  return Boolean(tab);
+}
+
+async function composeLocally(to: PostTarget) {
+  if (!story) return;
+  const generation = loadGeneration;
+  const url = composeUrls(story.post())[to];
+  let copying: Promise<void> | undefined;
+  try {
+    if (navigator.clipboard && "ClipboardItem" in window) {
+      const png = getCardAsset(story, selectedCardShape, generation).then(({ blob }) => blob);
+      void png.catch(() => {});
+      copying = navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+    }
+  } catch {}
+  const opened = openPost(url);
+  const feedback = document.createTextNode("");
+  if (opened) setStatus(feedback);
+  else {
+    const a = document.createElement("a");
+    a.href = url;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    a.textContent = "Open the post";
+    setStatus(a, ". ", feedback);
+  }
+  const copied = await copying?.then(() => true, () => false);
+  if (generation !== loadGeneration) return;
+  feedback.data = copied ? "Card copied. Press ⌘V / Ctrl+V in the post to add it." : "Use Copy card to save the card for your post.";
+}
+
+function compose(to: PostTarget) {
+  if (!story) return;
+  const url = handoffUrl(to);
+  if (!url || !openPost(url)) return void composeLocally(to);
+  const local = document.createElement("button");
+  local.type = "button";
+  local.textContent = "Copy card and open post";
+  local.addEventListener("click", () => void composeLocally(to));
+  const [site, key] = to === "x" ? ["X", "x"] : ["Bluesky", "b"];
+  setStatus(`If ${site} didn't open, press ${key} in the terminal. `, local);
+}
+$<HTMLButtonElement>("post-x").addEventListener("click", () => compose("x"));
+$<HTMLButtonElement>("post-bsky").addEventListener("click", () => compose("bluesky"));
 
 window.addEventListener("dragover", (e) => {
   e.preventDefault();
@@ -1110,7 +1380,6 @@ async function offerText(recap: Recap, generation: number) {
 }
 
 interface ProbeReply {
-  wywo: "probe";
   recap?: string;
   share?: string;
   reading?: string;
@@ -1130,11 +1399,13 @@ const parse = <T>(text: string | undefined): T | null => {
  * Loads this page's own file in a hidden frame, again and again, so a page that is still reading learns
  * when the command has written the story into it. The copy in the frame answers from the head and stops.
  */
-function probe(intervalMs: () => number, onReply: (r: ProbeReply) => boolean | void, {
+function probe(mode: "read" | "follow", intervalMs: () => number, onReply: (r: ProbeReply) => boolean | void, {
   pauseWhenHidden = false,
   alternate,
   onMiss,
 }: { pauseWhenHidden?: boolean; alternate?: string; onMiss?: () => boolean } = {}): () => void {
+  if (!pageKeys || location.protocol !== "file:" || window.parent !== window) return () => {};
+  const { challenge } = pageKeys;
   const frame = document.createElement("iframe");
   frame.className = "probe";
   frame.setAttribute("aria-hidden", "true");
@@ -1165,7 +1436,7 @@ function probe(intervalMs: () => number, onReply: (r: ProbeReply) => boolean | v
       pollSince = performance.now();
       n++;
       const target = alternate && n % 2 === 0 ? alternate : base;
-      frame.src = `${target}?wywo-probe=${n}`;
+      frame.src = `${target}?wywo-probe=${mode}:${n}#${challenge}`;
       next(Math.max(2000, intervalMs() * (onMiss ? 1 : 4)), onMiss);
     }, ms);
   };
@@ -1174,11 +1445,22 @@ function probe(intervalMs: () => number, onReply: (r: ProbeReply) => boolean | v
     else next(0);
   }
   function onMessage(e: MessageEvent) {
-    if (hidden() || e.source !== frame.contentWindow || (e.data as ProbeReply)?.wywo !== "probe") return;
-    pollSince = 0;
-    if (window.reading) window.reading.probes = n;
-    if (onReply(e.data as ProbeReply) === false) stop();
-    else next(intervalMs());
+    if (e.source !== frame.contentWindow || e.data?.wywo !== "probe") return;
+    const port = e.ports[0];
+    if (!port) return;
+    const id = `${mode}:${n}`;
+    if (hidden() || e.data.id !== id || e.data.challenge !== challenge) {
+      port.close();
+      return;
+    }
+    port.onmessage = ({ data }: MessageEvent<ProbeReply>) => {
+      port.close();
+      if (stopped || hidden() || id !== `${mode}:${n}`) return;
+      pollSince = 0;
+      if (window.reading) window.reading.probes = n;
+      if (onReply(data) === false) stop();
+      else next(intervalMs());
+    };
   }
   window.addEventListener("message", onMessage);
   if (pauseWhenHidden) document.addEventListener("visibilitychange", onVisibility);
@@ -1196,7 +1478,7 @@ let stopReading: (() => void) | null = null;
 function follow() {
   stopFollow?.();
   const fastNotesUntil = Date.now() + 5 * 60_000;
-  const terminalHint = () => share?.linksEnabled && share.clip === "made" && share.cards !== "none" && share.interactive;
+  const terminalHint = () => share?.interactive && (Boolean(share.postPort) || (share.linksEnabled && share.clip === "made" && share.cards !== "none"));
   const pendingClip = () => share?.clip === "pending";
   // Terminal playback can run before the key loop writes its first heartbeat.
   const clipWithHeartbeat = () => pendingClip() && share?.terminalRun && share.terminalUntil !== undefined;
@@ -1221,7 +1503,7 @@ function follow() {
     showShare();
     return keepPolling() || Date.now() < renewBy;
   };
-  stopFollow = probe(interval, (r) => {
+  stopFollow = probe("follow", interval, (r) => {
     const s = parse<Share>(r.share);
     if (s) share = share?.terminalRun && s.terminalRun !== share.terminalRun ? { ...share, interactive: false } : s;
     const slot = slotOf(r.insights);
@@ -1293,7 +1575,7 @@ async function read(reading: Reading) {
   };
   const begin = () => {
     if (generation !== loadGeneration) return;
-    stopReading = probe(() => 200, (r) => {
+    stopReading = probe("read", () => 200, (r) => {
       const next = parse<Reading>(r.reading);
       if (reading.runId && next?.runId !== reading.runId) return keepReading();
       if (next?.state === "ready") {
@@ -1341,5 +1623,5 @@ function boot() {
   else void play((injected ?? sample) as unknown as Recap, !injected);
 }
 
-const isProbe = /[?&]wywo-probe=/.test(location.search) && window.parent !== window;
+const isProbe = q.has("wywo-probe") && window.parent !== window;
 if (!isProbe) boot();

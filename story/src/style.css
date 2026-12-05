@@ -87,6 +87,7 @@ body {
 .frame {
   position: absolute;
   inset: 0;
+  z-index: 3;
   margin: auto;
   pointer-events: none;
   container-type: inline-size;
@@ -134,6 +135,7 @@ canvas {
 .progress {
   position: absolute;
   inset: calc(14px + env(safe-area-inset-top)) calc(14px + env(safe-area-inset-right)) auto calc(14px + env(safe-area-inset-left));
+  z-index: 3;
   display: flex;
   gap: 4px;
   pointer-events: none;
@@ -548,31 +550,650 @@ canvas {
   }
 }
 
-.share {
+.card-preview {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  max-width: none;
+  max-height: none;
+  border: 0;
+  padding: 0;
+  container-type: inline-size;
+  color: var(--ink);
+  font: inherit;
+  background:
+    radial-gradient(ellipse 68% 58% at 50% 44%, rgb(24 31 52 / 0.32), transparent 72%),
+    var(--stage);
+  cursor: default;
+  overflow: hidden;
+}
+
+.card-preview[open] {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: calc(16px + env(safe-area-inset-top)) calc(24px + env(safe-area-inset-right)) calc(14px + env(safe-area-inset-bottom)) calc(24px + env(safe-area-inset-left));
+  gap: 12px;
+}
+
+.card-preview::backdrop {
+  background: transparent;
+}
+
+.card-preview:focus {
+  outline: none;
+}
+
+.card-preview-head {
+  flex: 0 0 auto;
+  width: 100%;
+  max-width: 760px;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+}
+
+.card-preview-close {
+  appearance: none;
+  border: 0;
+  background: none;
+  padding: 4px 8px;
+  min-width: 28px;
+  min-height: 28px;
+  font: inherit;
+  font-size: 13px;
+  letter-spacing: 0.03em;
+  color: var(--ink-dim);
+  cursor: pointer;
+  transition: color 160ms ease;
+}
+
+.card-preview-close:hover,
+.card-preview-close:focus-visible {
+  color: #efe9de;
+}
+
+.card-preview-close:focus-visible {
+  outline: 1.5px solid var(--ink);
+  outline-offset: 3px;
+  border-radius: 3px;
+}
+
+.card-frame {
+  position: relative;
+  flex: 1 1 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.card-frame img {
+  display: block;
+  max-width: min(760px, 100%);
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  border-radius: 8px;
+  box-shadow: 0 24px 64px rgb(0 0 0 / 0.72), 0 0 0 1px rgb(239 233 222 / 0.09);
+}
+
+.card-preview-controls {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 58%;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  overflow: hidden;
+}
+
+/*
+ * Share actions and Replay flow in one stage-bounded flex column:
+ * `.share-controls` scrolls as a single unit when height is tight while `#share-status` stays pinned (`flex: 0 0 auto`)
+ * so active status messages and recovery links are never clipped and passive notes remain reachable without disappearing.
+ */
+.end-controls {
   position: absolute;
   left: 6%;
   right: 6%;
-  top: 79.5%;
-  display: grid;
-  justify-items: center;
+  top: 78.6%;
+  bottom: 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  min-height: 0;
+  pointer-events: none;
+}
+
+.end-controls > * {
+  pointer-events: auto;
+}
+
+.share {
+  width: 100%;
+  flex: 0 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  overflow: hidden;
+}
+
+.share-controls {
+  flex: 0 1 auto;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: inherit;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  scrollbar-width: none;
+}
+
+.share-controls::-webkit-scrollbar {
+  display: none;
+}
+
+.share-status {
+  flex: 0 0 auto;
+  color: var(--ink);
+}
+
+.share-notes {
+  flex: 0 0 auto;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.end-controls .replay {
+  position: static;
+  left: auto;
+  bottom: auto;
+  transform: none;
+  flex: 0 0 auto;
+}
+
+/* On the wide stage the share actions sit under the mark, right of centre, bounded to the viewport foot, while Replay stays centred at the foot. */
+.stage[data-shape="wide"] .frame > .end-controls {
+  display: contents;
+}
+
+.stage[data-shape="wide"] .frame > .end-controls > .share {
+  position: absolute;
+  left: 54%;
+  right: 1.5%;
+  top: 75.5%;
+  bottom: 4px;
+  width: auto;
+  gap: 6px;
+}
+
+.stage:not([data-fixed="true"])[data-shape="wide"] .frame > .end-controls > .share {
+  bottom: calc((min(100dvh, calc(100vw * 9 / 16)) - 100dvh) / 2 + 4px + env(safe-area-inset-bottom));
+}
+
+.stage[data-shape="wide"] .frame > .end-controls > .replay {
+  position: absolute;
+  left: 50%;
+  bottom: 3.2%;
+  transform: translateX(-50%);
+}
+
+.card-preview-controls .end-controls {
+  position: static;
+  inset: auto;
+  width: 100%;
+  max-height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.card-preview-controls .share {
+  position: static;
+  inset: auto;
+  width: min(100%, 760px);
+  flex: 0 1 auto;
+  min-height: 0;
   gap: 8px;
 }
 
-/* On the wide stage the share actions sit under the mark, right of centre, clear of the column's npx wywa. */
-.stage[data-shape="wide"] .share {
-  left: 52%;
-  right: 4%;
-  top: 77%;
+.card-preview-controls .replay {
+  position: static;
+  inset: auto;
+  transform: none;
+  flex: 0 0 auto;
+}
+
+.shape-picker {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 24px;
+  max-width: 100%;
+}
+
+.shape-opt {
+  appearance: none;
+  border: 0;
+  background: none;
+  padding: 5px 4px;
+  min-width: 24px;
+  min-height: 28px;
+  font: inherit;
+  font-size: 13px;
+  letter-spacing: 0.03em;
+  color: var(--ink-dim);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 160ms ease;
+}
+
+.shape-dot {
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px rgb(239 233 222 / 0.5);
+  transition: background-color 160ms ease, box-shadow 160ms ease;
+}
+
+.shape-opt[aria-checked="true"] {
+  color: #efe9de;
+}
+
+.shape-opt[aria-checked="true"] .shape-dot {
+  background: #ffce96;
+  box-shadow: 0 0 8px 2px rgb(255 206 150 / 0.52);
+}
+
+.shape-ratio {
+  font-size: 11.5px;
+  color: rgb(239 233 222 / 0.54);
+  transition: color 160ms ease;
+}
+
+.shape-opt[aria-checked="true"] .shape-ratio {
+  color: rgb(255 206 150 / 0.82);
+}
+
+.shape-opt:focus-visible {
+  outline: 1.5px solid var(--ink);
+  outline-offset: 4px;
+  border-radius: 2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .shape-opt:hover {
+    color: rgb(239 233 222 / 0.9);
+  }
+  .shape-opt[aria-checked="true"]:hover {
+    color: #efe9de;
+  }
+}
+
+@container (max-width: 440px) {
+  .card-preview[open] {
+    padding: calc(12px + env(safe-area-inset-top)) calc(14px + env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) calc(14px + env(safe-area-inset-left));
+    gap: 8px;
+  }
+  .card-preview-close {
+    font-size: 12px;
+    padding: 3px 6px;
+    min-height: 24px;
+  }
+  .end-controls {
+    left: 3%;
+    right: 3%;
+    top: 78.6%;
+    gap: 4px;
+  }
+  .share {
+    gap: 2px;
+  }
+  .card-preview-controls .share {
+    gap: 6px;
+  }
+  .shape-picker {
+    gap: 14px;
+  }
+  .shape-opt {
+    min-height: 24px;
+    font-size: 12px;
+    gap: 6px;
+    padding: 3px 2px;
+  }
+  .shape-ratio {
+    font-size: 10.5px;
+  }
+  .share-row {
+    gap: 2px 10px;
+  }
+  .share-row button {
+    font-size: 12px;
+    gap: 6px;
+    padding: 3px 1px 4px;
+  }
+  .share-note {
+    font-size: 11px;
+  }
+  .replay {
+    font-size: 12.5px;
+    padding: 4px 2px 5px;
+  }
+}
+
+/* On real portrait viewports, span full viewport width from below npx wywa to the viewport foot so flex shrinkage keeps Replay hittable at any height. */
+.stage:not([data-fixed="true"]):not([data-shape="wide"]) .frame > .end-controls {
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+  width: min(calc(100vw - 20px), 440px);
+  top: 78.4%;
+  bottom: calc((min(100dvh, calc(100vw * 16 / 9)) - 100dvh) / 2 + 4px + env(safe-area-inset-bottom));
+}
+
+/* Compact spacing on short viewports so portrait and landscape phones keep every row crisp and comfortably inside the stage. */
+@media (max-height: 740px) {
+  .stage:not([data-shape="wide"]) .frame > .end-controls {
+    gap: 2px;
+  }
+  .stage:not([data-shape="wide"]) .frame > .end-controls .share {
+    gap: 2px;
+  }
+  .stage:not([data-shape="wide"]) .frame > .end-controls .shape-picker {
+    gap: 12px;
+  }
+  .stage:not([data-shape="wide"]) .frame > .end-controls .shape-opt {
+    min-height: 24px;
+    font-size: 11.5px;
+    padding: 2px 3px;
+  }
+  .stage:not([data-shape="wide"]) .frame > .end-controls .share-row {
+    gap: 1px 10px;
+  }
+  .stage:not([data-shape="wide"]) .frame > .end-controls .share-row button {
+    min-height: 24px;
+    font-size: 11.5px;
+    padding: 2px 1px 3px;
+  }
+  .stage:not([data-shape="wide"]) .frame > .end-controls .share-note {
+    font-size: 10.5px;
+    line-height: 1.25;
+  }
+  .stage:not([data-shape="wide"]) .frame > .end-controls .replay {
+    min-height: 24px;
+    font-size: 12px;
+    padding: 2px 4px 3px;
+  }
+  .card-preview[open] {
+    padding: calc(8px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) calc(6px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left));
+    gap: 6px;
+  }
+  .card-preview-controls .end-controls {
+    gap: 3px;
+  }
+  .card-preview-controls .share {
+    gap: 3px;
+  }
+  .card-preview-controls .share-note {
+    font-size: 10.5px;
+    line-height: 1.25;
+  }
+}
+
+/* On narrow phones (e.g. 320×568), keep all four share buttons on one single row so status and Replay always fit without clipping. */
+@media (max-width: 380px) {
+  .stage:not([data-shape="wide"]) .frame > .end-controls {
+    width: min(calc(100vw - 12px), 440px);
+  }
+  .stage:not([data-shape="wide"]) .frame > .end-controls .share-row,
+  .card-preview-controls .share-row {
+    gap: 0 7px;
+  }
+  .stage:not([data-shape="wide"]) .frame > .end-controls .share-row button,
+  .card-preview-controls .share-row button {
+    font-size: 10.5px;
+    gap: 4px;
+    padding: 2px 0 3px;
+  }
+}
+
+/* Medium and narrow wide frames (e.g. 1024×521, 1280×560, 1440×600, 580×521): keep all four share actions on one row and all shape options inside the share column. */
+@container (max-width: 1120px) {
+  .stage[data-shape="wide"] .frame > .end-controls > .share {
+    gap: 4px;
+  }
+  .stage[data-shape="wide"] .frame > .end-controls .shape-picker {
+    gap: 14px;
+  }
+  .stage[data-shape="wide"] .frame > .end-controls .shape-opt {
+    min-height: 26px;
+    font-size: 12px;
+    gap: 5px;
+    padding: 3px 2px;
+  }
+  .stage[data-shape="wide"] .frame > .end-controls .shape-ratio {
+    font-size: 10.5px;
+  }
+  .stage[data-shape="wide"] .frame > .end-controls .share-row {
+    gap: 4px 12px;
+  }
+  .stage[data-shape="wide"] .frame > .end-controls .share-row button {
+    font-size: 12.5px;
+    gap: 6px;
+    padding: 4px 1px 5px;
+  }
+  .stage[data-shape="wide"] .frame > .end-controls .share-note {
+    font-size: 11.5px;
+    line-height: 1.25;
+  }
+}
+
+@container (max-width: 720px) {
+  .stage[data-shape="wide"] .frame > .end-controls .shape-picker {
+    gap: 10px;
+  }
+  .stage[data-shape="wide"] .frame > .end-controls .shape-opt {
+    min-height: 24px;
+    font-size: 11px;
+    gap: 4px;
+    padding: 2px 2px;
+  }
+  .stage[data-shape="wide"] .frame > .end-controls .shape-ratio {
+    font-size: 9.5px;
+  }
+  .stage[data-shape="wide"] .frame > .end-controls .share-row {
+    gap: 2px 10px;
+  }
+  .stage[data-shape="wide"] .frame > .end-controls .share-row button {
+    font-size: 11.5px;
+    gap: 5px;
+    padding: 3px 1px 4px;
+  }
+}
+
+/* Short landscape phones (e.g. 568×320, 667×375, 844×390): keep controls transparent and strictly below the 74.26% dial rim, with Replay tucked below npx wywa. */
+@media (max-height: 520px) {
+  .stage[data-shape="wide"] .cmd-state {
+    left: calc(100% + 6px);
+    font-size: 10.5px;
+  }
+  .stage[data-shape="wide"] .frame > .end-controls > .share {
+    left: 29%;
+    right: 1.5%;
+    top: 75%;
+    bottom: 2px;
+    gap: 1px;
+  }
+  .stage:not([data-fixed="true"])[data-shape="wide"] .frame > .end-controls > .share {
+    bottom: calc((min(100dvh, calc(100vw * 9 / 16)) - 100dvh) / 2 + 2px + env(safe-area-inset-bottom));
+  }
+  .stage[data-shape="wide"] .frame > .end-controls > .replay {
+    left: 7.3%;
+    bottom: calc(4px + env(safe-area-inset-bottom));
+    transform: none;
+    min-height: 24px;
+    font-size: 11px;
+    padding: 2px 2px 3px;
+  }
+  .stage[data-shape="wide"] .frame > .end-controls .shape-picker,
+  .card-preview-controls .shape-picker {
+    gap: 10px;
+  }
+  .stage[data-shape="wide"] .frame > .end-controls .shape-opt,
+  .card-preview-controls .shape-opt {
+    min-height: 24px;
+    font-size: 10.5px;
+    gap: 5px;
+    padding: 2px 2px;
+  }
+  .stage[data-shape="wide"] .frame > .end-controls .shape-ratio,
+  .card-preview-controls .shape-ratio {
+    font-size: 9.5px;
+  }
+  .stage[data-shape="wide"] .frame > .end-controls .share-row,
+  .card-preview-controls .share-row {
+    gap: 0 9px;
+  }
+  .stage[data-shape="wide"] .frame > .end-controls .share-row button,
+  .card-preview-controls .share-row button {
+    min-height: 24px;
+    font-size: 10.5px;
+    gap: 5px;
+    padding: 2px 1px 3px;
+  }
+  .stage[data-shape="wide"] .frame > .end-controls .share-note,
+  .card-preview-controls .share-note {
+    font-size: 10px;
+    line-height: 1.2;
+  }
+  .card-preview-controls .replay {
+    min-height: 24px;
+    font-size: 11px;
+    padding: 2px 4px 3px;
+  }
+}
+
+/*
+ * Ultra-short landscape windows (below 320 px tall, e.g. 844×280 with a 34 px bottom safe-area inset, 812×300, 568×254):
+ * below the full end screen's minimum height, dock controls and Replay into one compact safe-area-bounded bar right of npx wywa
+ * with `.share-controls` scrolling and `#share-status` pinned so recovery actions are never clipped.
+ */
+@media (max-height: 315px) {
+  .stage[data-shape="wide"] .frame > .end-controls {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    position: absolute;
+    left: 30%;
+    right: 8px;
+    width: fit-content;
+    margin-left: auto;
+    top: auto;
+    bottom: 2px;
+    max-height: calc(100dvh - 44px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    padding: 3px 8px;
+    border-radius: 8px;
+    background: rgb(6 7 10 / 0.86);
+    pointer-events: auto;
+  }
+  .stage:not([data-fixed="true"])[data-shape="wide"] .frame > .end-controls {
+    right: calc((min(100vw, calc(100dvh * 16 / 9)) - 100vw) / 2 + 8px + env(safe-area-inset-right));
+    bottom: calc((min(100dvh, calc(100vw * 9 / 16)) - 100dvh) / 2 + 2px + env(safe-area-inset-bottom));
+  }
+  .stage[data-shape="wide"] .frame > .end-controls > .share {
+    position: static;
+    inset: auto;
+    flex: 1 1 auto;
+    min-width: 0;
+    max-height: min(74px, calc(100dvh - 50px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
+    gap: 1px;
+  }
+  .stage[data-shape="wide"] .frame > .end-controls > .replay {
+    position: static;
+    inset: auto;
+    transform: none;
+    flex: 0 0 auto;
+    min-height: 22px;
+    font-size: 10.5px;
+    padding: 2px 2px 3px;
+  }
+  .stage[data-shape="wide"] .frame > .end-controls .shape-picker {
+    gap: 8px;
+  }
+  .stage[data-shape="wide"] .frame > .end-controls .shape-opt,
+  .stage[data-shape="wide"] .frame > .end-controls .share-row button {
+    min-height: 22px;
+    font-size: 10px;
+    gap: 4px;
+    padding: 2px 1px;
+  }
+  .stage[data-shape="wide"] .frame > .end-controls .share-row {
+    gap: 0 8px;
+  }
+  .stage[data-shape="wide"] .frame > .end-controls .share-note {
+    font-size: 10px;
+    line-height: 1.2;
+  }
+  .card-preview[open] {
+    padding: calc(6px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) calc(4px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left));
+    gap: 4px;
+  }
+  .card-preview-controls {
+    max-height: 68%;
+  }
+  .card-preview-controls .end-controls {
+    gap: 2px;
+  }
+  .card-preview-controls .share {
+    gap: 2px;
+  }
+  .card-preview-controls .shape-opt,
+  .card-preview-controls .share-row button,
+  .card-preview-controls .replay {
+    min-height: 22px;
+    font-size: 10.5px;
+    padding: 2px 2px;
+  }
+}
+
+@media (max-height: 315px) and (min-width: 740px) {
+  .stage[data-shape="wide"] .frame > .end-controls {
+    left: 44%;
+  }
 }
 
 .share-row {
+  flex: 0 0 auto;
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 8px;
+  gap: 8px 18px;
 }
 
-.share button,
+.share-row button,
 .replay {
   display: inline-flex;
   align-items: center;
@@ -592,7 +1213,7 @@ canvas {
   transition: text-decoration-color 160ms ease, color 160ms ease;
 }
 
-.share button::before,
+.share-row button::before,
 .replay::before {
   content: "";
   flex: none;
@@ -604,12 +1225,12 @@ canvas {
   transition: background-color 160ms ease, box-shadow 160ms ease;
 }
 
-.share button:active,
+.share-row button:active,
 .replay:active {
   color: var(--warm);
 }
 
-.share button:focus-visible,
+.share-row button:focus-visible,
 .replay:focus-visible {
   outline: 1.5px solid var(--ink);
   outline-offset: 4px;
@@ -617,11 +1238,11 @@ canvas {
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .share button:hover,
+  .share-row button:hover,
   .replay:hover {
     text-decoration-color: var(--warm);
   }
-  .share button:hover::before,
+  .share-row button:hover::before,
   .replay:hover::before {
     background: var(--warm);
     box-shadow: 0 0 8px 2px rgb(255 206 150 / 0.6);
@@ -673,11 +1294,16 @@ canvas {
 }
 
 .share-note {
+  flex: 0 0 auto;
   margin: 0;
   font-size: 12px;
   color: var(--ink-dim);
   text-align: center;
   min-height: 1em;
+}
+
+.share-note:empty {
+  display: none;
 }
 
 /*
@@ -701,10 +1327,19 @@ canvas {
   cursor: text;
 }
 
-/* A link the page offers when the browser keeps it from opening one: the compose window it refused. */
-.share-note a {
+.share-note a,
+.share-note button {
   color: var(--ink);
   text-underline-offset: 2px;
+}
+
+.share-note button {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
 }
 
 /*

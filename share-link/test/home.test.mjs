@@ -72,7 +72,7 @@ test("the home page sets its words for every reader and hides the sky from them,
     assert.equal(metaOf(html).tags["og:site_name"], "while you were away", "meta tags keep plain spaces");
   }));
 
-test("the home page's promise keeps the SPEC's three facts, and the README and terminal keep the full smarter-mode promise", () => {
+test("the home page's promise keeps the SPEC's privacy promises, and the README and terminal keep the full smarter-mode promise", () => {
   const spec = readFileSync(join(REPO, "docs/SPEC.md"), "utf8");
   const plain = (s) => s.replace(/’/g, "'");
   const specPromise = /\*\*Promise \(README, terminal\):\*\* "([^"]+)"/.exec(spec)?.[1];
@@ -83,11 +83,14 @@ test("the home page's promise keeps the SPEC's three facts, and the README and t
   assert.ok(readFileSync(join(REPO, "cli/lib/agent/consent.js"), "utf8").includes(`const PROMISE = ${JSON.stringify(SMARTER_MODE_PROMISE)};`), "cli/lib/agent/consent.js quotes it word for word");
   const homeLine = /under "We don't want your prompts\.": "([^"]+)"/.exec(spec)?.[1];
   assert.ok(homeLine, "docs/SPEC.md quotes the home page's smarter-mode line");
-  assert.equal(plain(DEEP.lines[2]), homeLine, "the home page's smarter-mode line is the one docs/SPEC.md quotes");
+  assert.equal(plain(DEEP.lines[3]), homeLine, "the home page's smarter-mode line is the one docs/SPEC.md quotes");
   assert.equal(plain(DEEP.h2), "We don't want your prompts.");
   const text = DEEP.lines.join(" ");
   assert.match(text, /only files already on your machine/, "it reads only this machine");
-  assert.match(text, /uploads only what you approve/, "a link uploads only what the person approves");
+  assert.equal(DEEP.lines[1], "Opening a post uploads only the wide card, the post numbers, the year and the constellation.");
+  assert.ok(spec.includes(DEEP.lines[1]), "the SPEC states what posting uploads");
+  assert.ok(readFileSync(join(REPO, "README.md"), "utf8").includes(DEEP.lines[1]), "the README states what posting uploads");
+  assert.match(text, /full share link and it uploads only what you approve/, "a link uploads only what the person approves");
   assert.match(text, /only your own Claude or Codex/, "the smarter mode asks only their own agent");
 });
 

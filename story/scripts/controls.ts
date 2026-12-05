@@ -1,3 +1,8 @@
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { writePage } from "../../cli/lib/page.js";
 import { sampleRecap } from "../../fixtures/gen";
 import { launch, DIST } from "./browser";
 import { syntheticInsights } from "./insights-fixture";
@@ -7,6 +12,13 @@ import { syntheticInsights } from "./insights-fixture";
  * hint, the Sound button's honesty, mute, hide, replay and the share actions, in a headed browser.
  */
 const HINT = "Tap the middle to pause · sides to skip · Space on a keyboard";
+const scratch = mkdtempSync(join(tmpdir(), "wywo-controls-"));
+const sharePage = join(scratch, "story.html");
+writePage(
+  readFileSync(DIST, "utf8"),
+  { recap: sampleRecap(), share: { dir: "~/Downloads/while-you-were-away-2026", clip: "made", cards: "made", linksEnabled: true } },
+  sharePage,
+);
 const browser = await launch(!process.argv.includes("--headless"));
 const results: [string, boolean, string][] = [];
 const check = (name: string, ok: boolean, detail: string) => results.push([name, ok, detail]);
@@ -123,13 +135,13 @@ try {
     await dc.close();
   }
 
-  await page.goto(`file://${DIST}?t=20000`);
+  await page.goto(`${pathToFileURL(sharePage).href}?t=20000`);
   await page.waitForFunction(() => !!(window as any).story);
   const box = (await page.locator("#stage").boundingBox())!;
   let s = await state();
   const sceneAt = (p: number) => s.scenes.filter((x: number) => p >= x).length - 1;
   check("sound waits for a gesture", !s.sound.unlocked, JSON.stringify(s.sound));
-  await page.waitForFunction(() => (window as any).story.sound().state !== "rendering", null, { timeout: 20000 }).catch(() => undefined);
+  await page.waitForFunction(() => ["ready", "failed"].includes((window as any).story.sound().state), null, { timeout: 20000 }).catch(() => undefined);
   const ready = (await state()).sound;
   check("the score renders in the page", ready.state === "ready", `${ready.state} in ${Math.round(ready.renderMs)} ms (${ready.score})`);
   s = await state();
@@ -197,16 +209,18 @@ try {
   check("names the folder", /while-you-were-away-\d{4}/.test(folder ?? ""), folder ?? "");
   await page.click("#copy");
   await page.waitForTimeout(800);
-  const clip = await page.evaluate(async () => {
-    try {
-      const items = await navigator.clipboard.read();
-      const blob = await items[0].getType("image/png");
-      const bmp = await createImageBitmap(blob);
-      return `${bmp.width}x${bmp.height}`;
-    } catch (e) {
-      return `failed: ${(e as Error).message}`;
-    }
-  });
+  const readClipSize = () =>
+    page.evaluate(async () => {
+      try {
+        const items = await navigator.clipboard.read();
+        const blob = await items[0].getType("image/png");
+        const bmp = await createImageBitmap(blob);
+        return `${bmp.width}x${bmp.height}`;
+      } catch (e) {
+        return `failed: ${(e as Error).message}`;
+      }
+    });
+  const clip = await readClipSize();
   check("copy card puts a 1200 × 675 PNG on the clipboard", clip === "1200x675", clip);
   const cmd = page.locator("#cmd");
   const pill = await cmd.boundingBox();
@@ -225,6 +239,39 @@ try {
   const frameBox = (await page.locator("#frame").boundingBox())!;
   const over = !!pill && !!drawn && Math.abs(pill.x + pill.width / 2 - (frameBox.x + drawn.cx * frameBox.width)) < 4 && Math.abs(pill.y + pill.height / 2 - (frameBox.y + drawn.cy * frameBox.height)) < pill.height / 3;
   check("the npx wywa pill copies the command and says so", copiedText === "npx wywa" && !!copiedState && over, `${copiedText}, ${copiedState ? "copied shown" : "no copied state"}, ${over ? "over the drawn pill" : "misplaced"}`);
+  for (const [cardShape, wantW, wantH] of [
+    ["feed", 1080, 1350],
+    ["story", 1080, 1920],
+    ["wide", 1200, 675],
+  ] as const) {
+    await page.click(`#card-shape [data-card-shape="${cardShape}"]`);
+    await page.waitForFunction(
+      ([sh, w, h]) => {
+        const img = document.getElementById("card-preview-img") as HTMLImageElement | null;
+        return !!img && img.dataset.previewShape === sh && img.complete && img.naturalWidth === w && img.naturalHeight === h;
+      },
+      [cardShape, wantW, wantH] as const,
+      { timeout: 10_000 },
+    );
+    await page.click("#copy");
+    await page.waitForTimeout(500);
+    const sz = await readClipSize();
+    check(`picking ${cardShape} previews and copies a ${wantW} × ${wantH} PNG`, sz === `${wantW}x${wantH}`, sz);
+  }
+  await page.click('#card-shape [data-card-shape="feed"]');
+  await page.waitForFunction(() => document.querySelector('#card-shape [data-card-shape="feed"]')?.getAttribute("aria-checked") === "true");
+  await page.keyboard.press("Escape");
+  const escState = await page.evaluate(() => ({
+    open: (document.getElementById("card-preview") as HTMLDialogElement).open,
+    focused: (document.activeElement as HTMLElement | null)?.dataset.cardShape ?? "",
+  }));
+  const escOk = !escState.open && escState.focused === "feed" && (await cmd.isVisible());
+  check("Escape closes the card preview, restores focus to the selected radio and restores the npx wywa pill", escOk, JSON.stringify(escState));
+  await page.click('#card-shape [data-card-shape="feed"]');
+  await page.waitForFunction(() => (document.getElementById("card-preview") as HTMLDialogElement).open, null, { timeout: 5000 });
+  await page.click("#card-preview-close");
+  const closeOk = await page.evaluate(() => !(document.getElementById("card-preview") as HTMLDialogElement).open && (document.activeElement as HTMLElement | null)?.dataset.cardShape === "feed");
+  check("the Close button dismisses the card preview and restores focus to the selected radio", closeOk, "");
   await page.click("#post-x");
   await page.waitForTimeout(500);
   await page.click("#post-bsky");
@@ -239,7 +286,8 @@ try {
   await page.click("#replay");
   await page.waitForTimeout(150);
   const r = await state();
-  check("replay restarts", r.pos < 400 && r.playing, `-> ${r.pos}`);
+  const keptShape = await page.evaluate(() => (window as any).story.cardShape());
+  check("replay restarts while keeping the session card shape", r.pos < 400 && r.playing && keptShape === "feed", `-> ${r.pos}, shape ${keptShape}`);
   const shapeOf = () => page.evaluate(() => ({ stage: document.getElementById("stage")!.dataset.shape, story: (window as any).story.shape, pos: Math.round((window as any).story.position()), canvases: document.querySelectorAll("#stage canvas").length }));
   await page.keyboard.press("ArrowRight");
   await page.keyboard.press("Space");
@@ -545,6 +593,27 @@ try {
     await pw.close();
   }
 
+  {
+    const pc = await ctx.newPage();
+    const errs: string[] = [];
+    pc.on("pageerror", (e) => errs.push(e.message));
+    await pc.goto(`file://${DIST}?paused=1&nosound=1&t=999999`);
+    await pc.waitForFunction(() => typeof (window as any).story?.renderAt === "function");
+    await pc.evaluate(() => {
+      const get = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, type: string, ...rest: unknown[]) {
+        return type === "webgl2" ? null : (get as Function).call(this, type, ...rest);
+      } as typeof get;
+    });
+    await pc.click('#card-shape [data-card-shape="feed"]');
+    await pc.waitForFunction(() => document.getElementById("share-status")?.textContent === "The card preview could not be drawn.", null, { timeout: 5000 });
+    await pc.click("#copy");
+    await pc.waitForFunction(() => document.getElementById("share-status")?.textContent === "The card could not be drawn.", null, { timeout: 5000 });
+    const status = (await pc.locator("#share-status").textContent()) ?? "";
+    check("when card WebGL2 rendering fails, Copy card reports the error without unhandled rejections", status === "The card could not be drawn." && errs.length === 0, `${JSON.stringify(status)}, errs=${errs.length}`);
+    await pc.close();
+  }
+
   const phone = await browser.newPage({ viewport: { width: 375, height: 667 } });
   await phone.goto(`file://${DIST}`);
   await phone.waitForFunction(() => !!(window as any).story);
@@ -568,5 +637,6 @@ try {
   for (const [n, ok, d] of results) console.log(`${ok ? "pass" : "FAIL"}  ${n}  (${d})`);
   console.log(`${results.filter((r) => r[1]).length}/${results.length} pass`);
   await browser.close();
+  rmSync(scratch, { recursive: true, force: true });
   process.exitCode = results.every((r) => r[1]) ? 0 : 1;
 }

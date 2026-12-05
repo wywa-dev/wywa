@@ -2,7 +2,7 @@
 
 Your coding agents keep a history on your machine. `npx wywa` reads it and plays a short animated story in your browser: what your agents ran while you were away from the keyboard. While the story plays, it makes two 14-second clips and three cards for sharing, and stays in your terminal with keys to post them.
 
-By default, `wywa` keeps your history and recap on your machine. You can approve an upload to [make a link](#a-link) or turn on [the smarter mode](#the-smarter-mode). On Linux, `wywa` asks before downloading [Cisco's H.264 encoder](#the-clip-on-linux-ciscos-openh264) to make the clips.
+By default, `wywa` keeps your history and recap on your machine. You can approve an upload to [make a full share link](#sharing-links) or turn on [the smarter mode](#the-smarter-mode). On Linux, `wywa` asks before downloading [Cisco's H.264 encoder](#the-clip-on-linux-ciscos-openh264) to make the clips.
 
 ```sh
 npx wywa
@@ -15,16 +15,16 @@ It reads Claude Code, Codex, Pi and T3 Code. It needs Node 18 or later on macOS 
 ## What happens
 
 1. It finds your agent homes and opens `story.html` in your browser at once. While it reads them, the tab shows a reading screen: your agent homes lighting up and their history streaming in. A large history takes a few seconds.
-2. When the read is done it prints one line, prompts, sessions, homes and how long the read took, and writes your numbers into the same `story.html`. The tab notices within a fifth of a second and the story begins there, with no reload. The page is one file. It makes no network request, and its content security policy allows none.
-3. A moment after the story starts, it makes the clips and the cards. They are made with your project names hidden. On Linux, it first asks whether to download Cisco's OpenH264 for the clips, unless a checked copy is already there. Where this machine cannot make the clip, `wywa` says why in one line, makes the cards and the story anyway, and the story and the keys below then offer the cards and no clip or link. On Linux that line is in `wywa`'s words and names what to do, such as `Cisco's OpenH264 is off. Turn it on with npx wywa --openh264 on.`; `--verbose` adds the renderer's own reason. Elsewhere it is the renderer's reason.
+2. When the read is done it prints one line, prompts, sessions, homes and how long the read took, and writes your numbers into the same `story.html`. The tab notices within a fifth of a second and the story begins there, with no reload. The page is one file. Its content security policy blocks script connections. The post buttons can open a local tab that the CLI redirects to compose.
+3. A moment after the story starts, it makes the clips and the cards. They are made with your project names hidden. On Linux, it first asks whether to download Cisco's OpenH264 for the clips, unless a checked copy is already there. Where this machine cannot make the clip, `wywa` says why in one line, makes the cards and the story anyway, and the story and the keys below then offer cards and card preview links. On Linux that line is in `wywa`'s words and names what to do, such as `Cisco's OpenH264 is off. Turn it on with npx wywa --openh264 on.`; `--verbose` adds the renderer's own reason. Elsewhere it is the renderer's reason.
 4. It stays open with these keys:
 
 | Key | |
 |---|---|
 | `c` | Copy the wide card to the clipboard |
 | `f` | Show the default clip in Finder or your file manager, or the cards when there is no clip |
-| `x` | Open X's compose window, copy the card and name the vertical clip |
-| `b` | Open Bluesky's compose window, copy the card and name the default clip |
+| `x` | Open X with the post and a card preview link |
+| `b` | Open Bluesky with the post and a card preview link |
 | `l` | Make a link with the default clip and cards when links are enabled |
 | `a` | Change the smarter mode |
 | `q` | Quit |
@@ -218,11 +218,13 @@ In addition, the Cisco-provided binary of this Software is licensed under Cisco'
 
 </details>
 
-## A link
+## Sharing links
+
+Opening a post uploads only the wide card, the post numbers, the year and the constellation. The command prints a delete code. If you have a full share link, the post uses it. When uploading is unavailable, paste the card into the post.
 
 `--link`, or `l` in the terminal, makes a page with your default clip and cards that you can post as a link. Before it uploads, it lists the default clip, the clip's first frame (a small JPEG the link page shows until the clip plays, made from the clip with your project names hidden and removed again once the link is made or refused), the three cards and the numbers printed on them. It uploads only after you type `y`. Keep the `npx wywa --delete <link> <code>` command it prints. The code appears only once. Once a post shows the link's preview, X, Bluesky and LinkedIn keep their own copy of the wide card.
 
-The command uses `https://whileyouwereaway.dev` to create links and to delete them by ID. Set `WYWO_LINK_ENDPOINT` to use a different host. A full URL passed to `--delete` uses the host in that URL. Set `WYWO_LINK_ENDPOINT=off` to disable creation and deletion and hide the `l` key from the terminal menu.
+The command uses `https://whileyouwereaway.dev` to create links and to delete them by ID. Set `WYWO_LINK_ENDPOINT` to use a different host. A full URL passed to `--delete` uses the host in that URL. Set `WYWO_LINK_ENDPOINT=off` to disable card and full share links and hide the `l` key from the terminal menu.
 
 ## Measured
 
@@ -248,7 +250,7 @@ The cards, score and clips start 1.5 seconds after the CLI opens the story. When
 
 ### No network
 
-`scripts/measure/net-block.sh`, with a macOS sandbox profile that kills any process on its first network operation:
+`scripts/measure/net-block.sh` runs with sharing disabled and without a terminal. Its macOS sandbox profile kills any process on its first network operation.
 
 | | Result |
 |---|---|
@@ -268,7 +270,7 @@ Socket, connect and resolver imports (`scripts/measure/symbols.sh`, `nm` and `ob
 | darwin-arm64, darwin-x64 | none | none |
 | linux-x64, linux-arm64 | none | none (render-native's player no longer spawns `tput`, which brought in `socketpair`, `sendmsg` and `recvmsg`) |
 
-Checked on the binaries in the rebuilt packages on 24 November. The link's client is imported only after the person types `y`, and the OpenH264 download (`lib/openh264-fetch.js`) only after the person says yes to it on Linux; no other module opens a connection. Neither binary downloads anything: on Linux, Node fetches Cisco's file, and `wywo-render` only reads it from the cache and checks its hash again.
+Checked on the binaries in the rebuilt packages on 24 November. Node handles the interactive story's loopback listener, card preview and full share link uploads, link deletion and approved OpenH264 downloads. On Linux, `wywo-render` reads Cisco's file from the cache and checks its hash again.
 
 ### Without a terminal
 

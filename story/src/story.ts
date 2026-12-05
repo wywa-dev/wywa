@@ -1,23 +1,24 @@
 import type { Recap } from "../../schema/recap";
 import { leadValues } from "../../share-link/shared/lead.mjs";
 import { archetypeOf, knownArchetype } from "./archetypes";
-import { brandAndYear, cardNumbers, FRAMES, hoursOf, makeBuf, sparseBoost, type Buf, type Context, type Env, type Light, type Shape } from "./beats";
+import { FRAMES, hoursOf, makeBuf, sparseBoost, type Buf, type Context, type Env, type Light, type Shape } from "./beats";
+import { CARD_SPECS, cardAltText, drawCardType, nameAndTag, renderCardPng, type CardShape } from "./card";
 import { planStory, planStoryLazy } from "./scenes";
-import { yearRing } from "./ring";
 
 import * as F from "./format";
 import { derive } from "./data";
-import { buildFigure, buildFleet, placeFigure } from "./fleet";
+import { buildFigure, buildFleet } from "./fleet";
 import { FLOATS_PER_POINT, Renderer } from "./gl";
 import { TextLayer } from "./textlayer";
 import { shown, type AgentInsights, type NoteScene } from "./insights";
-import { BG, C_DIM, C_INK, C_WARM, COOL_A, COOL_B, css, DUST, hex, LOOK, mix, ROLE, type RGB } from "./palette";
-import * as T from "./type";
+import { BG, DUST, LOOK } from "./palette";
 import { FAMILY, audit } from "./type";
 import { clamp, easeInOutSine, ramp, rng } from "./util";
 import { settleMs, settledAt, wordsAt } from "./words";
 import type { Told } from "./access";
 import type { PlannedBeat } from "./scenes/plan";
+
+export { nameAndTag, type CardShape };
 
 export interface SceneBoundary {
   id: string;
@@ -82,6 +83,12 @@ export interface Story extends Told {
   marksDrawn(): string[];
   setOptions(o: StoryOptions): void;
   cues(): Cue[];
+  /** A share card ("wide", "feed" or "story") as a PNG, always with personal text hidden. */
+  card(shape?: CardShape): Promise<Blob>;
+  /** Runs only the share card's text layout into `audit` synchronously, without rendering WebGL or PNG bytes. */
+  auditCard(shape?: CardShape): void;
+  /** Safe screen-reader text for the share card of `shape`. */
+  cardAlt(shape?: CardShape): string;
   /** The 1200 × 675 share card as a PNG, always with personal text hidden. */
   wideCard(): Promise<Blob>;
   /** The ready post for X or Bluesky. */
@@ -150,14 +157,6 @@ export function postText(c: Context): string {
   } else if (a.key === "peakParallel") first = `My agents ran ${F.int(a.value)} at once.`;
   else first = `${F.int(a.value)} prompts to my coding agents.`;
   return `${first}${knownArchetype(id) ? `\nMy constellation: ${archetypeOf(id).name}.` : ""}\n\nWhat did yours run while you were away? npx wywa`;
-}
-
-/** The archetype's name and tagline; with no tagline, the first evidence that repeats no number on the card (card.rs `name_and_tag`). */
-export function nameAndTag(recap: Recap, shown: string[]): { name: string; tag: string } {
-  const arch = archetypeOf(recap.archetype?.id);
-  if (arch.tagline) return { name: arch.name, tag: arch.tagline };
-  const ev = (Array.isArray(recap.archetype?.evidence) ? recap.archetype.evidence : []).find((e) => e?.label && e?.value && !shown.includes(e.value));
-  return { name: arch.name, tag: ev ? `${ev.label}: ${ev.value}` : "" };
 }
 
 /**
@@ -447,89 +446,21 @@ export async function createStory(canvas: HTMLCanvasElement, recap: Recap, optio
   }
 
   /**
-   * The 1200 × 675 card the page copies: render-native's wide card (card.rs, `Shape::Wide`) with the same words,
-   * positions and colour roles, so Copy card pastes the card the command writes and the link unfurls.
+   * The share card the page previews and copies: render-native's card (card.rs) in Wide (1200 × 675), Feed (1080 × 1350)
+   * or Story (1080 × 1920) with the same words, positions and colour roles, always with personal text hidden.
    */
-  async function wideCard(): Promise<Blob> {
-    const CW = 1200;
-    const CH = 675;
-    const fig = c.fig;
-    const MC: [number, number] = [310, 337];
-    const MR = 185;
-    const rnd = rng(d.seed ^ 0xca4d);
-    const P = placeFigure(fig, MC[0], MC[1], MR * 2, 0, d.seed ^ 0x51de);
-    const edgePx = fig.edges.reduce((a, [p, q]) => a + Math.hypot(P.vx[q][0] - P.vx[p][0], P.vx[q][1] - P.vx[p][1]), 0);
-    const EDGE = Math.round(edgePx * 1.6);
-    const edges = placeFigure(fig, MC[0], MC[1], MR * 2, EDGE, d.seed ^ 0x51de);
-    const ring = yearRing(recap, MR * 1.18);
-    const total = ring.length + EDGE + fig.verts.length * 2;
-    const r = new Renderer(document.createElement("canvas"), CW, CH, total, BG);
-    const data = new Float32Array(total * FLOATS_PER_POINT);
-    let k = 0;
-    const put = (x: number, y: number, s: number, col: RGB, a: number) => {
-      const j = k++ * FLOATS_PER_POINT;
-      data[j] = x;
-      data[j + 1] = y;
-      data[j + 2] = s;
-      data[j + 3] = col[0] * a;
-      data[j + 4] = col[1] * a;
-      data[j + 5] = col[2] * a;
-    };
-    const kind = (p: typeof LOOK.points.warm, t: number): RGB => mix(hex(p.from), hex(p.to), t);
-    const size = (p: typeof LOOK.points.warm, t: number) => p.size[0] + (p.size[1] - p.size[0]) * t;
-    const sk = MR / 300;
-    const ek = MR / 320;
-    for (const q of ring) {
-      const p = q.warm ? LOOK.points.warm : LOOK.points.cool;
-      put(MC[0] + q.r * Math.cos(q.a), MC[1] + q.r * Math.sin(q.a), size(p, rnd()) * Math.max(sk, 0.75), kind(p, rnd()), (q.warm ? 0.8 : 0.4) * (0.5 + 0.5 * rnd()));
-    }
-    const worked = (recap.agentWork?.minutes ?? 0) > 0;
-    for (let j = 0; j < EDGE; j++) put(edges.px[j], edges.py[j], size(LOOK.points.cool, rnd()) * Math.max(ek, 0.7), kind(worked ? LOOK.points.cool : LOOK.points.warm, rnd()), 0.55);
-    const coolStar = mix(COOL_A, COOL_B, 0.6);
-    const star = worked ? coolStar : hex(LOOK.color.ink);
-    const lineC = worked ? coolStar : kind(LOOK.points.warm, 0.6);
-    fig.verts.forEach((_, v) => {
-      const root = v === fig.root;
-      const dia = LOOK.points.hero * (0.65 + 0.35 * (fig.weight[v] ?? 1)) * Math.max(ek, 0.75) * (root ? 1.25 : 1);
-      const col = root ? ROLE.you : star;
-      put(P.vx[v][0], P.vx[v][1], dia, col, root ? 2.6 : 2.0);
-      put(P.vx[v][0], P.vx[v][1], dia * 3.2, col, 0.32);
-    });
+  const card = (cardShape: CardShape = "wide"): Promise<Blob> => renderCardPng(c, cardShape);
+  const auditCard = (cardShape: CardShape = "wide"): void => {
+    const spec = CARD_SPECS[cardShape];
     const tc = document.createElement("canvas");
-    tc.width = CW;
-    tc.height = CH;
-    const tctx = tc.getContext("2d")!;
-    fig.edges.forEach(([a, b]) => T.hairline(tctx, [P.vx[a], P.vx[b]], 0.22, 2 * Math.max(ek, 0.7), css(lineC), 1));
-    const X = 600;
-    const WIDTH = 1150 - X;
-    const stats = cardNumbers(c);
-    const { name, tag } = nameAndTag(recap, stats.map((x) => x.v));
-    const ns = T.fitSize(tctx, name, 76, WIDTH, LOOK.type.weight.hero);
-    T.text(tctx, name, X, 120, { size: ns, weight: LOOK.type.weight.hero, color: ROLE.name, align: "left" });
-    if (tag) T.wrapBalanced(tctx, tag, 24, LOOK.type.weight.body, WIDTH).slice(0, 2).forEach((l, j) => T.text(tctx, l, X, 160 + j * 30, { size: 24, weight: LOOK.type.weight.body, color: C_DIM, align: "left" }));
-    stats.forEach((x, i) => {
-      const cx = X + i * 285;
-      const s = T.fitSize(tctx, x.v, 116, 260, LOOK.type.weight.number);
-      T.number(tctx, x.v, cx, 330, { size: s, weight: LOOK.type.weight.number, align: "left", color: ROLE.number(x.key) });
-      T.wrap(tctx, x.label, 22, LOOK.type.weight.label, stats.length === 1 ? WIDTH : 260)
-        .slice(0, 2)
-        .forEach((l, j) => T.text(tctx, l, cx, 366 + j * 28, { size: 22, weight: LOOK.type.weight.label, color: C_DIM, align: "left" }));
-    });
-    if (d.coverage.partial && !d.coverage.none && recap.coverage?.agentWorkFrom) T.text(tctx, d.coverage.label, X, 404, { size: 22, weight: LOOK.type.weight.label, color: C_DIM, align: "left" });
-    tctx.fillStyle = `rgba(${C_INK}, 0.14)`;
-    tctx.fillRect(X, 438, WIDTH, 1);
-    const tracking = LOOK.type.tracking.brand;
-    const brand = brandAndYear(recap);
-    const bs = T.fitSize(tctx, brand, 60, WIDTH, 300);
-    T.text(tctx, brand, X, 516, { size: bs, weight: 300, align: "left", tracking });
-    const cmd = { size: 46, weight: LOOK.type.weight.title, color: C_WARM, tracking };
-    T.chip(tctx, LOOK.brand.command, X + T.measure(tctx, LOOK.brand.command, cmd.size, cmd.weight, tracking) / 2 + cmd.size * 0.62, 600, cmd);
-    r.uploadText(tc);
-    r.draw(data, total, DEFAULT_LIGHT);
-    const blob = await new Promise<Blob>((res, rej) => r.canvas.toBlob((b) => (b ? res(b) : rej(new Error("The card could not be drawn."))), "image/png"));
-    r.dispose();
-    return blob;
-  }
+    tc.width = spec.width;
+    tc.height = spec.height;
+    audit.draws.length = 0;
+    audit.wraps.length = 0;
+    drawCardType(tc.getContext("2d")!, c, cardShape);
+  };
+  const cardAlt = (cardShape: CardShape = "wide"): string => cardAltText(c, cardShape);
+  const wideCard = (): Promise<Blob> => card("wide");
 
   return {
     timings,
@@ -575,6 +506,9 @@ export async function createStory(canvas: HTMLCanvasElement, recap: Recap, optio
       opts = { hidePersonal: o.hidePersonal ?? opts.hidePersonal, reducedMotion: o.reducedMotion ?? opts.reducedMotion };
     },
     cues: () => scenesOf(timeline).map((s) => ({ scene: s.id, startMs: s.startMs, endMs: s.endMs })),
+    card,
+    auditCard,
+    cardAlt,
     wideCard,
     post: () => postText(c),
     beatAt: (ms) => beatAt(clamp(Number.isFinite(ms) ? ms : 0, 0, duration)),

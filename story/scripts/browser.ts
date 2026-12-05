@@ -8,7 +8,7 @@ import { yearRecaps } from "./year-fixtures";
 export const DIST = resolve(import.meta.dir, "../dist/index.html");
 
 export async function launch(headed = false): Promise<Browser> {
-  return chromium.launch({ channel: "chrome", headless: !headed, args: ["--enable-gpu", "--ignore-gpu-blocklist", "--enable-unsafe-swiftshader", "--autoplay-policy=user-gesture-required"] });
+  return chromium.launch({ channel: "chrome", headless: !headed, args: ["--enable-gpu", "--ignore-gpu-blocklist", "--enable-unsafe-swiftshader", "--autoplay-policy=user-gesture-required", "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1"] });
 }
 
 /**

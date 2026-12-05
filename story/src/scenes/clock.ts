@@ -136,12 +136,12 @@ export function readClock(d: Data) {
   const alone = d.coverage.none ? 0 : clamp(agentWork.minutesAlone, 0, agentWork.minutes);
   const overnight = clamp(agentWork.minutesAloneOvernight ?? 0, 0, alone);
   const at = d.lateIdx < 0 ? undefined : rhythm.latestNight?.at;
-  const { h, m } = F.clockOf(at ?? "");
+  const latestClock = at && F.validDate(at) ? F.validClock(at) : null;
   return {
     alone, overnight, you, them, youPeak: peak(you), themPeak: alone > 0 ? peak(them) : -1,
     missing: d.coverage.none,
     coverage: d.coverage.partial && !d.coverage.none ? d.coverage.label : "",
-    latest: at ? { hour: h + m / 60, label: `${F.hhmm(h, m)} on ${F.longDate(at)}: your latest night.` } : null,
+    latest: latestClock ? { hour: latestClock.h + latestClock.m / 60, label: `${F.hhmm(latestClock.h, latestClock.m)} on ${F.longDate(at!)}: your latest night.` } : null,
   };
 }
 

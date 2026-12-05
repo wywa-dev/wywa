@@ -103,7 +103,7 @@ export function readBuilt(c: Context): Facts {
     { key: "filesEdited", v: num(ship.filesEdited), label: "files edited", c: COOL_A },
   ];
   const cov = c.d.coverage;
-  const covOn = cov.partial && !cov.none;
+  const covOn = cov.partial && !cov.none && !!cov.label;
   const files = num(ship.filesEdited);
   return {
     bodies,
@@ -115,7 +115,7 @@ export function readBuilt(c: Context): Facts {
     ship: beatIncluded("ship", c),
     files,
     covOn,
-    cover: covOn ? (aloneAll > 0 ? `time alone since ${F.shortDate(cov.from)}` : cov.label) : "",
+    cover: covOn ? (aloneAll > 0 && F.validDate(cov.from) ? `time alone since ${F.shortDate(cov.from)}` : cov.label) : "",
     shipCover: covOn ? cov.label : "",
     honesty: files > 0 ? "Counted from the commands and edits your agents ran." : "Counted from the commands your agents ran.",
   };

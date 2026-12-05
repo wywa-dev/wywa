@@ -82,12 +82,18 @@ const LINEUP = ["sky", "clock", "out", "fleet", "year", "trust", "built", "const
 /** Measured on 24 November on the sample, light-ten, prompts-only and zero-alone: 0.73 to 0.76 for the page's own layout at ba54487, 0.95 to 0.96 for the port of card.rs. */
 const CARD_WORDS_SSIM = 0.85;
 
+const CARD_WORDS_CROP = {
+  wide: "crop=600:675:580:0,format=gray",
+  feed: "crop=1080:710:0:640,format=gray",
+  story: "crop=1080:930:0:980,format=gray",
+};
+
 /**
- * How alike two cards' words are: SSIM of the panel right of the mark, where the name, the numbers, the brand and the
- * command stand (x 580 to 1180 of 1200), in grey. The mark's noise differs between the renderers; the words must not.
+ * How alike two cards' words are: SSIM of the typography panel (right of the mark on wide, below it on feed and story),
+ * in grey. The mark's noise differs between the renderers; the words must not.
  */
-function wordsSsim(a, b) {
-  const crop = "crop=600:675:580:0,format=gray";
+function wordsSsim(a, b, shape = "wide") {
+  const crop = CARD_WORDS_CROP[shape];
   const r = spawnSync("ffmpeg", ["-v", "info", "-i", a, "-i", b, "-lavfi", `[0]${crop}[x];[1]${crop}[y];[x][y]ssim`, "-f", "null", "-"], { encoding: "utf8" });
   const m = /All:([\d.]+)/.exec(r.stderr ?? "");
   return m ? Number(m[1]) : 0;
@@ -644,7 +650,7 @@ async function commands(o, c, { page, cap, newPage, linkedStoryUrl }) {
   for (let i = 0; i < n; i++) if (await codes.nth(i).isVisible()) shown.push(i);
   c.check("commands: the card scene shows a command", shown.length > 0, `${shown.length} of ${n} visible`);
   const linkNote = ((await linked.locator("#link-note").textContent()) ?? "").replace(/\s+/g, " ").trim();
-  c.check("commands: a non-interactive run offers the link command without a key prompt", linkNote === "For a link others can open, run npx wywa --link.", JSON.stringify(linkNote));
+  c.check("commands: a non-interactive run offers the link command without a key prompt", linkNote === "For a full share link, run npx wywa --link.", JSON.stringify(linkNote));
   for (const i of shown) {
     const el = codes.nth(i);
     const { text, pairs, ligatures } = await el.evaluate((node) => {
@@ -683,23 +689,23 @@ async function share(o, c, { page, cap, stage, cliPost, out, paths }) {
   c.check("share: the card scene shows the share actions", visible);
   const folder = (await page.locator("#folder").textContent()) ?? "";
   if (!o.before) c.check("share: it names the folder the files are in", folder.includes(`~/${relative(paths.home, out)}`), folder);
+  const readClip = () =>
+    page.evaluate(async () => {
+      try {
+        const item = (await navigator.clipboard.read())[0];
+        const blob = await item.getType("image/png");
+        const bmp = await createImageBitmap(blob);
+        const bytes = new Uint8Array(await blob.arrayBuffer());
+        let bin = "";
+        for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+        return { size: `${bmp.width}x${bmp.height}`, b64: btoa(bin) };
+      } catch (e) {
+        return { size: `nothing: ${e.message}` };
+      }
+    });
   const clicked = await page.click("#copy", { timeout: 3000 }).then(() => true, () => false);
   await page.waitForTimeout(800);
-  const clip = clicked
-    ? await page.evaluate(async () => {
-        try {
-          const item = (await navigator.clipboard.read())[0];
-          const blob = await item.getType("image/png");
-          const bmp = await createImageBitmap(blob);
-          const bytes = new Uint8Array(await blob.arrayBuffer());
-          let bin = "";
-          for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-          return { size: `${bmp.width}x${bmp.height}`, b64: btoa(bin) };
-        } catch (e) {
-          return { size: `nothing: ${e.message}` };
-        }
-      })
-    : { size: "the Copy card button could not be pressed" };
+  const clip = clicked ? await readClip() : { size: "the Copy card button could not be pressed" };
   if (clip.b64) writeFileSync(join(cap, "clipboard-card.png"), Buffer.from(clip.b64, "base64"));
   c.check("share: Copy card puts the 1200 × 675 card on the clipboard", clip.size === "1200x675", clip.size);
   await page.click("#post-x", { timeout: 3000 }).catch(() => {});
@@ -719,8 +725,28 @@ async function share(o, c, { page, cap, stage, cliPost, out, paths }) {
   c.check("share: the npx wywa pill copies the command and says it did", copied === "npx wywa" && said === "copied", `${JSON.stringify(copied)}, ${JSON.stringify(said)}`);
   const native = join(out, `${basename(out)}-wide.png`);
   for (let i = 0; i < 60 && !existsSync(native); i++) await sleep(1000);
-  const words = clip.b64 && existsSync(native) ? wordsSsim(join(cap, "clipboard-card.png"), native) : 0;
+  const words = clip.b64 && existsSync(native) ? wordsSsim(join(cap, "clipboard-card.png"), native, "wide") : 0;
   c.check(`share: Copy card carries the native wide card's words where it does (SSIM of the words ≥ ${CARD_WORDS_SSIM})`, words >= CARD_WORDS_SSIM, existsSync(native) ? `${words.toFixed(3)} against ${basename(native)}` : `no ${basename(native)} from the command`);
+  for (const [shape, wantSize] of [["feed", "1080x1350"], ["story", "1080x1920"]]) {
+    const picked = await page.click(`#card-shape [data-card-shape="${shape}"]`, { timeout: 3000 }).then(() => true, () => false);
+    if (picked) {
+      await page.waitForFunction((sh) => {
+        const img = document.getElementById("card-preview-img");
+        return !!img && img.dataset.previewShape === sh && img.complete && img.naturalWidth > 0;
+      }, shape, { timeout: 10_000 }).catch(() => {});
+      await page.click("#copy", { timeout: 3000 }).catch(() => {});
+      await page.waitForTimeout(600);
+    }
+    const got = picked ? await readClip() : { size: `${shape} option could not be pressed` };
+    const shotPath = join(cap, `clipboard-card-${shape}.png`);
+    if (got.b64) writeFileSync(shotPath, Buffer.from(got.b64, "base64"));
+    c.check(`share: picking ${shape} puts the ${wantSize.replace("x", " × ")} card on the clipboard`, got.size === wantSize, got.size);
+    const nativeShape = join(out, `${basename(out)}-${shape}.png`);
+    const ssim = got.b64 && existsSync(nativeShape) ? wordsSsim(shotPath, nativeShape, shape) : 0;
+    c.check(`share: ${shape} card carries the native ${shape} card's words where it does (SSIM of the words ≥ ${CARD_WORDS_SSIM})`, ssim >= CARD_WORDS_SSIM, existsSync(nativeShape) ? `${ssim.toFixed(3)} against ${basename(nativeShape)}` : `no ${basename(nativeShape)} from the command`);
+  }
+  await page.click('#card-shape [data-card-shape="wide"]', { timeout: 3000 }).catch(() => {});
+  await page.keyboard.press("Escape").catch(() => {});
   writeFileSync(join(cap, "compose-links.txt"), `${x}\n${b}\n`);
   c.check("share: the post is word for word the one the command prints", text(x) === cliPost && text(b) === cliPost, JSON.stringify(text(x)));
   c.check("share: and fits in 280 characters", text(x).length > 0 && text(x).length <= 280, `${text(x).length}`);

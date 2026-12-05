@@ -4,7 +4,7 @@ v1, written 2026-11-24. It replaces the prototype contract of 22 November. Launc
 
 ## What it is
 
-A person runs `npx wywa`. It reads the session history their coding agents keep on disk and opens a browser tab. The tab plays a short animated story about their year: **what their agents ran while they were away from the keyboard.** While the story plays, the command renders a 12-second clip and three cards for sharing. Nothing leaves the machine unless the person asks for a link.
+A person runs `npx wywa`. It reads the session history their coding agents keep on disk and opens a browser tab. The tab plays a short animated story about their year: **what their agents ran while they were away from the keyboard.** While the story plays, the command renders a 12-second clip and three cards for sharing. The recap stays on the machine by default.
 
 **Naming.** The brand is always the full phrase "while you were away", in titles, on screen, on the clip and cards, and in docs. `npx wywa` runs the `wywa` npm package. A global install provides `wywa` and the compatibility alias `wywo`. npm refused `wywo` as a package name on 3 December because it was too close to `yo`.
 
@@ -27,7 +27,7 @@ No other tool counts corrections, agent-started sessions or concurrency locally.
 | Name | "while you were away"; command `npx wywa`, package `wywa`, with `wywo` as the compatibility alias after a global install |
 | Look | Constellation: every unit of work is a point of light, and scenes rearrange the same points |
 | Where it plays | A browser tab, for quality. Terminal pixels are the fallback: `--here`, or when no browser can be opened. Asked from inside an agent, it opens the same tab. Rex is the test terminal |
-| Sharing | Files plus a ready post by default. An optional link, only when the person asks, on Cloudflare Workers + R2 at `whileyouwereaway.dev` |
+| Sharing | Files and a ready post. Posting makes a card preview link. A full share link asks first. Both use Cloudflare Workers and R2 at `whileyouwereaway.dev` |
 | History older than 30 days | Prompts cover the whole year. Agent work shows where it is still on disk, and the story says so plainly |
 | Sound | A score generated from each person's recap, in the story and in the clip |
 | Ending | The constellation with a name: an archetype scored on delegation, trust and the fleet |
@@ -57,7 +57,7 @@ look/          constellation.json: palette, glow, point and type sizes shared by
 render-native/ Rust. The share clip, the cards and the terminal player, in the same look, with no browser.
 score/         TypeScript. A recap and a list of cues in, PCM out. Runs in the page and in Node.
 cli/           The `wywa` npm package: finds homes, runs the engine, writes the page, opens it, renders the share files, the ready post, the optional link.
-share-link/    The hosted page and upload endpoint for the optional link.
+share-link/    The hosted pages and upload endpoint for card posts and full share links.
 fixtures/      Synthetic recaps for v1, and their seeded generator.
 ```
 
@@ -101,7 +101,7 @@ A browser page that takes a recap and plays it. It is frame-exact: every frame i
 | 6 | Trust | **Crimson rift.** A steep one-point canyon with recent months nearest: a warm prompt ridge, a cool two-bank river, a pale dotted seam where records exist, and deep-crimson bolts striking into beaded stacks for interruptions; a calm gold-and-ice crest when there are none. Copy is `trustCopy` word for word | about 4.6 to 7.7 s, by the data (a guide, not a limit) |
 | 7 | What it built | **Ringed worlds, then a step ziggurat.** Projects: the top 5 as tilted ringed planets (a warm dotted globe for prompts, cool terraced rings for time alone), a distant moon band for the rest, and a counting total. Ship (only with agent records and at least two counters above 0): a five-course isometric crystal pyramid (files edited as faces, commits as rims up to a summit jewel, PRs as ice bridges, test runs as mint currents), entering from the ringed worlds. Honesty line: "Counted from the commands and edits your agents ran." ("…the commands your agents ran." when no files were edited). No looping pulse on the final frame | 9.2 to 9.95 s |
 | 8 | Your constellation | **Star loom.** A tilted astrolabe plate inside counter-rotating rings; the warm root star lights first, then braided starlight threads weave out hop by hop with 4-point flares (join, 4.0 s). The plate tilts front-on, every vertex locks to the canonical mark, and the name and tagline land on the bloom (name, 5.6 s). The year ring first appears on the card, as in the locked prototype | 9.6 s |
-| 9 | The card | **Blended dial.** The loom's mark glides whole into the card while the plate rim becomes one continuous 60-tick dial with 12 month jewels, the year ring nested inside the ticks. A full sweep sends a light ray from the root star down every thread (1.15 s, with a 40% echo at 4.3 s). Type sits left or below, with a star-beaded divider and the open `( npx wywa )` rail, clear of the share buttons. The link note reads "For a link others can open, press l in your terminal (or run npx wywa --link)." | 6.0 s |
+| 9 | The card | **Blended dial.** The loom's mark glides whole into the card while the plate rim becomes one continuous 60-tick dial with 12 month jewels, the year ring nested inside the ticks. A full sweep sends a light ray from the root star down every thread (1.15 s, with a 40% echo at 4.3 s). Type sits left or below, with a star-beaded divider and the open `( npx wywa )` rail, clear of the share buttons. The link note says what posting uploads and how to make a full share link. | 6.0 s |
 
 **How your year changed.** Decided 30 November by the owner (decisions 26 to 28). One scene, after the fleet and before Trust. Its sentence: "For every hour you were there, your agents worked N." It shows that agents did more of the work as the year went on, not just that the person used them more.
 
@@ -156,7 +156,7 @@ A browser page that takes a recap and plays it. It is frame-exact: every frame i
 
 - A first frame appears within 3 s of Enter, cold through `npx`, whatever the history's size: a reading screen while the engine scans. The story starts within 1 s of the scan finishing. A large real history takes several seconds to read, and the reading screen makes that wait part of the story rather than a blank tab.
 - Playback is 60 fps on an M-series laptop, at 200,000 prompts as well.
-- The page is one HTML file with everything inline. It makes no network request, loads no worker from a sibling file, fetches no sibling file, and carries a content security policy that allows no connection.
+- The page is one HTML file with everything inline. Its content security policy blocks script connections. The post buttons can open a loopback tab that the CLI redirects to compose.
 
 **Checks:**
 
@@ -202,13 +202,11 @@ A browser page that takes a recap and plays it. It is frame-exact: every frame i
 
 ## Sharing
 
-**By default, nothing is uploaded.** The card scene's share actions do three things:
+**By default, nothing is uploaded.** Opening a post uploads only the wide card, the post numbers, the year and the constellation. The command adds the preview link on its own line, prints a delete command, and opens X or Bluesky with the post written. Opening compose can publish the card even if the person closes the tab. The wide card can show a second number, the year, an activity ring and the start date of partial records. It carries no personal text. Later posts in the same run reuse it, or reuse a full share link if one already exists.
 
-- copy the wide card to the clipboard;
-- open X or Bluesky's compose window with the post written for you, carrying `npx wywa`;
-- name the folder the clip is in.
+The story opens a tab on the CLI's loopback listener while the terminal is active. The CLI handles the upload and redirects the tab to compose. The story can draw the selected card for the clipboard when the terminal is unavailable. If an upload fails, times out, or is disabled, the terminal opens compose with the original text and offers the card to paste. A non-interactive run cannot upload a card.
 
-A `file://` page cannot read the files beside it or talk to the command. So the page draws its own card for the clipboard from the card scene. The terminal does what the page can't: it stays open with keys to copy the native card, show the clip in Finder or the file manager, and open the compose window, and it prints the paths of every file.
+Card previews and full share links share the per-address limits and the daily cap of 50,000 creates.
 
 **The ready post,** approved by the owner on 24 November:
 
@@ -219,12 +217,12 @@ A `file://` page cannot read the files beside it or talk to the command. So the 
 
 With no alone time, the first line is "My agents ran {N} at once." With no agent records, it is "{P} prompts to my coding agents."
 
-**The optional link**, only when the person asks (`npx wywa --link` or `l` in the terminal):
+**The full share link**, only when the person asks (`npx wywa --link` or `l` in the terminal):
 
 - **Confirmation first.** The command lists exactly what will upload: the three cards, the clip, the clip's first frame as a small still (the link page's poster, so the page paints without fetching the video), and a small SAFE JSON of the numbers the link page shows. It uploads only after a yes.
 - **What it returns:** a link, plus a deletion token printed once.
-- **Link host.** Creation and deletion by ID default to `https://whileyouwereaway.dev`. Set `WYWO_LINK_ENDPOINT` to override the host or set it to `off` to disable links. Automated runs use loopback or `off`.
-- **The upload and, on Linux, the one-time encoder download are the only code that opens a connection.** Each sits in its own module, loaded only after its own yes.
+- **Link host.** Creation and deletion by ID default to `https://whileyouwereaway.dev`. Set `WYWO_LINK_ENDPOINT` to override the host or set it to `off` to disable both kinds of link. Automated runs use loopback or `off`.
+- The upload client sends post previews and full share links. The Linux encoder downloader contacts Cisco after approval. Both kinds of link expire after one year.
 
 ## The engine
 
@@ -286,10 +284,10 @@ The uncommitted round-two work in `engine/` is the starting point: `authorship.r
 
 **Stays local, as a test:**
 
-- The default path runs end to end inside a sandbox that kills any process on its first network use: `sandbox-exec` (`cli/scripts/measure/net-block.sh`).
-- The page plays to its end with an empty request log.
+- The default path runs end to end with uploads off and no terminal inside a sandbox that kills any process on its first network use: `sandbox-exec` (`cli/scripts/measure/net-block.sh`).
+- The page plays to its end with an empty network request log before any post button is pressed.
 - The macOS binaries import no socket symbols. On Linux, where Rust's standard library brings in `socketpair` for spawning processes, the proof is behavioural: the command runs end to end in a container with no network.
-- The link module and the Linux encoder download are the only exceptions, and neither is loaded on the default path.
+- The interactive CLI can listen on loopback for the story's post buttons. The page itself makes no background requests off the machine.
 
 **The first frame** (the reading screen) comes within 3 s of Enter, cold through `npx`, and the story within 1 s of the scan finishing. The command and the story have READMEs with the measured numbers.
 

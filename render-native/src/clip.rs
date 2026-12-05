@@ -394,7 +394,11 @@ pub fn time_unit(m: u64) -> (String, String) {
 
 /// "agent work since 8 Oct" when agent records cover only part of the period: the clip's sky and the cards carry it.
 pub fn coverage_line(r: &Recap) -> Option<String> {
-    (r.coverage.partial && r.agent_work.minutes > 0 && !r.coverage.agent_work_from.is_empty()).then(|| format!("agent work since {}", day_mon(&r.coverage.agent_work_from)))
+    if !r.coverage.partial || r.agent_work.minutes == 0 {
+        return None;
+    }
+    let d = day_mon(&r.coverage.agent_work_from);
+    (!d.is_empty()).then(|| format!("agent work since {d}"))
 }
 
 /// The headline of the sky: hours alone, or the nearest true thing when there are none.
@@ -562,7 +566,7 @@ impl Clip {
             "No measured agent work."
         }.to_string();
         let (fleet_line, fleet_when) = if fleet_num.is_some() {
-            let t = at.get(11..16).unwrap_or("");
+            let t = clock_hhmm(at).unwrap_or_default();
             let d = day_month(at);
             ("agents at once".to_string(), if d.is_empty() { String::new() } else if t.is_empty() { d } else { format!("{d}, at {t}") })
         } else if !has_work {
@@ -582,7 +586,7 @@ impl Clip {
         let words = Words { sky_key, sky_num, sky_unit, sky_line, sky_sub, coverage, fleet_num, fleet_hero, fleet_line, fleet_when, fleet_sub, name, tag, end_brand };
 
         let fleet_size = match &words.fleet_num {
-            Some(n) => fonts.fit(&hero, n, layout.fleet_text_width).max(min_size),
+            Some(n) => fonts.fit(&hero, n, layout.fleet_text_width),
             None => fonts.fit(&Style::new(look.w_number, layout.fleet_hero_size), &words.fleet_hero, layout.fleet_text_width),
         };
         let name_size = fonts.fit(&Style::new(look.w_hero, layout.name_size), &words.name, layout.title_width);
@@ -1212,5 +1216,50 @@ mod tests {
         assert_eq!(clip.words.fleet_line, "Your prompt is on record.");
         assert_eq!(clip.words.end_brand, "while you were away · 22 Oct 2026");
         assert_eq!(crate::card::brand_and_period(&r, &look), clip.words.end_brand);
+    }
+
+    #[test]
+    fn poisoned_peak_time_and_invalid_calendar_dates_never_leak_into_clip() {
+        let look = Look::bundled();
+        let mut r = Recap::default();
+        r.agent_work.minutes = 120;
+        r.fleet.peak_parallel.sessions = 5;
+        r.fleet.peak_parallel.at = "2026-10-08TCEDAR:15".into();
+        r.coverage.partial = true;
+        r.coverage.agent_work_from = "2026-02-31".into();
+        let clip = Clip::new(&r, &look, Shape::Feed);
+        assert_eq!(clip.words.fleet_when, "8 October");
+        assert!(!clip.words.fleet_when.contains("CEDAR"));
+        assert_eq!(clip.words.coverage, None);
+        assert_eq!(crate::recap::day_month_time("2026-10-08TCEDAR:15"), "8 October");
+
+        r.fleet.peak_parallel.at = "2026-02-31T14:20".into();
+        assert_eq!(Clip::new(&r, &look, Shape::Feed).words.fleet_when, "");
+
+        r.fleet.peak_parallel.at = "2026-10-08T15:15:99+99:99".into();
+        assert_eq!(Clip::new(&r, &look, Shape::Feed).words.fleet_when, "8 October");
+
+        r.fleet.peak_parallel.at = "2026-10-08T15:15:00+25:00".into();
+        assert_eq!(Clip::new(&r, &look, Shape::Feed).words.fleet_when, "8 October");
+
+        r.fleet.peak_parallel.at = "2024-02-29T23:59:59.250-05:00".into();
+        assert_eq!(Clip::new(&r, &look, Shape::Feed).words.fleet_when, "29 February, at 23:59");
+
+        r.fleet.peak_parallel.at = "2026-10-08T14:20:00Z".into();
+        assert_eq!(Clip::new(&r, &look, Shape::Feed).words.fleet_when, "8 October, at 14:20");
+    }
+
+    #[test]
+    fn oversized_fleet_peak_fits_inside_fleet_text_width() {
+        let look = Look::bundled();
+        let mut r = Recap::default();
+        r.agent_work.minutes = 600;
+        r.fleet.peak_parallel.sessions = 712_345_678_901_234;
+        for shape in Shape::ALL {
+            let mut clip = Clip::new(&r, &look, shape);
+            let num = clip.words.fleet_num.clone().unwrap();
+            let w = clip.fonts.width(&Style::new(look.w_number, clip.fleet_size).tabular(), &num);
+            assert!(w <= clip.layout.fleet_text_width + 1.0, "{}: {num} width {w} > {}", shape.name(), clip.layout.fleet_text_width);
+        }
     }
 }

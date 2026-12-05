@@ -3,6 +3,7 @@
 // typed, named or opened can ride along.
 
 import { headlineOf } from "./lead.mjs";
+import { postHeadlineKeys } from "./post.mjs";
 
 export { headlineOf };
 
@@ -69,6 +70,10 @@ export const FILE_SLOTS = {
   feed: { type: "image/png", ext: "png", maxBytes: 5 * 1024 * 1024, width: 1080, height: 1350 },
 };
 
+export const slotsFor = (kind = "full") => kind === "full" ? linkSlots : kind === "card" ? cardSlots : null;
+const linkSlots = Object.keys(FILE_SLOTS);
+const cardSlots = ["wide"];
+
 export const CLIP_SECONDS = { min: 10, max: 16 };
 
 const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -90,7 +95,7 @@ function fieldError(path, key) {
  * Checks a share document against the allow-list. Returns the canonical copy
  * (fixed key order, nothing else) or the list of reasons it was refused.
  */
-export function validateShare(input) {
+export function validateShare(input, kind) {
   const errors = [];
   if (!isPlainObject(input)) return { ok: false, errors: ["the share document must be a JSON object"] };
 
@@ -127,6 +132,13 @@ export function validateShare(input) {
     else if (Number(input.agentWorkFrom.slice(0, 4)) > input.year) errors.push("agentWorkFrom must not be after the year shown");
   }
 
+  if (kind === "card" && !errors.length) {
+    const postKeys = postHeadlineKeys(h);
+    if (postKeys.length !== h.length || !h.every((k, i) => k === postKeys[i]) ||
+        Object.keys(numbers).length !== h.length || own(input, "agentWorkFrom")) {
+      errors.push("a card post accepts only the numbers in its headline");
+    }
+  }
   if (errors.length) return { ok: false, errors };
 
   const share = { v: SHARE_VERSION, year: input.year, archetype: input.archetype, headline: [...h], numbers: {} };
@@ -170,8 +182,10 @@ export function shareFromRecap(recap, opts = {}) {
     all.voicesHighPct = Math.ceil(((v.agent + v.uncertain) / voiced) * 100);
   }
 
-  const headline = opts.headline ?? headlineOf(recap);
-  const keys = new Set([...headline, "prompts", ...(minutes > 0 ? ["agentMinutes"] : []), ...(opts.extra ?? [])]);
+  const card = opts.kind === "card";
+  const lead = opts.headline ?? headlineOf(recap);
+  const headline = card ? postHeadlineKeys(lead) : lead;
+  const keys = new Set(card ? headline : [...headline, "prompts", ...(minutes > 0 ? ["agentMinutes"] : []), ...(opts.extra ?? [])]);
   if (keys.has("voicesLowPct") || keys.has("voicesHighPct")) keys.add("voicesLowPct").add("voicesHighPct");
 
   const numbers = {};
@@ -185,6 +199,6 @@ export function shareFromRecap(recap, opts = {}) {
     headline,
     numbers,
   };
-  if (recap.coverage?.partial && recap.coverage.agentWorkFrom) share.agentWorkFrom = recap.coverage.agentWorkFrom;
+  if (!card && recap.coverage?.partial && recap.coverage.agentWorkFrom) share.agentWorkFrom = recap.coverage.agentWorkFrom;
   return share;
 }

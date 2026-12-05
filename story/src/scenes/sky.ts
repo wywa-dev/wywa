@@ -50,6 +50,7 @@ export function sky({ d }: Context, shape: Shape): PlannedBeat[] {
   const missing = d.coverage.none;
   const gone = missing && d.coverage.gone;
   const partial = d.coverage.partial && !missing;
+  const hasCover = partial && !!d.coverage.label;
   const lost = recordsGoneLine(d.coverage.lost) ?? (partial ? "Older agent work is no longer on disk." : null);
   const year = F.parseDate(d.recap.period.to).y;
   /** A period that crosses New Year is named by its own range, never as "this year". */
@@ -59,7 +60,7 @@ export function sky({ d }: Context, shape: Shape): PlannedBeat[] {
   const sent = since < year ? `${what} from ${since} to ${year}.` : `${what} this year.`;
   const calendar = yearDial(d, year);
   const coverLeft = wide ? x : x - (measure(d.coverage.label, NOTE.size) + 22) / 2;
-  const field = starfield(d, calendar, cx, cy, width, height, scale, partial, partial ? [coverLeft + 5, height - 71] : null);
+  const field = starfield(d, calendar, cx, cy, width, height, scale, hasCover, hasCover ? [coverLeft + 5, height - 71] : null);
   const plan: PlannedBeat[] = [];
   const phases: Phase[] = missing ? ["title", "spark"] : alone ? ["title", "spark", "eruption", "alone"] : ["title", "spark", "eruption"];
 
@@ -118,7 +119,7 @@ export function sky({ d }: Context, shape: Shape): PlannedBeat[] {
   }
 
   function coverage(ctx: CanvasRenderingContext2D, alpha: number) {
-    if (!partial) return;
+    if (!hasCover) return;
     T.text(ctx, d.coverage.label, coverLeft + 22, height - 61, { size: NOTE.size, color: C_DIM, align: "left", alpha: alpha * NOTE.alpha });
   }
 

@@ -10,11 +10,12 @@ import { smarterMode } from "../lib/agent/mode.js";
 import { HELP, parseArgs, UsageError } from "../lib/args.js";
 import { bin, binDir, PLATFORM, platformName, platformPackage, SUPPORTED, supportedNames } from "../lib/bins.js";
 import { scan } from "../lib/engine.js";
-import { composeUrls, facts, postText } from "../lib/facts.js";
+import { composeUrls, facts, POST_UPLOAD_PROMISE, postText } from "../lib/facts.js";
 import { findHomes, homeCount, searchedPaths } from "../lib/homes.js";
-import { LINKS_OFF, linksEnabled, makeLink, removeLink } from "../lib/link.js";
-import { canOpenBrowser, openFile, openReadingPage, readTemplate, writePage } from "../lib/page.js";
+import { LINKS_OFF, linksEnabled, makeLink, postLinks, removeLink } from "../lib/link.js";
+import { canOpenBrowser, openFile, openReadingPage, pageKeys, readTemplate, writePage } from "../lib/page.js";
 import { openh264For, openh264Switch } from "../lib/openh264.js";
+import { startPostHandoff } from "../lib/post-handoff.js";
 import { interruptChildren, killAll, runHere } from "../lib/proc.js";
 import { recapError } from "../lib/recap-validation.js";
 import { CLIP_UNAVAILABLE, clearShareFiles, dropRenderTemps, dropStill, renderer, startShareRun } from "../lib/render.js";
@@ -41,6 +42,7 @@ let playingHere = null;
 let restorePlayerTerminal = null;
 let stopChildren = null;
 let stopAgent = null;
+let postHandoff = null;
 let stopCode = 130;
 
 function finishReading(state) {
@@ -73,6 +75,7 @@ async function interrupt(code = 130) {
     return;
   }
   stopping = true;
+  postHandoff?.close();
   stopCode = code;
   const grace = finishReading("stopped");
   status.clear();
@@ -254,6 +257,39 @@ async function main() {
     recapFile = storedRecap;
   }
   await clearShareFiles(outDir, files);
+  const share = {
+    cards: null,
+    cardsOk: false,
+    clips: new Map(),
+    get clip() { return this.clips.get("feed") ?? this.clips.get("vertical"); },
+    unavailableClips: new Map(),
+    get clipNone() {
+      if (!this.unavailableClips.size) return null;
+      const reasons = new Set(Array.from(this.unavailableClips.values(), ({ detail }) => detail));
+      if (!this.clips.size && !this.clipErrors.length && reasons.size === 1) return reasons.values().next().value;
+      return Array.from(this.unavailableClips, ([label, { detail }]) => `${label}: ${detail}`).join(" / ");
+    },
+    clipErrors: [],
+    startedAt: 0,
+    done: false,
+  };
+  const post = postText(f);
+  const links = postLinks(recap, files.wide);
+  const compose = async (to) => {
+    const url = share.cardsOk ? await links.url() : null;
+    const text = url ? `${post}\n${url}` : post;
+    return { url, text, target: composeUrls(text)[to] };
+  };
+  if (shareSlot.terminalRun) {
+    postHandoff = await startPostHandoff(pageKeys.postToken, async (to) => {
+      const { url, target } = await compose(to);
+      if (!stopping && !url && share.cardsOk && await copyImage(files.wide)) say(`  ${dim("Card copied. Paste it into the post.")}`);
+      return target;
+    }).catch(() => null);
+    if (stopping) return postHandoff?.close();
+    shareSlot.postPort = postHandoff?.port;
+    shareSlot.terminalUntil = Date.now() + 3 * TERMINAL_HEARTBEAT_MS;
+  }
   readingHandoff = readingPage?.handoff;
   writeStory();
   pageReady = true;
@@ -276,6 +312,7 @@ async function main() {
     dropScoreTemps(outDir);
     dropRenderTemps(files);
     shareSlot.interactive = false;
+    delete shareSlot.postPort;
     try { settleInterruptedShare(); } catch {}
   };
   const scoreFor = async (cues) => {
@@ -317,22 +354,6 @@ async function main() {
     say(`  ${dim(`${since}Claude Code keeps ${f.claudeKeepsDays} days of it. Set "cleanupPeriodDays": 365 in ~/.claude/settings.json to keep next year whole.`)}`);
   }
 
-  const share = {
-    cards: null,
-    cardsOk: false,
-    clips: new Map(),
-    get clip() { return this.clips.get("feed") ?? this.clips.get("vertical"); },
-    unavailableClips: new Map(),
-    get clipNone() {
-      if (!this.unavailableClips.size) return null;
-      const reasons = new Set(Array.from(this.unavailableClips.values(), ({ detail }) => detail));
-      if (!this.clips.size && !this.clipErrors.length && reasons.size === 1) return reasons.values().next().value;
-      return Array.from(this.unavailableClips, ([label, { detail }]) => `${label}: ${detail}`).join(" / ");
-    },
-    clipErrors: [],
-    startedAt: 0,
-    done: false,
-  };
   const settleShare = () => {
     try {
       shareSlot.clip = share.clip ? "made" : "none";
@@ -341,8 +362,6 @@ async function main() {
     } catch {}
   };
   settleInterruptedShare = settleShare;
-  const post = postText(f);
-  const urls = composeUrls(post);
 
   async function renderClip(target, lib) {
     try {
@@ -427,10 +446,12 @@ async function main() {
   };
   const heartbeat = shareSlot.terminalRun ? setInterval(renewTerminal, TERMINAL_HEARTBEAT_MS).unref() : null;
   if (heartbeat) renewTerminal();
+  if (linksEnabled) say(`  ${dim(POST_UPLOAD_PROMISE)}`);
   try {
-    await terminalLoop({ o, files, share, rendering, post, urls, recap, agent, makeStill: (shape) => r.still(recapFile, files, shape) });
+    await terminalLoop({ o, files, share, rendering, post, compose, links, recap, agent, makeStill: (shape) => r.still(recapFile, files, shape) });
   } finally {
     clearInterval(heartbeat);
+    postHandoff?.close();
   }
 }
 
@@ -447,7 +468,7 @@ function sayClipFiles(share, verbose) {
   }
 }
 
-async function terminalLoop({ o, files, share, rendering, post, urls, recap, agent, makeStill }) {
+async function terminalLoop({ o, files, share, rendering, post, compose, links, recap, agent, makeStill }) {
   const keyLine = () => {
     const canLink = linksEnabled && (!share.done || Boolean(share.clip));
     const canShowClip = !share.done || share.clips.size > 0;
@@ -518,13 +539,17 @@ async function terminalLoop({ o, files, share, rendering, post, urls, recap, age
       return say(`  ${(await reveal(path)) ? dim("Shown in its folder.") : dim(`The clip is ${tilde(path)}`)}`);
     }
     if (k === "x" || k === "b") {
-      const copied = await copyCard();
-      const ok = await openUrl(k === "x" ? urls.x : urls.bluesky);
+      const to = k === "x" ? "x" : "bluesky";
+      const { url, text, target } = await compose(to);
+      if (stopping) return;
+      const copied = !url && await copyCard();
+      const ok = await openUrl(target);
       const where = k === "x" ? "X" : "Bluesky";
-      if (!ok) return say(`  ${dim(`Could not open a browser. Post on ${where} with this text:`)}\n\n${post}\n`);
+      if (!ok) return say(`  ${dim(`Could not open a browser. Post on ${where} with this text:`)}\n\n${text}\n`);
       const path = k === "x" ? share.clips.get("vertical") : share.clip;
-      const attach = path ? `${copied ? ", or attach" : " Attach"} ${tilde(path)}` : "";
-      return say(`  ${dim(`${where} is open with the post written.${copied ? " Paste the card into it" : ""}${attach}.`)}`);
+      const next = url ? " The card preview uses the link." : copied ? " Paste the card into it." : "";
+      const attach = !url && path ? ` Attach ${tilde(path)} if you want to use the clip.` : "";
+      return say(`  ${dim(`${where} is open with the post written.${next}${attach}`)}`);
     }
     if (k === "l") return link();
     if (k === "a" && agent.canChange()) {
@@ -554,7 +579,7 @@ async function terminalLoop({ o, files, share, rendering, post, urls, recap, age
       still = await makeStill(shape).catch((e) => {
         throw new Error(`the clip's first frame could not be made (${e.message}). Nothing was uploaded`);
       });
-      await makeLink({ clip: share.clip, still, wide: files.wide, story: files.story, feed: files.feed }, recap);
+      links.useFullLink(await makeLink({ clip: share.clip, still, wide: files.wide, story: files.story, feed: files.feed }, recap));
     } catch (e) {
       say(`  ${dim(`The link failed: ${e.message}`)}`);
       if (e.stage === "commit") {

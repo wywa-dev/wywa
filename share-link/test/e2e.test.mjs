@@ -277,7 +277,8 @@ test("a link made before the still existed plays its clip's own first frame inst
 
 test("the plain home page names every file a link uploads", async () => {
   const { html } = await renderHome({ origin: "https://example.test" });
-  assert.match(html, /then only the cards, the clip, its first frame and the numbers on them\./);
+  assert.match(html, /Opening a post uploads only the wide card, the post numbers, the year and the constellation\./);
+  assert.match(html, /A full share link asks first and uploads only the cards, the clip, its first frame and the numbers on them\./);
 });
 
 test("the stand-in prints one line at start and nothing per request", async () => {

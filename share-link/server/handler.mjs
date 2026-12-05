@@ -3,12 +3,14 @@
 // The handler never logs, never sets a cookie and never stores an address.
 
 import { checkSlot, checkStill } from "../shared/media.mjs";
-import { FILE_SLOTS, validateShare } from "../shared/safe-json.mjs";
+import { FILE_SLOTS, slotsFor, validateShare } from "../shared/safe-json.mjs";
 import { DEFAULT_RULES, memoryLimiter } from "./limiter.mjs";
 import { FONT_FILE, FONT_WOFF2, ICONS } from "./look.gen.mjs";
 import { renderHome, renderMissing, renderPage, ROBOTS_TXT } from "./page.mjs";
 import { publicRecord } from "./record.mjs";
 import { bearer, isId, isSecret, newId, newSecret, randomToken, sameHex, sha256Hex } from "./tokens.mjs";
+
+export const DEFAULT_DAILY_LINK_CAP = 50_000;
 
 const SLOTS = Object.keys(FILE_SLOTS);
 const MEDIA_FILE = new RegExp(`^(${SLOTS.join("|")})\\.([a-z0-9]+)$`);
@@ -42,7 +44,7 @@ export function createHandler(options) {
     clientAddress = () => null,
     linkTtlDays = 365,
     pendingMinutes = 15,
-    dailyLinkCap = 5000,
+    dailyLinkCap = DEFAULT_DAILY_LINK_CAP,
     directUploads = Boolean(store.presignPut),
     adminTokenHash = null,
     home = null,
@@ -100,10 +102,13 @@ export function createHandler(options) {
       return fail(400, "request is not JSON");
     }
     if (body === null || typeof body !== "object" || Array.isArray(body)) return fail(400, "request must be an object");
-    const extra = Object.keys(body).filter((k) => k !== "share" && k !== "files");
+    const extra = Object.keys(body).filter((k) => k !== "share" && k !== "files" && k !== "kind");
     if (extra.length) return fail(422, { error: "unknown request fields", errors: extra.map((k) => `${k} is not accepted`) });
 
-    const checked = validateShare(body.share);
+    const kind = body.kind;
+    const slots = slotsFor(kind);
+    if (!slots) return fail(422, "unknown link kind");
+    const checked = validateShare(body.share, kind);
     if (!checked.ok) return fail(422, { error: "the share document was refused", errors: checked.errors });
 
     const files = Array.isArray(body.files) ? body.files : [];
@@ -115,14 +120,14 @@ export function createHandler(options) {
         continue;
       }
       const spec = FILE_SLOTS[f.slot];
-      if (!spec) errors.push(`unknown file slot ${String(f.slot).slice(0, 20)}`);
+      if (!slots.includes(f.slot)) errors.push(`unknown file slot ${String(f.slot).slice(0, 20)}`);
       else if (manifest[f.slot]) errors.push(`${f.slot} is listed twice`);
       else if (!Number.isInteger(f.bytes) || f.bytes < 1) errors.push(`${f.slot} size is not a byte count`);
       else if (f.bytes > spec.maxBytes) return fail(413, { error: `${f.slot} is ${f.bytes} bytes; the limit is ${spec.maxBytes}` });
       else if (typeof f.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(f.sha256)) errors.push(`${f.slot} needs a SHA-256 in hex`);
       else manifest[f.slot] = { bytes: f.bytes, sha256: f.sha256 };
     }
-    for (const s of SLOTS) if (!manifest[s] && !errors.length) errors.push(`${s} is missing`);
+    for (const s of slots) if (!manifest[s] && !errors.length) errors.push(`${s} is missing`);
     if (errors.length) return fail(422, { error: "the file list was refused", errors });
 
     const t = now();
@@ -143,6 +148,7 @@ export function createHandler(options) {
       v: 1,
       id,
       status: "pending",
+      ...(kind === "card" ? { kind } : {}),
       createdAt: t,
       pendingUntil: t + pendingMinutes * 60_000,
       expiresAt: t + linkTtlDays * DAY_MS,
@@ -155,7 +161,7 @@ export function createHandler(options) {
 
     const auth = { authorization: `Bearer ${uploadToken}` };
     const uploads = [];
-    for (const slot of SLOTS) {
+    for (const slot of slots) {
       const spec = FILE_SLOTS[slot];
       if (directUploads && store.presignPut) {
         const p = await store.presignPut(fileKey(id, slot), { contentType: spec.type, maxBytes: manifest[slot].bytes, expiresAt: meta.pendingUntil, origin });
@@ -188,13 +194,14 @@ export function createHandler(options) {
   async function upload(request, id, slot) {
     const refused = await refuseOverLimit("upload", request);
     if (refused) return refused;
+    if (!Object.hasOwn(FILE_SLOTS, slot)) return fail(404, "no such file slot");
     const spec = FILE_SLOTS[slot];
-    if (!spec) return fail(404, "no such file slot");
     const { meta, error } = await pendingFor(request, id);
     if (error) return error;
+    const want = meta.files[slot];
+    if (!want) return fail(404, "no such file slot");
     if ((request.headers.get("content-type") ?? "").split(";")[0].trim() !== spec.type) return fail(415, `${slot} must be sent as ${spec.type}`);
     if (await store.head(receiptKey(id, slot))) return fail(409, `${slot} is already uploaded`);
-    const want = meta.files[slot];
     const read = await readCapped(request, Math.min(want.bytes, spec.maxBytes));
     if (read.tooLarge) return fail(413, `${slot} is larger than the ${want.bytes} bytes declared`);
     if (read.bytes.length !== want.bytes) return fail(400, `${slot} is ${read.bytes.length} bytes, not the ${want.bytes} declared`);
@@ -209,8 +216,9 @@ export function createHandler(options) {
   async function commit(request, id, origin) {
     const { meta, error } = await pendingFor(request, id);
     if (error) return error;
+    const slots = slotsFor(meta.kind);
     const files = {};
-    for (const slot of SLOTS) {
+    for (const slot of slots) {
       const want = meta.files[slot];
       const r = await getJson(receiptKey(id, slot));
       if (r) {
@@ -229,16 +237,18 @@ export function createHandler(options) {
       }
       files[slot] = receipt(want, info);
     }
-    const still = checkStill(files.still, files.clip);
-    if (!still.ok) {
-      await store.delete(allKeys(id));
-      return fail(422, still.error);
+    if (files.clip) {
+      const still = checkStill(files.still, files.clip);
+      if (!still.ok) {
+        await store.delete(allKeys(id));
+        return fail(422, still.error);
+      }
     }
     const live = { ...meta, status: "live", committedAt: now(), files };
     delete live.uploadTokenHash;
     delete live.pendingUntil;
     await putJson(metaKey(id), live);
-    await store.delete(SLOTS.map((s) => receiptKey(id, s)));
+    await store.delete(slots.map((s) => receiptKey(id, s)));
     return json(200, { id, url: `${origin}/${id}`, expiresAt: new Date(live.expiresAt).toISOString() });
   }
 

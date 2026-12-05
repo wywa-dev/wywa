@@ -247,12 +247,38 @@ pub const MONTHS: [&str; 12] = [
     "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December",
 ];
 
-/// "2026-07-24" → (2026, 7, 24).
+/// Days in a Gregorian calendar month (1..=12).
+pub fn days_in_month(y: i32, m: u32) -> u32 {
+    match m {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 0,
+    }
+}
+
+/// "2026-07-24" → (2026, 7, 24). Rejects impossible calendar dates such as 2026-02-31.
 pub fn ymd(date: &str) -> Option<(i32, u32, u32)> {
-    let y = date.get(0..4)?.parse().ok()?;
-    let m = date.get(5..7)?.parse().ok()?;
-    let d = date.get(8..10)?.parse().ok()?;
-    ((1..=12).contains(&m) && (1..=31).contains(&d)).then_some((y, m, d))
+    let b = date.as_bytes();
+    if b.len() < 10 || b[4] != b'-' || b[7] != b'-' || (b.len() > 10 && b[10] != b'T') {
+        return None;
+    }
+    if !(b[0..4].iter().all(u8::is_ascii_digit)
+        && b[5..7].iter().all(u8::is_ascii_digit)
+        && b[8..10].iter().all(u8::is_ascii_digit))
+    {
+        return None;
+    }
+    let y: i32 = date.get(0..4)?.parse().ok()?;
+    let m: u32 = date.get(5..7)?.parse().ok()?;
+    let d: u32 = date.get(8..10)?.parse().ok()?;
+    ((1..=12).contains(&m) && (1..=days_in_month(y, m)).contains(&d)).then_some((y, m, d))
 }
 
 /// "2026-07-24" → "24 July".
@@ -271,11 +297,72 @@ pub fn day_mon(date: &str) -> String {
     }
 }
 
+/// Strict whole-timestamp validation: valid YYYY-MM-DD + 'T' + HH:MM (00:00..=23:59), optional :SS(.frac) (00..=59),
+/// and optional timezone suffix (Z/z or ±HH:MM with 00..=23, 00..=59). Rejects malformed suffixes like :99+99:99.
+pub fn hh_mm(at: &str) -> Option<(u32, u32)> {
+    ymd(at)?;
+    let b = at.as_bytes();
+    if b.len() < 16 || b[10] != b'T' || b[13] != b':' {
+        return None;
+    }
+    if !(b[11..13].iter().all(u8::is_ascii_digit) && b[14..16].iter().all(u8::is_ascii_digit)) {
+        return None;
+    }
+    let h: u32 = at.get(11..13)?.parse().ok()?;
+    let m: u32 = at.get(14..16)?.parse().ok()?;
+    if h >= 24 || m >= 60 {
+        return None;
+    }
+    let mut rest = &b[16..];
+    if rest.first() == Some(&b':') {
+        if rest.len() < 3 || !rest[1..3].iter().all(u8::is_ascii_digit) {
+            return None;
+        }
+        let s: u32 = std::str::from_utf8(&rest[1..3]).ok()?.parse().ok()?;
+        if s >= 60 {
+            return None;
+        }
+        rest = &rest[3..];
+        if rest.first() == Some(&b'.') {
+            rest = &rest[1..];
+            let frac_len = rest.iter().take_while(|c| c.is_ascii_digit()).count();
+            if frac_len == 0 {
+                return None;
+            }
+            rest = &rest[frac_len..];
+        }
+    }
+    if !rest.is_empty() {
+        if rest == b"Z" || rest == b"z" {
+            // valid UTC suffix
+        } else if rest.len() == 6
+            && (rest[0] == b'+' || rest[0] == b'-')
+            && rest[3] == b':'
+            && rest[1..3].iter().all(u8::is_ascii_digit)
+            && rest[4..6].iter().all(u8::is_ascii_digit)
+        {
+            let oh: u32 = std::str::from_utf8(&rest[1..3]).ok()?.parse().ok()?;
+            let om: u32 = std::str::from_utf8(&rest[4..6]).ok()?.parse().ok()?;
+            if oh >= 24 || om >= 60 {
+                return None;
+            }
+        } else {
+            return None;
+        }
+    }
+    Some((h, m))
+}
+
+/// Validated "HH:MM" from an ISO local date-time, or None when the clock slot is missing or malformed.
+pub fn clock_hhmm(at: &str) -> Option<String> {
+    let (h, m) = hh_mm(at)?;
+    Some(format!("{h:02}:{m:02}"))
+}
+
 /// Minutes after local midnight of an ISO local date-time, as written (the offset is the machine's own).
 pub fn minute_of_day(at: &str) -> Option<f32> {
-    let h: f32 = at.get(11..13)?.parse().ok()?;
-    let m: f32 = at.get(14..16)?.parse().ok()?;
-    Some(h * 60.0 + m)
+    let (h, m) = hh_mm(at)?;
+    Some(h as f32 * 60.0 + m as f32)
 }
 
 /// Minutes since 1970-01-01 of the local wall-clock time, ignoring the offset; for ordering and durations within a recap.
@@ -301,11 +388,12 @@ pub fn weekday(date: &str) -> usize {
 
 /// "29 October, 15:13".
 pub fn day_month_time(at: &str) -> String {
-    let t = at.get(11..16).unwrap_or("");
     let d = day_month(at);
-    if t.is_empty() || d.is_empty() {
-        d
-    } else {
-        format!("{d}, {t}")
+    if d.is_empty() {
+        return d;
+    }
+    match clock_hhmm(at) {
+        Some(t) => format!("{d}, {t}"),
+        None => d,
     }
 }

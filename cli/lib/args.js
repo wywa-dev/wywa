@@ -36,7 +36,8 @@ Usage: npx wywa [options]
   -v, --version         the version
 
 It reads the history Claude Code, Codex, Pi and T3 Code keep on this machine.
-Nothing leaves it unless you turn on smarter mode or say yes to a share link.
+No recap data leaves it by default. Opening a post uploads only the wide card, the post numbers, the year and the constellation.
+A full share link and smarter mode ask before sending anything.
 
 On Linux the clips are encoded by Cisco's OpenH264, which wywa downloads once from
 Cisco after you say yes, and keeps in ~/.cache/wywo/openh264. npx wywa --openh264 off

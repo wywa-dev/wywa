@@ -484,6 +484,188 @@ try {
         await page.close().catch(() => {});
       }
     }),
+
+    async (check) => {
+      const page = await openStory(browser, "paused=1&nosound=1&t=999999", sample, { width: 1440, height: 900 });
+      try {
+        await page.locator("#card-shape").waitFor({ state: "visible" });
+        const initial = await page.evaluate(() => {
+          const group = document.getElementById("card-shape")!;
+          const radios = [...group.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
+          const boxes = radios.map((r) => {
+            const b = r.getBoundingClientRect();
+            const cs = getComputedStyle(r);
+            return { shape: r.dataset.cardShape, checked: r.getAttribute("aria-checked"), tab: r.tabIndex, w: b.width, h: b.height, top: b.top, border: cs.borderTopStyle, bg: cs.backgroundColor };
+          });
+          return {
+            role: group.getAttribute("role"),
+            label: group.getAttribute("aria-label"),
+            pos: (window as any).story.position(),
+            dur: (window as any).story.durationMs,
+            boxes,
+          };
+        });
+        const oneRow = initial.boxes.length === 3 && initial.boxes.every((b) => Math.abs(b.top - initial.boxes[0].top) <= 2);
+        const touchOk = initial.boxes.every((b) => b.w >= 24 && b.h >= 24);
+        const frameless = initial.boxes.every((b) => b.border === "none" && (b.bg === "rgba(0, 0, 0, 0)" || b.bg === "transparent"));
+        const roving = initial.boxes.map((b) => `${b.shape}:${b.checked}:${b.tab}`).join(",");
+        check(
+          "the card-shape picker is a frameless radiogroup with roving tabindex and >= 24 × 24 px targets",
+          initial.role === "radiogroup" && !!initial.label && oneRow && touchOk && frameless && roving === "wide:true:0,feed:false:-1,story:false:-1",
+          `${initial.role} "${initial.label}", ${roving}`,
+        );
+
+        await page.locator('#card-shape [data-card-shape="wide"]').focus();
+        await page.keyboard.press("ArrowRight");
+        await page.waitForFunction(() => {
+          const img = document.getElementById("card-preview-img") as HTMLImageElement | null;
+          return !!img && img.dataset.previewShape === "feed" && img.complete && img.naturalWidth === 1080 && img.naturalHeight === 1350;
+        }, null, { timeout: 10_000 });
+        await frame(page);
+        const afterRight = await page.evaluate(() => {
+          const active = document.activeElement as HTMLElement | null;
+          const cs = active ? getComputedStyle(active) : null;
+          return {
+            focused: active?.dataset.cardShape ?? "",
+            checked: active?.getAttribute("aria-checked") ?? "",
+            outline: cs ? `${cs.outlineStyle} ${cs.outlineWidth}` : "none",
+            pos: (window as any).story.position(),
+            dur: (window as any).story.durationMs,
+            announced: document.getElementById("card-shape-status")?.textContent ?? "",
+            alt: document.getElementById("card-preview-img")?.getAttribute("alt") ?? "",
+          };
+        });
+        await page.keyboard.press("ArrowRight");
+        await page.waitForFunction(() => {
+          const img = document.getElementById("card-preview-img") as HTMLImageElement | null;
+          return !!img && img.dataset.previewShape === "story" && img.complete && img.naturalWidth === 1080 && img.naturalHeight === 1920;
+        }, null, { timeout: 10_000 });
+        await page.keyboard.press("ArrowLeft");
+        await page.waitForFunction(() => document.querySelector('#card-shape [data-card-shape="feed"]')?.getAttribute("aria-checked") === "true", null, { timeout: 5000 });
+        const afterLeft = await page.evaluate(() => ({
+          focused: (document.activeElement as HTMLElement | null)?.dataset.cardShape ?? "",
+          pos: (window as any).story.position(),
+          dur: (window as any).story.durationMs,
+          announced: document.getElementById("card-shape-status")?.textContent ?? "",
+        }));
+        const altLeaks = projectNames.filter((n) => afterRight.alt.includes(n));
+        check(
+          "arrow keys move the card-shape radio selection without skipping scenes, show focus and announce the shape",
+          afterRight.focused === "feed" &&
+            afterRight.checked === "true" &&
+            !afterRight.outline.startsWith("none") &&
+            afterRight.pos === afterRight.dur &&
+            afterRight.announced.includes("Feed 4:5") &&
+            afterLeft.focused === "feed" &&
+            afterLeft.pos === afterLeft.dur &&
+            altLeaks.length === 0,
+          `${afterRight.focused}, outline ${afterRight.outline}, announced ${JSON.stringify(afterRight.announced)}`,
+        );
+
+        await page.keyboard.press("Escape");
+        const closed = await page.evaluate(() => ({
+          preview: (document.getElementById("card-preview") as HTMLDialogElement).open,
+          shape: (window as any).story.cardShape(),
+          focused: (document.activeElement as HTMLElement | null)?.dataset.cardShape ?? document.activeElement?.id ?? document.activeElement?.tagName ?? "",
+        }));
+        check(
+          "Escape closes the card preview, keeps the selected shape, and returns focus to its radio",
+          !closed.preview && closed.shape === "feed" && closed.focused === "feed",
+          JSON.stringify(closed),
+        );
+
+        await page.locator('#card-shape [data-card-shape="feed"]').click();
+        await page.waitForFunction(() => (document.getElementById("card-preview") as HTMLDialogElement).open, null, { timeout: 5000 });
+        const modalInfo = await page.evaluate(() => {
+          const dlg = document.getElementById("card-preview") as HTMLDialogElement;
+          return {
+            modal: dlg.matches(":modal"),
+            label: dlg.getAttribute("aria-label") ?? "",
+            focused: (document.activeElement as HTMLElement | null)?.dataset.cardShape ?? "",
+          };
+        });
+        const tabStops: string[] = [];
+        let escapedDialog = false;
+        for (let i = 0; i < 8; i++) {
+          await page.keyboard.press(TAB);
+          const cur = await page.evaluate(() => {
+            const dlg = document.getElementById("card-preview")!;
+            const el = document.activeElement as HTMLElement | null;
+            return { inside: !!el && dlg.contains(el), id: el?.dataset.cardShape ? `radio:${el.dataset.cardShape}` : el?.id || el?.tagName || "" };
+          });
+          if (!cur.inside) escapedDialog = true;
+          tabStops.push(cur.id);
+        }
+        const leakedBg = tabStops.some((id) => ["read-btn", "mute", "fullscreen", "hide", "cmd"].includes(id));
+        const leakedInactiveRadio = tabStops.some((id) => id === "radio:wide" || id === "radio:story");
+        check(
+          "the card preview is a modal dialog with a named Close button that traps Tab inside its controls and keeps page chrome inert",
+          modalInfo.modal &&
+            modalInfo.label === "Card preview" &&
+            modalInfo.focused === "feed" &&
+            !escapedDialog &&
+            !leakedBg &&
+            !leakedInactiveRadio &&
+            tabStops.includes("card-preview-close") &&
+            tabStops.includes("copy") &&
+            tabStops.includes("replay"),
+          `${JSON.stringify(modalInfo)}, stops: ${tabStops.join(" -> ")}`,
+        );
+
+        await page.locator("#copy").focus();
+        await page.keyboard.press("Escape");
+        const escFromCopy = await page.evaluate(() => ({
+          open: (document.getElementById("card-preview") as HTMLDialogElement).open,
+          focused: (document.activeElement as HTMLElement | null)?.dataset.cardShape ?? document.activeElement?.id ?? document.activeElement?.tagName ?? "",
+        }));
+        await page.locator('#card-shape [data-card-shape="feed"]').click();
+        await page.waitForFunction(() => (document.getElementById("card-preview") as HTMLDialogElement).open, null, { timeout: 5000 });
+        await page.locator("#card-preview-close").click();
+        const afterCloseBtn = await page.evaluate(() => ({
+          open: (document.getElementById("card-preview") as HTMLDialogElement).open,
+          focused: (document.activeElement as HTMLElement | null)?.dataset.cardShape ?? document.activeElement?.id ?? document.activeElement?.tagName ?? "",
+        }));
+        await page.locator('#card-shape [data-card-shape="feed"]').click();
+        await page.waitForFunction(() => (document.getElementById("card-preview") as HTMLDialogElement).open, null, { timeout: 5000 });
+        const frameRect = (await page.locator("#card-frame").boundingBox())!;
+        await page.mouse.click(frameRect.x + 8, frameRect.y + 8);
+        const afterBackdrop = await page.evaluate(() => ({
+          open: (document.getElementById("card-preview") as HTMLDialogElement).open,
+          focused: (document.activeElement as HTMLElement | null)?.dataset.cardShape ?? document.activeElement?.id ?? document.activeElement?.tagName ?? "",
+        }));
+        check(
+          "Escape, Close button and backdrop click all dismiss the preview and restore focus to the selected radio",
+          !escFromCopy.open && escFromCopy.focused === "feed" && !afterCloseBtn.open && afterCloseBtn.focused === "feed" && !afterBackdrop.open && afterBackdrop.focused === "feed",
+          `esc=${JSON.stringify(escFromCopy)}, close=${JSON.stringify(afterCloseBtn)}, backdrop=${JSON.stringify(afterBackdrop)}`,
+        );
+
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.waitForFunction(() => (window as any).story.shape === "portrait", null, { timeout: 10_000 });
+        await page.locator("#card-shape").waitFor({ state: "visible" });
+        const phone = await page.evaluate(() => {
+          const radios = [...document.querySelectorAll<HTMLButtonElement>('#card-shape [role="radio"]')];
+          const boxes = radios.map((r) => r.getBoundingClientRect());
+          const sr = document.getElementById("stage")!.getBoundingClientRect();
+          return {
+            shape: (window as any).story.cardShape(),
+            oneRow: boxes.every((b) => Math.abs(b.top - boxes[0].top) <= 2),
+            fits: boxes.every((b) => b.left >= sr.left && b.right <= sr.right),
+            touch: boxes.every((b) => b.width >= 24 && b.height >= 24),
+          };
+        });
+        check("on a 390 px phone the shape picker keeps its session selection on one row with >= 24 × 24 px targets", phone.shape === "feed" && phone.oneRow && phone.fits && phone.touch, JSON.stringify(phone));
+
+        await page.locator("#replay").focus();
+        await page.keyboard.press("Enter");
+        const afterReplayFocus = await page.evaluate(() => ({
+          id: document.activeElement?.id || document.activeElement?.tagName || "",
+          pos: Math.round((window as any).story.position()),
+        }));
+        check("activating Replay from the keyboard moves focus to the pause control instead of dropping to body", afterReplayFocus.id === "playmark" && afterReplayFocus.pos < 500, JSON.stringify(afterReplayFocus));
+      } finally {
+        await page.close().catch(() => {});
+      }
+    },
   ];
 
   if (against) {

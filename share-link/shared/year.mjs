@@ -11,11 +11,23 @@ const pad = (v) => String(v).padStart(2, "0");
 const daysIn = (y, m0) => new Date(Date.UTC(y, m0 + 1, 0)).getUTCDate();
 const MONTH = /^(\d{4})-(0[1-9]|1[0-2])$/;
 const DATE = /^(\d{4})-(\d{2})-(\d{2})/;
+const FAMILY_DISPLAY = { claude: "Claude", gpt: "GPT", gemini: "Gemini" };
+const VERSION = /^(?:[0-9]|[1-9][0-9])(?:\.(?:[0-9]|[1-9][0-9]))?$/;
 
-/** A local YYYY-MM-DD at the start of a string, with a real month and day, or null. */
+/** A local YYYY-MM-DD at the start of a string, with a real calendar month and day, or null. */
 function dayOf(s) {
-  const m = DATE.exec(typeof s === "string" ? s : "");
-  return m && +m[2] >= 1 && +m[2] <= 12 && +m[3] >= 1 && +m[3] <= 31 ? m : null;
+  if (typeof s !== "string" || (s.length > 10 && s[10] !== "T")) return null;
+  const m = DATE.exec(s);
+  return m && +m[2] >= 1 && +m[2] <= 12 && +m[3] >= 1 && +m[3] <= daysIn(+m[1], +m[2] - 1) ? m : null;
+}
+
+/** Derives a generation label solely from fixed provider names and numeric versions (matching engine/src/model.rs). */
+function generationLabel(g) {
+  const family = typeof g?.family === "string" ? g.family : "";
+  const version = typeof g?.version === "string" ? g.version : "";
+  if (!Object.hasOwn(FAMILY_DISPLAY, family)) return null;
+  const okVersion = (family === "gpt" && version === "4o") || VERSION.test(version);
+  return okVersion ? `${FAMILY_DISPLAY[family]} ${version}` : null;
 }
 
 /** "grew" when the last is at least 1.5 times the first, "eased" when the first is at least 1.5 times the last. */
@@ -72,9 +84,14 @@ export function yearOf(recap) {
   const last = months[months.length - 1];
   const [from, to] = [`${first.key}-01`, `${last.key}-${pad(last.days)}`];
   const generations = (Array.isArray(recap?.timeline?.generations) ? recap.timeline.generations : [])
-    .filter((g) => g && num(g.sessions) > 0 && DATE.test(String(g.firstUsed)))
-    .map((g) => ({ label: String(g.label || `${g.family} ${g.version}`).trim(), date: String(g.firstUsed).slice(0, 10), sessions: num(g.sessions) }))
-    .filter((g) => g.date >= from && g.date <= to)
+    .map((g) => {
+      if (!g || !(num(g.sessions) > 0)) return null;
+      const d = dayOf(g.firstUsed);
+      const label = generationLabel(g);
+      if (!d || !label) return null;
+      return { label, date: `${d[1]}-${d[2]}-${d[3]}`, sessions: num(g.sessions) };
+    })
+    .filter((g) => g && g.date >= from && g.date <= to)
     .sort((p, q) => q.sessions - p.sessions || p.date.localeCompare(q.date) || p.label.localeCompare(q.label))
     .slice(0, YEAR_RULE.maxMarks)
     .sort((p, q) => p.date.localeCompare(q.date) || p.label.localeCompare(q.label));
