@@ -1,0 +1,172 @@
+import type { Browser, Page } from "playwright";
+import { resolve } from "node:path";
+import { sampleRecap } from "../../fixtures/gen";
+import { HINT_UNTIL_MS } from "../src/column";
+import { DIST, launch } from "./browser";
+import { layoutFixtures } from "./layout-fixtures";
+
+/**
+ * The layout's invariants, on every frame the story can show (make check-story): `bun scripts/layout.ts [--dist=page]
+ * [--only=name]`. Synthetic recaps only.
+ *
+ * 1. Every fixture at 16:9 and 9:16, at six moments in each beat (a tenth, three tenths, half and seven tenths in, its
+ *    settled frame and its last) and every quarter second of the page's startup hint: every drawn word stays inside the
+ *    frame and clear of every other, the figure's own labels, keys and legend included.
+ * 2. Across a matrix of viewports (phones in portrait and landscape with safe-area insets of 0, 34 and 47 px on every
+ *    side, 1024 × 600 and a desktop), the page's own Paused control and startup hint as the browser places them, in the
+ *    frame's units: no word of any frame sits under the Paused control, and none drawn before HINT_UNTIL_MS sits under the hint.
+ * Prints the coverage, where the control and hint reach on each stage (src/column.ts lays the foot out against them),
+ * and the first 200 violations (`--all` for every one), and fails on any.
+ */
+const args = process.argv.slice(2);
+const dist = resolve(args.find((a) => a.startsWith("--dist="))?.slice(7) ?? DIST);
+const only = args.find((a) => a.startsWith("--only="))?.slice(7);
+/** How far in from the frame's sides every word stays, in its units. */
+const MARGIN = 8;
+
+type Box = { s: string; a: number; x0: number; y0: number; x1: number; y1: number };
+type Moment = { ms: number; beat: string; boxes: Box[] };
+
+const cases = layoutFixtures().filter((c) => !only || c.name === only);
+
+async function open(browser: Browser, query: string, recap: unknown, viewport: { width: number; height: number }) {
+  const page = await browser.newPage({ viewport, deviceScaleFactor: 1 });
+  await page.addInitScript((r) => ((window as any).__recap = r), recap);
+  await page.goto(`file://${dist}?${query}`);
+  await page.waitForFunction(() => typeof (window as any).story?.auditTextAt === "function", null, { timeout: 30000 });
+  return page;
+}
+
+/** Every moment's drawn words, in the frame's units. */
+async function moments(page: Page): Promise<{ frame: [number, number]; moments: Moment[] }> {
+  return page.evaluate(
+    ({ hintUntil }) => {
+      const s = (window as any).story;
+      const out: Moment[] = [];
+      const take = (ms: number, beat: string) => {
+        s.audit.on = true;
+        s.audit.draws.length = 0;
+        s.audit.wraps.length = 0;
+        s.auditTextAt(ms);
+        out.push({ ms, beat, boxes: s.audit.draws.filter((d: any) => d.a > 0.05).map((d: any) => ({ s: d.s, a: d.a, x0: d.x0, y0: d.y0, x1: d.x1, y1: d.y1 })) });
+        s.audit.on = false;
+      };
+      for (const b of s.beats) {
+        const len = b.end - b.start;
+        for (const f of [0.1, 0.3, 0.5, 0.7]) take(Math.round(b.start + len * f), b.id);
+        take(Math.round(b.end - 420), b.id);
+        take(Math.round(b.end - 1), b.id);
+      }
+      for (let ms = 250; ms < hintUntil; ms += 250) {
+        const bi = s.beatAt(ms);
+        take(ms, s.beats[bi].id);
+      }
+      return { frame: s.frame, moments: out };
+    },
+    { hintUntil: HINT_UNTIL_MS },
+  );
+}
+
+const meets = (p: { x0: number; y0: number; x1: number; y1: number }, q: { x0: number; y0: number; x1: number; y1: number }, w = 0, h = 0) =>
+  Math.min(p.x1, q.x1) - Math.max(p.x0, q.x0) > w && Math.min(p.y1, q.y1) - Math.max(p.y0, q.y0) > h;
+
+/** The viewports the page's controls are measured in, with the safe-area insets each is tried with. */
+const PHONES: [number, number][] = [
+  [320, 568],
+  [375, 667],
+  [390, 844],
+  [430, 932],
+];
+const VIEWPORTS: { width: number; height: number; inset: number }[] = [
+  ...PHONES.flatMap(([w, h]) => [0, 34, 47].flatMap((inset) => [{ width: w, height: h, inset }, { width: h, height: w, inset }])),
+  { width: 1024, height: 600, inset: 0 },
+  { width: 1440, height: 900, inset: 0 },
+];
+
+type Zone = { x0: number; y0: number; x1: number; y1: number };
+/** The page's Paused control and startup hint, shown as they would be, in the frame's units, and the stage's shape. */
+async function zones(browser: Browser, v: { width: number; height: number; inset: number }): Promise<{ shape: string; pause: Zone; hint: Zone }> {
+  const page = await browser.newPage({ viewport: { width: v.width, height: v.height }, deviceScaleFactor: 1 });
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Emulation.setSafeAreaInsetsOverride" as never, { insets: { top: v.inset, left: v.inset, bottom: v.inset, right: v.inset } } as never);
+  await page.addInitScript((r) => ((window as any).__recap = r), sampleRecap());
+  await page.goto(`file://${dist}?nosound=1`);
+  await page.waitForFunction(() => typeof (window as any).story?.auditTextAt === "function", null, { timeout: 30000 });
+  const z = await page.evaluate(() => {
+    const s = (window as any).story;
+    const pm = document.getElementById("playmark")!;
+    pm.hidden = false;
+    pm.dataset.state = "paused";
+    const hint = document.getElementById("hint")!;
+    hint.hidden = false;
+    hint.classList.remove("gone");
+    // The frame is drawn centred in the canvas at the largest size that fits, as the page's .frame box is placed.
+    const cr = document.getElementById("frame")!.getBoundingClientRect();
+    const [FW, FH] = s.frame;
+    const map = (r: DOMRect) => ({ x0: ((r.left - cr.left) / cr.width) * FW, y0: ((r.top - cr.top) / cr.height) * FH, x1: ((r.right - cr.left) / cr.width) * FW, y1: ((r.bottom - cr.top) / cr.height) * FH });
+    return { shape: (document.getElementById("stage") as HTMLElement).dataset.shape ?? (FW > FH ? "wide" : "portrait"), pause: map(pm.getBoundingClientRect()), hint: map(hint.getBoundingClientRect()) };
+  });
+  await page.close();
+  return z;
+}
+
+const browser = await launch();
+const violations: string[] = [];
+let checkedMoments = 0;
+let checkedBoxes = 0;
+try {
+  // 1. Every frame on its own.
+  const byShape: Record<string, { name: string; moments: Moment[] }[]> = { wide: [], portrait: [] };
+  const jobs = [...cases.flatMap((c) => (["wide", "portrait"] as const).map((shape) => ({ ...c, shape })))];
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: 4 }, async () => {
+      while (next < jobs.length) {
+        const job = jobs[next++];
+        const page = await open(browser, `paused=1&nosound=1&frame=${job.shape}`, job.recap, job.shape === "wide" ? { width: 960, height: 540 } : { width: 540, height: 960 });
+        try {
+          const { frame, moments: ms } = await moments(page);
+          const [FW, FH] = frame;
+          byShape[job.shape].push({ name: job.name, moments: ms });
+          for (const m of ms) {
+            checkedMoments++;
+            checkedBoxes += m.boxes.length;
+            const where = `${job.name} ${job.shape} ${m.beat}@${m.ms}`;
+            for (const b of m.boxes) if (b.a > 0.25 && (b.x0 < MARGIN || b.x1 > FW - MARGIN || b.y0 < 0 || b.y1 > FH)) violations.push(`${where}: off the frame ${JSON.stringify(b.s)}`);
+            const seen = m.boxes.filter((b) => b.a > 0.25);
+            for (let i = 0; i < seen.length; i++)
+              for (let j = i + 1; j < seen.length; j++) if (meets(seen[i], seen[j], 4, 6)) violations.push(`${where}: ${JSON.stringify(seen[i].s)} over ${JSON.stringify(seen[j].s)}`);
+          }
+        } finally {
+          await page.close();
+        }
+      }
+    }),
+  );
+  // 2. The page's controls, as each viewport places them.
+  let zoneChecks = 0;
+  const reach: Record<string, { pause: Zone; hint: Zone }> = {};
+  const grow = (a: Zone | undefined, b: Zone): Zone => (a ? { x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1) } : b);
+  for (const v of VIEWPORTS) {
+    const z = await zones(browser, v);
+    reach[z.shape] = { pause: grow(reach[z.shape]?.pause, z.pause), hint: grow(reach[z.shape]?.hint, z.hint) };
+    const size = `${v.width}x${v.height}${v.inset ? ` inset ${v.inset}` : ""}`;
+    for (const c of byShape[z.shape] ?? [])
+      for (const m of c.moments)
+        for (const b of m.boxes) {
+          zoneChecks++;
+          if (meets(b, z.pause)) violations.push(`${size} ${c.name} ${m.beat}@${m.ms}: ${JSON.stringify(b.s)} under the Paused control`);
+          if (m.ms < HINT_UNTIL_MS && meets(b, z.hint)) violations.push(`${size} ${c.name} ${m.beat}@${m.ms}: ${JSON.stringify(b.s)} under the startup hint`);
+        }
+  }
+  const r = (z: Zone) => `x ${Math.round(z.x0)}–${Math.round(z.x1)}, y ${Math.round(z.y0)}–${Math.round(z.y1)}`;
+  for (const [shape, z] of Object.entries(reach)) console.log(`layout: on the ${shape} stage the Paused control reaches ${r(z.pause)} and the hint ${r(z.hint)}`);
+  const unique = [...new Set(violations)];
+  const shown = args.includes("--all") ? unique.length : 200;
+  for (const v of unique.slice(0, shown)) console.log(`VIOLATION ${v}`);
+  if (unique.length > shown) console.log(`… and ${unique.length - shown} more`);
+  console.log(`layout: ${cases.length} fixtures × 2 shapes, ${checkedMoments} moments, ${checkedBoxes} word boxes; ${VIEWPORTS.length} viewports, ${zoneChecks} box checks against the Paused control and hint; ${unique.length} violations`);
+  process.exitCode = unique.length ? 1 : 0;
+} finally {
+  await browser.close();
+}

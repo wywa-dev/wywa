@@ -1,8 +1,10 @@
-import { COL, FRAMES, agentHoursLine, beatIncluded, capped, lanesLegend, lanesLine, makeBuf, moonsLines, rulesVoices, sparseBoost, unlinkedLine, voicesLine, type Beat, type Buf, type Context, type Env, type Light, type Shape } from "../beats";
+import { COL, FRAMES, agentHoursLine, periodWords, beatIncluded, capped, coverOf, lanesLegend, makeBuf, rulesVoices, sparseBoost, voicesLine, type Beat, type Buf, type Context, type Env, type Light, type Shape } from "../beats";
 import * as F from "../format";
 import { C_COOL, C_DIM, C_INK, C_WARM, COOL_A, COOL_B, ROLE, WARM_A, WARM_B, hex, mix, type RGB } from "../palette";
 import * as T from "../type";
+import * as Col from "../column";
 import { clamp, clamp01, easeInOutSine, lerp, ramp, smooth } from "../util";
+import { held, paceOf, type Pace } from "../pace";
 import { blendLight, copyPoints, lightAtEnd, type PlannedBeat, type Prior } from "./plan";
 
 const TAU = Math.PI * 2;
@@ -25,6 +27,8 @@ const IGN_AT = 1750;
 const RM_IGN = 1500;
 const MORPH_MS = 1150;
 const TEXT_FADE = 300;
+/** The fleet's supporting line arrives with the label, not after the sweep: within 1.5 s of the beat's start. */
+const SUPPORT_AT = 1000;
 
 const QUIET: Light = { exposure: 1.12, bloom: 0.92 };
 /** The lanes' own flare when the moons follow: crisp, but under the scene's one peak. */
@@ -37,11 +41,21 @@ const PEAK_FALL = 1350;
 const PERSON: RGB = mix(WARM_A, COOL_B, 0.55);
 const AGENT: RGB = mix(COOL_A, COOL_B, 0.3);
 const UNCLEAR: RGB = mix(COOL_A, hex("#c9c1d6"), 0.6);
+/** Scripted runs: a mint of their own, never the person's warm nor the agents' cool. */
+const SCRIPT: RGB = mix(COOL_A, hex("#9fe0c6"), 0.7);
+/**
+ * Scripted runs' other cues, for eyes that can't tell their mint from the agents' cool: their beads and lane-end stars
+ * are smaller (`SCRIPT_BEAD`), so even a run of one bead differs, and their lanes are dashed, by bead: three lit and two faint on a
+ * lane of five beads or more, every other one faint on a shorter one. Their key's star is a short run of three small ones.
+ */
+const dashed = (x: { script: boolean }, k: number, beads: number) => !x.script || (beads >= 5 ? k % 5 < 3 : k % 2 === 0);
+const SCRIPT_BEAD = 0.6;
 const MOON: RGB = mix(COOL_A, COOL_B, 0.62);
 const JEWEL: RGB = mix(hex("#f4f8ff"), COOL_B, 0.22);
 const SPARK: RGB = mix(WARM_A, WARM_B, 0.35);
 const TICK_C: RGB = mix(COOL_A, hex("#b0aca4"), 0.55);
-const KEY_C = { you: PERSON, agents: AGENT, unclear: UNCLEAR };
+/** The lanes' colours, by whom each started: their beads and their key's stars. */
+export const KEY_C = { you: PERSON, agents: AGENT, scripts: SCRIPT, unclear: UNCLEAR };
 
 type Data = Context["d"];
 type V3 = [number, number, number];
@@ -59,14 +73,19 @@ export function readFleet(c: Context) {
   const { d, fleet: FL } = c;
   const R = d.recap;
   const S = FL.sessions;
-  const peakN = num(R.fleet?.peakParallel?.sessions) || FL.peak;
+  const recordedPeak = num(R.fleet?.peakParallel?.sessions);
+  const peakN = recordedPeak || FL.peak;
   const byAgent = S.filter((x) => x.agent).length;
   const byUnknown = S.filter((x) => x.unknown).length;
+  const byScript = S.filter((x) => x.script).length;
   const day = R.fleet?.peakDay;
   const dayTotal = Number.isInteger(day?.total) && day!.total >= S.length ? day!.total : null;
   const isCapped = capped(S.length, dayTotal);
-  const legend = lanesLegend({ you: S.length - byAgent - byUnknown, agents: byAgent, unclear: byUnknown }, dayTotal, day?.startedByPerson, day?.startedByAgents);
-  const sideBySide = peakN >= 2 ? agentHoursLine(num(R.agentWork?.minutesSummed), num(R.agentWork?.minutes)) : null;
+  const keyed = lanesLegend({ you: S.length - byAgent - byScript - byUnknown, agents: byAgent, scripts: byScript, unclear: byUnknown });
+  /** A key with one entry says nothing the label doesn't: it is left out, swatch and all. */
+  const legend = keyed.length >= 2 ? keyed : [];
+  const period = periodWords(R.period);
+  const sideBySide = peakN >= 2 ? agentHoursLine(num(R.agentWork?.minutesSummed), num(R.agentWork?.minutes), period) : null;
   const voicesHost: "lanes" | "moons" | null = d.coverage.none ? null : beatIncluded("moons", c) ? "moons" : "lanes";
   const many = peakN >= 2 && FL.peak >= 2;
   // The front stops at the busiest minute; with no overlap it crosses the whole day instead.
@@ -77,19 +96,148 @@ export function readFleet(c: Context) {
   const pc = F.validClock(peakAt);
   const peakClock = pc ? F.hhmm(pc.h, pc.m) : clockText(FL.peakMin);
   const when = F.validDate(peakAt) ? (pc ? `${F.longDate(peakAt)}, ${F.hhmm(pc.h, pc.m)}` : F.longDate(peakAt)) : null;
+  /** The peak day, named by its date: the day of the most agents at once, which need not be the day of the most prompts. */
+  const date = F.validDate(peakAt) ? F.longDate(peakAt) : F.validDate(day?.date) ? F.longDate(day!.date) : null;
   const dayChain = FL.chain.length;
   const deepestYear = num(R.fleet?.deepestDelegation);
   const maxDepth = S.reduce((m, x) => Math.max(m, x.depth), 1);
   return {
-    S, FL, peakN, many, anchor, active, topLane, byAgent, byUnknown, dayTotal, isCapped, legend, sideBySide, voicesHost,
-    peakClock, when, dayChain, deepestYear, maxDepth,
+    S, FL, peakN, many, anchor, active, topLane, byAgent, byScript, byUnknown, dayTotal, period, isCapped, legend, sideBySide, voicesHost,
+    peakClock, when, date, dayChain, deepestYear, maxDepth, recordedPeak,
+    peakDaySessions: day?.sessions?.length ?? 0,
+    minuteHours: num(R.agentWork?.minutes) < 60,
+    recordedPeakDate: F.validDate(peakAt),
     subagents: num(R.totals?.subagentSessions),
-    unlinked: FL.moons === 0 ? unlinkedLine(byAgent, S.length, isCapped) : null,
     voices: R.voices,
-    coverage: d.coverage.partial && !d.coverage.none ? d.coverage.label : "",
+    dayAgents: count(day?.startedByAgents),
+    dayPerson: count(day?.startedByPerson),
+    /** The day's scripted runs and the starts the engine could not tell, where it records them (all optional). */
+    dayScript: count((day as { startedByScript?: unknown } | undefined)?.startedByScript),
+    dayUnknown: count((day as { startedByUnknown?: unknown } | undefined)?.startedByUnknown),
+    /** How many of the peak's agents were scripted runs, where the engine records it: the lanes' label says so. */
+    scriptedAtPeak: count((R.fleet?.peakParallel as { scripted?: unknown } | undefined)?.scripted),
+    /** The year's scripted sessions, where the engine records them: said in Read as text. */
+    scriptedYear: count((R.totals as { scriptedSessions?: unknown } | undefined)?.scriptedSessions),
+    coverage: coverOf(d.coverage),
   };
 }
 type Facts = ReturnType<typeof readFleet>;
+
+const count = (v: unknown): number | null => (Number.isInteger(v) && (v as number) >= 0 ? (v as number) : null);
+
+/** The lanes' label: how many at once, on the peak day, and how many of those were scripted when the engine says so. */
+export function lanesLabel(f: Facts): string {
+  if (!f.many) return f.date ? `Your agents never overlapped on ${f.date}.` : "Your agents never overlapped.";
+  const on = f.date ? `agents working at once, on ${f.date}` : "agents working at once";
+  const scripted = f.scriptedAtPeak !== null && f.scriptedAtPeak > 0 && f.scriptedAtPeak <= f.peakN ? f.scriptedAtPeak : 0;
+  // Every one of them scripted is said in words, so the hero's number is not said twice.
+  return scripted ? `${on}, ${scripted === f.peakN ? "all" : F.int(scripted)} of them scripted.` : `${on}.`;
+}
+
+/**
+ * The moons' hero: the day's sessions agents started, the engine's whole-day count past the cap. Without that count
+ * past the cap it is the sessions shown, and its label says so: a count of the drawn sessions is never the day's.
+ */
+export const moonsCount = (f: Facts) => (f.isCapped && f.dayAgents !== null ? f.dayAgents : f.byAgent);
+const drawnOnly = (f: Facts) => f.isCapped && f.dayAgents === null;
+export const moonsLabel = (n: number, shown: number | null = null) =>
+  shown !== null
+    ? `of the ${F.int(shown)} sessions shown ${n === 1 ? "was" : "were"} started by other agents.`
+    : n === 1
+      ? "session that day was started by another agent."
+      : "sessions that day were started by other agents.";
+
+/** The fleet's frames as words, for the hold: hero, label and support of the lanes and the moons. */
+export function fleetWords(f: Facts, moons: boolean): { lanes: (string | null)[]; moons: (string | null)[] } {
+  const voices = voicesText(f, null);
+  const n = moonsCount(f);
+  return {
+    lanes: [f.many ? F.int(f.peakN) : "One at a time.", lanesLabel(f), f.voicesHost === "lanes" ? voices : null],
+    moons: moons ? [F.int(n), moonsLabel(n, drawnOnly(f) ? f.S.length : null), voices ?? chainWords(f)[0]] : [],
+  };
+}
+
+/** The last line of each beat to land: the chord's time at the peak (or the day's key), and on the moons the chain's last word. */
+function fleetSettle(f: Facts) {
+  return { lanes: f.many ? SWEEP_AT + SWEEP_MS + 280 : 1800, moons: Math.max(1500, chainTiming(f).end(false) + 480) };
+}
+
+/** How long the lanes and the moons play (`pace.ts`). */
+export function fleetPace(f: Facts, moons: boolean): { lanes: Pace; moons: Pace | null } {
+  const w = fleetWords(f, moons);
+  const at = fleetSettle(f);
+  // Read from when the label and support are in: the label waits for a second agent at once, never before 650 ms.
+  const lanesRead = Math.max(SUPPORT_AT + 500, f.many ? twoAt(f, false) + 380 : 1100);
+  const moonsRead = voicesText(f, null) ? SUPPORT_AT + 500 : at.moons;
+  return { lanes: paceOf(LANES_MS, at.lanes, w.lanes, TEXT_FADE, lanesRead), moons: moons ? paceOf(MOONS_MS, at.moons, w.moons, TEXT_FADE, moonsRead) : null };
+}
+
+/**
+ * What left the fleet's frames for Read as text: who started the day's sessions, the ones with no parent on record, the
+ * deepest chain when Two voices took its place, and the year's totals, said as the year's.
+ */
+function fleetMore(f: Facts, beat: "lanes" | "moons", last: boolean, stateFacts: Env["stateFacts"]): string[] {
+  const out: string[] = [];
+  if (beat === "lanes") {
+    out.push(...whoStarted(f, stateFacts));
+    if (!last) return out;
+  } else {
+    const other = f.byAgent - f.FL.moons;
+    // Every number in one sentence on one footing: past the cap, the sessions shown, and said to be.
+    if (other > 0 && f.FL.moons > 0)
+      out.push(
+        f.isCapped
+          ? `Of the ${F.int(f.S.length)} sessions shown, agents started ${F.int(f.byAgent)}: ${F.int(f.FL.moons)} circle the agent that started them, and for the other ${F.int(other)} the records don't say which agent did, or it isn't shown.`
+          : `${F.int(f.FL.moons)} of them circle the agent that started them. For the other ${F.int(other)}, the records don't say which agent did.`,
+      );
+    const [main, lit] = chainWords(f);
+    if (f.voicesHost === "moons" && voicesText(f, null)) out.push(main);
+    if (lit) out.push(lit);
+  }
+  if (beat === "lanes" && f.FL.moons === 0 && f.byAgent > 0) out.push(f.isCapped ? "The records don't say which agents started the ones drawn here, or those agents aren't drawn." : "The records don't say which agents started them.");
+  if (f.sideBySide) {
+    if (f.minuteHours) stateFacts?.("agentWork.minutesWorked");
+    else stateFacts?.("agentWork.hoursSummed", "agentWork.hoursWorked");
+    out.push(f.sideBySide);
+  }
+  if (f.subagents > 0) {
+    stateFacts?.("totals.subagentSessions");
+    out.push(`${F.int(f.subagents)} ${F.plural(f.subagents, "subagent", "subagents")} ${f.period.tail}.`);
+  }
+  if (f.scriptedYear) out.push(`${F.int(f.scriptedYear)} ${F.plural(f.scriptedYear, "session", "sessions")} ${f.period.tail} ${f.scriptedYear === 1 ? "was a scripted run" : "were scripted runs"}.`);
+  return out;
+}
+
+/** Who started the day's sessions, in words, from counts on one footing: those drawn, or past the cap the engine's whole day. */
+function whoStarted(f: Facts, stateFacts: Env["stateFacts"]): string[] {
+  /** One sentence on one basis: the day's sessions, the sessions shown, or the sessions that day when none is past the cap. */
+  type Basis = "day" | "shown" | "that day";
+  const said = (basis: Basis, total: number, you: number, agents: number, scripts: number, unsure: number) => {
+    if (basis !== "day" && total > 0 && total === f.peakDaySessions) stateFacts?.("fleet.peakDaySessions");
+    const parts = [you > 0 ? `you started ${F.int(you)}` : "", agents > 0 ? `agents started ${F.int(agents)}` : "", scripts > 0 ? `scripts started ${F.int(scripts)}` : ""].filter(Boolean);
+    if (!parts.length) {
+      if (!(unsure > 0)) return [];
+      // Every start unclear: said once, with its basis, the count never twice.
+      const all = basis === "day" ? `For all ${F.int(total)} of the day's sessions` : basis === "shown" ? `For all ${F.int(total)} sessions shown` : `For ${total === 1 ? "the 1 session" : `all ${F.int(total)} sessions`} that day`;
+      return [`${all}, the records don't say who started ${total === 1 ? "it" : "them"}.`];
+    }
+    const of = basis === "day" ? `the day's ${F.int(total)} sessions` : basis === "shown" ? `the ${F.int(total)} sessions shown` : `the ${F.int(total)} ${F.plural(total, "session", "sessions")} that day`;
+    const list = parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : parts[0];
+    return [`Of ${of}, ${list}.${unsure > 0 ? ` For ${F.int(unsure)}, the records don't say who did.` : ""}`];
+  };
+  const n = f.S.length;
+  const drawnYou = n - f.byAgent - f.byScript - f.byUnknown;
+  if (!f.isCapped) return said("that day", n, drawnYou, f.byAgent, f.byScript, f.byUnknown);
+  const total = f.dayTotal;
+  // Past the cap with no whole-day count, the sessions shown, said to be.
+  if (total === null || f.dayAgents === null || f.dayAgents > total) return said("shown", n, drawnYou, f.byAgent, f.byScript, f.byUnknown);
+  const scripts = f.dayScript ?? 0;
+  if (f.dayUnknown !== null && f.dayPerson !== null && f.dayPerson + f.dayAgents + scripts + f.dayUnknown === total) return said("day", total, f.dayPerson, f.dayAgents, scripts, f.dayUnknown);
+  // The engine's older day counts: the person's count takes in every start it could not tell.
+  if (f.dayPerson !== null && f.dayPerson + f.dayAgents + scripts === total && f.dayPerson > 0)
+    return [`Of the day's ${F.int(total)} sessions, agents started ${F.int(f.dayAgents)}${scripts > 0 ? ` and scripts started ${F.int(scripts)}` : ""}; you started the other ${F.int(f.dayPerson)}, or the records don't say who did.`];
+  return [`Agents started ${F.int(f.dayAgents)} of the day's ${F.int(total)} sessions.${scripts > 0 && scripts + f.dayAgents <= total ? ` Scripts started ${F.int(scripts)}.` : ""}`];
+}
 
 /** The deepest chain, honestly: the year's when that day's lit chain is shorter. */
 function chainWords(f: Facts): [string, string | null] {
@@ -100,9 +248,12 @@ function chainWords(f: Facts): [string, string | null] {
   return [`Deepest chain: ${F.lowerWord(lit)} agents deep.`, null];
 }
 
-function voicesText(f: Facts, sampled: Env["voices"]): string | null {
+function voicesText(f: Facts, sampled: Env["voices"], stateFacts?: Env["stateFacts"]): string | null {
   const range = sampled ? [sampled.lowPct, sampled.highPct] : rulesVoices(f.voices);
-  return range ? voicesLine(range[0], range[1]) : null;
+  if (!range) return null;
+  const line = voicesLine(range[0], range[1]);
+  if (line && !sampled && range[1] - range[0] >= 3) stateFacts?.("voices.agentShareLowPct", "voices.agentShareHighPct");
+  return line;
 }
 
 // ───────────────────────── the camera
@@ -375,9 +526,11 @@ export function fleet(c: Context, shape: Shape, prior: Prior) {
   const layout = keyLayout(f, shape);
   const peakT = (rm: boolean) => (rm ? RM_PEAK : SWEEP_AT + SWEEP_MS);
   const chainT = chainTiming(f);
+  const pace = fleetPace(f, !!moons);
 
   const lanesBeat: Beat = {
     textFadeMs: TEXT_FADE,
+    more: ({ stateFacts }) => fleetMore(f, "lanes", !moons, stateFacts),
     fill: (t, out, rm) => stars.lanes(out, Math.min(t, LANES_MS), rm, layout, !!moons),
     light(t, rm) {
       if (t < 700) return blendLight(lightAtEnd(origin, rm), QUIET, ramp(t, 0, 700, smooth));
@@ -392,10 +545,11 @@ export function fleet(c: Context, shape: Shape, prior: Prior) {
       lanesColumn(env, shape, f, layout, t, fade);
     },
   };
-  const plan: PlannedBeat[] = [{ id: "lanes", scene: "fleet", ms: LANES_MS, beat: lanesBeat }];
+  const plan: PlannedBeat[] = [{ id: "lanes", scene: "fleet", ms: pace.lanes.ms, beat: held(lanesBeat, pace.lanes), pace: pace.lanes }];
   if (moons) {
     const moonsBeat: Beat = {
       textFadeMs: TEXT_FADE,
+      more: ({ stateFacts }) => fleetMore(f, "moons", true, stateFacts),
       fill: (t, out, rm) => stars.moons(out, Math.min(t, MOONS_MS), rm, layout),
       light(t, rm) {
         const at = chainT.end(rm) + 90;
@@ -408,7 +562,7 @@ export function fleet(c: Context, shape: Shape, prior: Prior) {
         moonsColumn(env, shape, f, t, fade, chainT);
       },
     };
-    plan.push({ id: "moons", scene: "fleet", ms: MOONS_MS, beat: moonsBeat });
+    plan.push({ id: "moons", scene: "fleet", ms: pace.moons!.ms, beat: held(moonsBeat, pace.moons!), pace: pace.moons! });
   }
   return {
     plan, facts: f,
@@ -469,11 +623,11 @@ function keyLayout(f: Facts, shape: Shape): () => KeyLayout {
   return () => {
     if (cached) return cached;
     const wide = shape === "wide";
-    const [, FH] = FRAMES[shape];
-    const widths = f.legend.map((p) => measure(p.s, 28) + 30);
+    // The scripts entry's dash of three stars takes 12 more than one star does.
+    const widths = f.legend.map((p) => measure(p.s, 28) + 30 + (p.key === "scripts" ? 24 : 0));
     // Entries run left to right and wrap to another row wherever the next would leave the column (on the wide stage) or
     // the frame; each row is centred on the portrait stage.
-    const room = wide ? COL.w : 1080 - 2 * 60;
+    const room = wide ? Col.GEO.wide.width : 1080 - 2 * 90;
     const rows: number[][] = [];
     widths.forEach((w, q) => {
       const row = rows[rows.length - 1];
@@ -482,26 +636,28 @@ function keyLayout(f: Facts, shape: Shape): () => KeyLayout {
       else if (row) row.push(q);
       else rows.push([q]);
     });
-    const top = wide ? 776 : 1612;
+    // The key sits above the note at the foot, however many lines the note's coverage and cap take.
+    const top = Math.min(wide ? 850 : 1612, Col.noteTop(shape, f.coverage, 0, capLine(f)) - 34 - (rows.length - 1) * 44);
     const xs: number[] = [];
     const ys: number[] = [];
     const stars: [number, number][] = [];
     rows.forEach((row, r) => {
       const y = top + r * 44;
-      let x = wide ? COL.x : 540 - (row.reduce((a, k) => a + widths[k], 0) + (row.length - 1) * 36) / 2;
+      let x = Col.GEO[shape].cx - (row.reduce((a, k) => a + widths[k], 0) + (row.length - 1) * 36) / 2;
       for (const k of row) {
         xs[k] = x;
         ys[k] = y;
-        stars[k] = [x + 8, y - 9];
+        // The scripts entry's star is the first of a run of three, its dash; the other two come after the coverage's.
+        stars[k] = f.legend[k].key === "scripts" ? [x + 4, y - 9] : [x + 8, y - 9];
         x += widths[k] + 36;
       }
     });
     const ly = top + Math.max(0, rows.length - 1) * 44;
     while (stars.length < 3) stars.push([-100, -100]);
-    if (f.coverage) {
-      if (wide) stars.push([COL.x + 6, FH - 54]);
-      else stars.push([540 - measure(f.coverage, 30) / 2 - 11, 1846]);
-    } else stars.push([-100, -100]);
+    stars.push(Col.noteDot(shape, f.coverage, capLine(f)));
+    const scripts = f.legend.findIndex((p) => p.key === "scripts");
+    if (scripts >= 0) stars.push([xs[scripts] + 16, ys[scripts] - 9], [xs[scripts] + 28, ys[scripts] - 9]);
+    else stars.push([-100, -100], [-100, -100]);
     cached = { stars, ly, xs, ys };
     return cached;
   };
@@ -564,7 +720,8 @@ function cast(d: Data, f: Facts, shape: Shape, lanes: Lanes, moons: Moons | null
     lr[i] = L_RAY; mr[i] = M_RAY; lj[i] = mj[i] = k;
     rays.push(i);
   }
-  for (let k = 0; k < 4; k++) {
+  // The key's stars: one for each entry and the coverage's; with scripted runs drawn, two more make their dash.
+  for (let k = 0; k < (f.byScript > 0 ? 6 : 4); k++) {
     const i = grab("dust", "warm");
     if (i < 0) break;
     lr[i] = L_KEY; lj[i] = k;
@@ -642,13 +799,17 @@ function cast(d: Data, f: Facts, shape: Shape, lanes: Lanes, moons: Moons | null
   const total = S.reduce((a, x) => a + (x.e - x.s), 0);
   const step = Math.max(span / 210, total / Math.max(1, budget));
   const beads: number[] = [];
+  /** Each bead's place along its session's run, and how many its session has: the scripted lanes' dashes count them. */
+  const beadAt = new Int32Array(n);
+  const beadsOf = new Int32Array(S.length);
   S.forEach((x, j) => {
     const count = Math.max(1, Math.round((x.e - x.s) / step));
+    beadsOf[j] = count;
     for (let k = 0; k < count; k++) {
       const i = grab("cool", "dust", "warm");
       if (i < 0) return;
       const m = x.s + ((k + 0.5) / count) * (x.e - x.s);
-      lr[i] = L_BEAD; lj[i] = j; lm[i] = m;
+      lr[i] = L_BEAD; lj[i] = j; lm[i] = m; beadAt[i] = k;
       W.set(lanes.pos(FL.lanes[j], m), i * 3);
       delay[i] = 60 + 460 * clamp01((m - FL.spanA) / span) + 140 * d.r1[i];
       beads.push(i);
@@ -691,7 +852,7 @@ function cast(d: Data, f: Facts, shape: Shape, lanes: Lanes, moons: Moons | null
   let reduced: boolean | undefined;
   const lanesEnd = makeBuf(n);
   let lanesReduced: boolean | undefined;
-  const colorOf = (j: number): RGB => (S[j].agent ? AGENT : S[j].unknown ? UNCLEAR : PERSON);
+  const colorOf = (j: number): RGB => (S[j].agent ? AGENT : S[j].script ? SCRIPT : S[j].unknown ? UNCLEAR : PERSON);
   const set = (out: Buf, i: number, x: number, y: number, s: number, a: number, c: RGB) => {
     out.x[i] = x; out.y[i] = y; out.s[i] = s; out.a[i] = a;
     out.r[i] = c[0]; out.g[i] = c[1]; out.b[i] = c[2];
@@ -771,8 +932,9 @@ function cast(d: Data, f: Facts, shape: Shape, lanes: Lanes, moons: Moons | null
         case L_KEY: {
           const [x, y] = keys.stars[lj[i]];
           const on = x > -50 ? (lj[i] === 3 ? keyIn * ramp(t, 900, rm ? 0 : 400, smooth) : keyAlpha) : 0;
-          const c = lj[i] === 3 ? COOL_B : KEY_C[f.legend[lj[i]]?.key ?? "you"];
-          set(out, i, x, y, 26 * k1, 2.4 * on * a1, c);
+          const c = lj[i] === 3 ? COOL_B : lj[i] > 3 ? SCRIPT : KEY_C[f.legend[lj[i]]?.key ?? "you"];
+          const dash = lj[i] > 3 || f.legend[lj[i]]?.key === "scripts";
+          set(out, i, x, y, (dash ? 15 : 26) * k1, (dash ? 2.0 : 2.4) * on * a1, c);
           break;
         }
         case L_TICK: {
@@ -792,7 +954,9 @@ function cast(d: Data, f: Facts, shape: Shape, lanes: Lanes, moons: Moons | null
           } else if (m > f.anchor && f.many) a = ghost + develop * (0.55 + 0.15 * d.r2[i]);
           else a = ghost;
           const first = m - x.s < (x.e - x.s) / Math.max(1, Math.round((x.e - x.s) / 6)) ? 1 : 0;
-          const sz = (5.2 + 1.4 * d.r3[i] * d.r3[i] + first * 1.6) * fineBead;
+          const sz = (5.2 + 1.4 * d.r3[i] * d.r3[i] + first * 1.6) * fineBead * (x.script ? SCRIPT_BEAD : 1);
+          // A scripted lane's gaps keep a trace of light, so the lane still reads as one stream.
+          if (!dashed(x, beadAt[i], beadsOf[j])) a *= 0.14;
           set(out, i, px, py, sz * Math.max(0.65, s) * k1, a * lit(z) * (rm ? 1 : 0.92 + 0.08 * Math.cos(sway + d.r3[i] * 30)) * a1, colorOf(j));
           break;
         }
@@ -821,7 +985,7 @@ function cast(d: Data, f: Facts, shape: Shape, lanes: Lanes, moons: Moons | null
             sz = 8 + (f.many ? 0 : 7 * flash);
           }
           const [px, py, s, z] = P(lanes.x(m), lanes.y(l), 0);
-          set(out, i, px, py, sz * (now < x.s || now >= x.e ? fineBead : 1) * Math.max(0.7, s) * k1, a * lit(z) * a1, c);
+          set(out, i, px, py, sz * (now < x.s || now >= x.e ? fineBead : 1) * (x.script ? SCRIPT_BEAD : 1) * Math.max(0.7, s) * k1, a * lit(z) * a1, c);
           break;
         }
         case L_GLINT: {
@@ -1051,127 +1215,52 @@ function moonsLabels(ctx: CanvasRenderingContext2D, shape: Shape, moons: Moons, 
   });
 }
 
-/** One sentence in the column: on the wide stage left-aligned on up to two lines; centred and on one line in portrait. Its height, drawn or not. */
-function sentence(ctx: CanvasRenderingContext2D, shape: Shape, str: string | null, y: number, size: number, alpha: number, color = C_INK, lines = 2, weight = 400): number {
-  if (!str) return 0;
-  if (shape === "wide") {
-    const big = Math.round(size * COL.k);
-    const w = T.fitWrap(ctx, str, big, Math.max(22, Math.round(big * 0.78)), weight, COL.w, lines);
-    if (alpha > 0.003) w.lines.forEach((l, k) => T.text(ctx, l, COL.x, y + k * w.size * 1.25, { size: w.size, weight, alpha, color, rise: 8, align: "left" }));
-    return w.lines.length * w.size * 1.25;
-  }
-  const w = T.fitWrap(ctx, str, size, Math.max(22, Math.round(size * 0.72)), weight, 980, lines);
-  if (alpha > 0.003) w.lines.forEach((l, k) => T.text(ctx, l, 540, y + k * w.size * 1.25, { size: w.size, weight, alpha, color, rise: 8 }));
-  return w.lines.length * w.size * 1.25;
+function heroNumber(ctx: CanvasRenderingContext2D, shape: Shape, str: string, final: string, alpha: number) {
+  Col.hero(ctx, shape, str, final, shape === "wide" ? 246 : 220, C_COOL, alpha, heroY(shape));
 }
+const heroY = (shape: Shape) => (shape === "wide" ? Col.GEO.wide.heroBase : 400);
 
-/** The smarter mode's note: warm, at most two lines on the wide stage and one in portrait, never under 24 px. Its height, drawn or not. */
-function agentNote(ctx: CanvasRenderingContext2D, shape: Shape, note: string | null | undefined, y: number, alpha: number, lines = shape === "wide" ? 2 : 1): number {
-  if (!note) return 0;
-  const wide = shape === "wide";
-  const f = T.fitWrap(ctx, note, wide ? 30 : 28, 24, 400, wide ? COL.w : 920, lines);
-  if (alpha > 0.003) f.lines.forEach((l, k) => T.text(ctx, l, wide ? COL.x : 540, y + k * f.size * 1.28, { size: f.size, weight: 400, alpha: alpha * 0.82, color: C_WARM, rise: 6, align: wide ? "left" : "center" }));
-  return f.lines.length * f.size * 1.28;
-}
-
-function heroNumber(ctx: CanvasRenderingContext2D, shape: Shape, str: string, final: string, y: number, alpha: number) {
-  const wide = shape === "wide";
-  const size = wide ? Math.round(220 * COL.k) : 220;
-  const maxW = wide ? COL.w : 960;
-  const s = Math.max(96, Math.min(size, Math.floor((size * maxW) / Math.max(1, T.numberWidth(ctx, final, size, 280)))));
-  T.number(ctx, str, wide ? COL.x : 540, y, { size: s, weight: 280, alpha, color: C_COOL, align: wide ? "left" : "center", rise: 10 });
-}
-
-/** Where the coverage label's top sits, for the lines above it to end clear of; the frame's foot when there is none. */
-function columnFloor(shape: Shape, f: Facts) {
-  const [, FH] = FRAMES[shape];
-  return f.coverage ? (shape === "wide" ? FH - 44 : 1856) - 40 : FH - 40;
-}
-
-function coverage(ctx: CanvasRenderingContext2D, shape: Shape, f: Facts, alpha: number) {
-  if (!f.coverage || alpha <= 0.003) return;
-  const style = { size: 30, weight: 400, alpha: alpha * 0.78, color: C_DIM };
-  if (shape === "wide") T.text(ctx, f.coverage, COL.x + 22, FRAMES.wide[1] - 44, { ...style, align: "left" });
-  else T.text(ctx, f.coverage, 540 + 9, 1856, style);
+function capLine(f: Facts) {
+  if (!f.isCapped) return null;
+  return f.dayTotal !== null ? `${F.int(f.S.length)} of the day's ${F.int(f.dayTotal)} sessions shown.` : `${F.int(f.S.length)} of the day's sessions shown.`;
 }
 
 function lanesColumn(env: Env, shape: Shape, f: Facts, layout: () => KeyLayout, t: number, fade: number) {
-  const { ctx, rm, note } = env;
-  const wide = shape === "wide";
+  const { ctx, rm } = env;
   const at = (start: number, ms = 450) => fade * ramp(t, start, rm ? 0 : ms, smooth);
   const pk = rm ? RM_PEAK : SWEEP_AT + SWEEP_MS;
+  let last: number;
   if (f.many) {
     const now = front(f, t, rm);
     const k = clamp(Math.floor(now - f.FL.spanA), 0, f.FL.runningMax.length - 1);
     const done = t >= pk;
     const shown = done ? f.peakN : Math.min(f.peakN, f.FL.runningMax[k]);
-    heroNumber(ctx, shape, F.int(shown), F.int(f.peakN), 400, at(300, 400));
+    if (f.recordedPeak && done) env.stateFacts?.("fleet.peakParallel");
+    heroNumber(ctx, shape, F.int(shown), F.int(f.peakN), at(300, 400));
     // "agents working at once" waits until there are two, so it never reads "1 agents".
-    sentence(ctx, shape, "agents working at once.", wide ? 492 : 482, 44, fade * ramp(t, Math.max(650, twoAt(f, rm)), rm ? 0 : 380, smooth));
+    last = Col.label(ctx, shape, lanesLabel(f), Col.labelY(shape, heroY(shape)), fade * ramp(t, Math.max(650, twoAt(f, rm)), rm ? 0 : 380, smooth));
   } else {
-    sentence(ctx, shape, "One at a time.", wide ? 380 : 396, 100, at(300, 400), C_COOL, 1, 300);
-    sentence(ctx, shape, "Your agents never overlapped.", wide ? 470 : 482, 40, at(650));
+    if (f.recordedPeak === 1) env.stateFacts?.("fleet.peakParallel");
+    Col.heroText(ctx, shape, "One at a time.", 100, 64, 300, C_COOL, at(300, 400), heroY(shape) - 40);
+    last = Col.label(ctx, shape, lanesLabel(f), Col.labelY(shape, heroY(shape)) - 40, at(650));
   }
-  let y = wide ? 572 : 540;
-  if (f.when) y += sentence(ctx, shape, f.when, y, 30, at(1000) * 0.72, C_DIM, 1) + (wide ? 8 : 6);
-  if (f.sideBySide) y += sentence(ctx, shape, f.sideBySide, y, 32, at(f.many ? pk + 250 : 1600) * 0.92, C_COOL);
+  if (f.recordedPeakDate) env.stateFacts?.("fleet.peakParallelDate");
+  if (f.voicesHost === "lanes") Col.support(ctx, shape, voicesText(f, env.voices, env.stateFacts), last, at(SUPPORT_AT, 500));
   const keys = layout();
-  if (f.unlinked) y += sentence(ctx, shape, f.unlinked, y + (wide ? 8 : 6), 28, at(1300, 500) * 0.72, C_DIM, wide ? 2 : 1) + (wide ? 8 : 6);
-  const noteA = at(f.many ? pk + 900 : 2200, 500);
-  // On the wide stage the note sits under the column's lines, above the legend, whose stars are set before any frame;
-  // where the unlinked line leaves it no room there, it takes the free band above the hero.
-  if (wide) agentNote(ctx, shape, note, f.unlinked && y + 4 + agentNote(ctx, shape, note, 0, 0) > keys.ys[0] - 44 ? 128 : y + 4, noteA);
-  // The legend: who started the sessions drawn, a star for each.
   const ka = at(1300, 500);
-  f.legend.forEach((p, q) => T.text(ctx, p.s, keys.xs[q] + 26, keys.ys[q], { size: 28, weight: 400, align: "left", alpha: ka * 0.78 }));
-  let below = keys.ly + (wide ? 58 : 56);
-  below += sentence(ctx, shape, lanesLine(f.S.length, f.dayTotal), below, 28, at(1500, 500) * 0.62, C_DIM, wide ? 2 : 1) + (wide ? 10 : 8);
-  if (f.voicesHost === "lanes") below += sentence(ctx, shape, voicesText(f, env.voices), below, wide ? 30 : 32, at(f.many ? pk + 650 : 2000, 500) * 0.9, C_COOL, 2);
-  if (!wide) agentNote(ctx, shape, note, Math.min(below + 4, columnFloor(shape, f)), noteA);
-  coverage(ctx, shape, f, at(900, 400));
+  f.legend.forEach((p, q) => T.text(ctx, p.s, keys.xs[q] + (p.key === "scripts" ? 50 : 26), keys.ys[q], { size: 28, weight: 400, align: "left", alpha: ka * 0.78 }));
+  Col.note(ctx, shape, f.coverage, capLine(f), at(900, 400));
 }
 
 function moonsColumn(env: Env, shape: Shape, f: Facts, t: number, fade: number, chain: ChainTiming) {
-  const { ctx, rm, note } = env;
-  const wide = shape === "wide";
+  const { ctx, rm } = env;
   const at = (start: number, ms = 450) => fade * ramp(t, start, rm ? 0 : ms, smooth);
-  const moons = f.FL.moons;
-  const count = rm ? moons : Math.round(moons * smooth(clamp01((t - 300) / 1000)));
-  heroNumber(ctx, shape, F.int(count), F.int(moons), 400, at(250, 400));
-  const [first, second, rest] = moonsLines(f.FL.moons, f.byAgent, f.S.length, f.isCapped);
-  let y = wide ? 492 : 482;
-  y += sentence(ctx, shape, first, y, 38, at(600)) + (wide ? 2 : 0);
-  y += sentence(ctx, shape, second, y, 34, at(850) * 0.85, C_COOL, 1) + (wide ? 6 : 4);
-  if (rest) y += sentence(ctx, shape, rest, y, 28, at(1150) * 0.7, C_DIM, wide ? 2 : 1);
-  const [main, lit] = chainWords(f);
-  const climax = chain.end(rm);
-  const voices = f.voicesHost === "moons" ? voicesText(f, env.voices) : null;
-  const subagents = f.subagents > 0 ? `${F.int(f.subagents)} ${F.plural(f.subagents, "subagent", "subagents")} in all.` : null;
-  /** The chain's lines, Two voices and the note, from `low` down; each returns its height, so a pass at alpha 0 measures them. */
-  const lower = (low: number, draw: number, noteLines?: number) => {
-    let y2 = low;
-    y2 += sentence(ctx, shape, main, y2, 36, draw * at(climax + 60, 420)) + (wide ? 4 : 2);
-    if (lit) y2 += sentence(ctx, shape, lit, y2, 28, draw * at(climax + 260, 420) * 0.7, C_DIM, 1) + 2;
-    if (subagents) y2 += sentence(ctx, shape, subagents, y2, 28, draw * at(climax + 300, 420) * 0.66, C_DIM, 1);
-    y2 += wide ? 26 : 22;
-    if (voices) y2 += sentence(ctx, shape, voices, y2, wide ? 30 : 32, draw * at(1500, 500) * 0.9, C_COOL, 2) + 4;
-    if (noteLines) y2 += agentNote(ctx, shape, note, y2, draw * at(2600, 500), noteLines);
-    return y2;
-  };
-  // The note ends the column. Where the column would then run into the coverage label, the chain's lines rise toward
-  // the words above them, and on the wide stage the note keeps to one line before they do. A column too full even for
-  // that leaves the note the free band above the hero.
-  const floor = columnFloor(shape, f);
-  const top = wide ? y + 46 : 1530;
-  let low = wide ? Math.max(top, 712) : 1586;
-  let noteLines = note ? (wide ? 2 : 1) : 0;
-  if (wide && noteLines === 2 && lower(low, 0, 2) > floor && lower(top, 0, 2) > floor) noteLines = 1;
-  const above = noteLines > 0 && lower(top, 0, noteLines) > floor;
-  if (above) {
-    agentNote(ctx, shape, note, wide ? 128 : 170, at(2600, 500));
-    noteLines = 0;
-  }
-  low = Math.max(top, Math.min(low, low - (lower(low, 0, noteLines) - floor)));
-  lower(low, 1, noteLines);
-  coverage(ctx, shape, f, at(300, 400));
+  const started = moonsCount(f);
+  const count = rm ? started : Math.round(started * smooth(clamp01((t - 300) / 1000)));
+  heroNumber(ctx, shape, F.int(count), F.int(started), at(250, 400));
+  const last = Col.label(ctx, shape, moonsLabel(started, drawnOnly(f) ? f.S.length : null), Col.labelY(shape, heroY(shape)), at(600));
+  const voices = f.voicesHost === "moons" ? voicesText(f, env.voices, env.stateFacts) : null;
+  // Without Two voices, the deepest chain is the support, and lands with the chain it names.
+  Col.support(ctx, shape, voices ?? chainWords(f)[0], last, voices ? at(SUPPORT_AT, 500) : at(chain.end(rm) + 60, 420));
+  Col.note(ctx, shape, f.coverage, capLine(f), at(300, 400));
 }

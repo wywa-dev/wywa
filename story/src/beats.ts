@@ -40,14 +40,14 @@ export interface Env {
   ctx: CanvasRenderingContext2D;
   hide: boolean;
   rm: boolean;
-  /** The smarter mode's note on this beat's scene, given only to the scene's last beat; null for the rules' lines alone. */
-  note?: string | null;
   /** The agent's tagline, in place of the archetype's, on the name beat. */
   tagline?: string | null;
   /** The smarter mode's sampled range for the fleet's Two voices line, in place of the rules' range. */
   voices?: SampledVoices | null;
   /** The smarter mode's sampled correction range, for Trust. */
   corrections?: SampledCorrections | null;
+  /** The fact-pack keys stated by this line, collected for the settled narration. */
+  stateFacts?: (...keys: string[]) => void;
 }
 
 export interface Light {
@@ -57,12 +57,26 @@ export interface Light {
 
 export interface Beat {
   textFadeMs?: number;
+  /**
+   * What this beat knows that its frame no longer says: the lines that left the frame for Read as text (docs/SPEC.md,
+   * The story), said there after the beat's own words. Personal text goes when `hide` is on.
+   */
+  more?(o: Pick<Env, "hide" | "corrections" | "voices" | "stateFacts">): string[];
   fill(t: number, o: Buf, rm: boolean): void;
   text(env: Env, t: number, fade: number): void;
   light?(t: number, rm: boolean): Light;
 }
 
-export const SOURCE_NAMES: Record<string, string> = { "claude-code": "Claude Code", codex: "Codex", pi: "Pi", t3: "T3 Code" };
+export const SOURCE_NAMES: Record<string, string> = {
+  "claude-code": "Claude Code",
+  codex: "Codex",
+  pi: "Pi",
+  t3: "T3 Code",
+  opencode: "OpenCode",
+  antigravity: "Antigravity",
+  cursor: "Cursor",
+  "gemini-cli": "Gemini CLI",
+};
 
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? Math.max(0, v) : 0);
 
@@ -136,70 +150,48 @@ export function capped(drawn: number, total: number | null): boolean {
 }
 
 /**
- * The lanes' legend: who started the sessions drawn. Past the cap, the engine's counts for the whole day, whose person
- * count takes in every start it could not tell (schema: `startedByPerson`), so it says so; the unclear swatch stays while
- * unclear lanes are drawn. With no sound count for the whole day, the words alone.
+ * The lanes' key: which colour is which, in words alone (docs/SPEC.md, Scenes): "you started", "agents started" and
+ * "started by scripts", scripted runs never folded into yours. The counts are said in Read as text, and sessions whose
+ * start the records can't tell keep their own colour but no word on the frame.
  */
-export function lanesLegend(drawn: { you: number; agents: number; unclear: number }, total: number | null, byPerson: unknown, byAgents: unknown): { key: "you" | "agents" | "unclear"; s: string }[] {
-  const all = drawn.you + drawn.agents + drawn.unclear;
-  const words = { you: "you started", agents: "agents started", unclear: "unclear" };
-  const keys = (["you", "agents", "unclear"] as const).filter((k) => drawn[k] > 0);
-  if (!capped(all, total)) return keys.map((key) => ({ key, s: `${F.int(drawn[key])} ${words[key]}` }));
-  const count = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0;
-  if (total === null || !count(byPerson) || !count(byAgents) || byPerson + byAgents > total) return keys.map((key) => ({ key, s: words[key] }));
-  return [
-    ...(byPerson > 0 ? [{ key: "you" as const, s: `${F.int(byPerson)} started by you or unclear` }] : []),
-    ...(byAgents > 0 ? [{ key: "agents" as const, s: `${F.int(byAgents)} ${words.agents}` }] : []),
-    ...(drawn.unclear > 0 ? [{ key: "unclear" as const, s: words.unclear }] : []),
-  ];
-}
-
-/** The lanes' line: never the cap stated as the day's count; a lone session is just that. */
-export function lanesLine(drawn: number, total: number | null): string {
-  const each = "each a stream of light.";
-  if (capped(drawn, total)) return total === null ? `${F.int(drawn)} of your busiest day's sessions, ${each}` : `${F.int(drawn)} of your ${F.int(total)} sessions on your busiest day, ${each}`;
-  return drawn === 1 ? "1 session on your busiest day." : `${F.int(drawn)} sessions on your busiest day, ${each}`;
+export function lanesLegend(drawn: { you: number; agents: number; scripts?: number; unclear: number }): { key: "you" | "agents" | "scripts"; s: string }[] {
+  const words = { you: "you started", agents: "agents started", scripts: "started by scripts" };
+  return (["you", "agents", "scripts"] as const).filter((k) => (drawn[k] ?? 0) > 0).map((key) => ({ key, s: words[key] }));
 }
 
 /**
- * The moons' lines, past the cap counting among the sessions drawn, and the agent-started sessions that draw no link
- * said out loud: the agent that started them is not among the day's sessions on record (or, past the cap, not drawn).
+ * What the constellation was drawn from, when it was drawn from the fleet: the day by its date, never as "your busiest
+ * day" (it is the day of the most at once, not of the most prompts) and never as a count (the mark takes a few of its
+ * sessions). "Which agent started which" only when the mark has a link to draw.
  */
-export function moonsLines(moons: number, byAgent: number, drawn: number, isCapped: boolean): [string, string, string | null] {
-  const one = moons === 1;
-  if (moons === byAgent) {
-    const first = isCapped ? `of the ${F.int(drawn)} drawn ${one ? "was" : "were"} started by other agents.` : `${F.plural(moons, "session that day was", "sessions that day were")} started by other agents.`;
-    return [first, one ? "It orbits the agent that started it." : "Each orbits the agent that started it.", null];
-  }
-  const first = isCapped ? `of the ${F.int(byAgent)} sessions agents started (of the ${F.int(drawn)} drawn)` : `of the ${F.int(byAgent)} sessions agents started that day`;
-  const other = byAgent - moons;
-  const from = other === 1 ? "an agent" : "agents";
-  const rest = isCapped ? `The other ${F.int(other)} came from ${from} not drawn here or not on record.` : `The other ${F.int(other)} came from ${from} not on record that day.`;
-  return [first, one ? "orbits the agent that started it." : "orbit the agent that started them.", rest];
-}
-
-/** The lanes' line for agent-started sessions when none drawn has a parent on record, so no moons follow to explain them. */
-export function unlinkedLine(byAgent: number, drawn: number, isCapped: boolean): string | null {
-  if (byAgent <= 0) return null;
-  return `${F.int(byAgent)}${isCapped ? ` of the ${F.int(drawn)} drawn` : ""} started by ${byAgent === 1 ? "an agent" : "agents"}, with no parent on record.`;
-}
-
-/** What the constellation was drawn from, when it was drawn from the fleet. */
-export function markFromLine(drawn: number, total: number | null): string {
-  if (!capped(drawn, total)) return `Drawn from the ${F.int(drawn)} sessions of your busiest day, and who started whom.`;
-  return total === null ? `Drawn from ${F.int(drawn)} of your busiest day's sessions, and who started whom.` : `Drawn from ${F.int(drawn)} of your busiest day's ${F.int(total)} sessions, and who started whom.`;
+export function markFromLine(date: string | null, linked: boolean): string {
+  const day = date ? `your sessions on ${date}` : "your sessions on the day the most ran at once";
+  return linked ? `Drawn from ${day}, and which agent started which.` : `Drawn from ${day}.`;
 }
 
 /**
- * Agent-hours side by side, against the clock hours any agent worked, in the units `hoursOf` shows (hours from an hour of clock
- * time, minutes below it): only when the agents' number as shown is the larger, so agents overlapped.
+ * The year's agent hours added up, beside the hours any agent was working, in the units `hoursOf` shows (hours from an
+ * hour of wall time, minutes below it): only when the added-up number as shown is the larger, so agents overlapped. A
+ * year total, said in Read as text, never under the peak day.
  */
-export function agentHoursLine(summed: number, wall: number): string | null {
+export function agentHoursLine(summed: number, wall: number, when = periodWords(null)): string | null {
   if (!(wall > 0) || !(summed > 0)) return null;
   const [unit, per] = wall >= 60 ? ["hour", 60] : ["minute", 1];
   const [a, b] = [Math.round(summed / per), Math.round(wall / per)];
   if (!(a > b)) return null;
-  return `${F.int(a)} agent-${F.plural(a, unit, `${unit}s`)} in ${F.int(b)} clock ${F.plural(b, unit, `${unit}s`)}.`;
+  return `${when.lead}, added up, your agents worked ${F.int(a)} ${F.plural(a, unit, `${unit}s`)} in the ${F.int(b)} ${F.plural(b, unit, `${unit}s`)} any of them was working.`;
+}
+
+/**
+ * How the recap's totals name their period: "this year" when it lies within one calendar year, otherwise from the
+ * month it starts ("since Mar 2025"), so a total over 21 months is never called the year's.
+ */
+export function periodWords(period: { from?: unknown; to?: unknown } | null | undefined): { lead: string; tail: string } {
+  const from = F.validDate(period?.from) ? F.parseDate(period!.from as string) : null;
+  const to = F.validDate(period?.to) ? F.parseDate(period!.to as string) : null;
+  if (!from || !to || from.y === to.y) return { lead: "This year", tail: "this year" };
+  const since = `since ${F.monthName(from.m - 1).slice(0, 3)} ${from.y}`;
+  return { lead: `S${since.slice(1)}`, tail: since };
 }
 
 /**
@@ -214,23 +206,14 @@ export function rulesVoices(v: { person?: number; agent?: number; uncertain?: nu
 }
 
 /**
- * Two voices as one line: the share of the instructions agents got that other agents wrote, as a plain fraction near the
- * range's middle, with the range itself. Null when the range's upper end is under 5% (docs/SPEC.md, Light users).
+ * Two voices as one line: the share of the instructions agents got that other agents wrote, as the range itself, or
+ * when the range is under 3 points wide, as one rounded share ("about 72%"). Null when the range's upper end is under
+ * 5% (docs/SPEC.md, Light users).
  */
 export function voicesLine(lo: number, hi: number): string | null {
   if (!(hi >= 5)) return null;
-  const mid = (lo + hi) / 200;
-  const range = lo === hi ? `${lo}%` : `${lo}–${hi}%`;
-  const tail = `instructions your agents got came from other agents (${range}).`;
-  if (mid >= 0.95) return `Nearly all the ${tail}`;
-  if (mid < 0.1) return `About 1 in ${Math.round(1 / Math.max(mid, 0.01))} ${tail}`;
-  let best = { a: 1, b: 2, cost: Infinity };
-  for (let b = 2; b <= 10; b++)
-    for (let a = 1; a < b; a++) {
-      const cost = Math.abs(a / b - mid) + 0.004 * b;
-      if (cost < best.cost) best = { a, b, cost };
-    }
-  return best.a * 2 === best.b ? `About half the ${tail}` : `About ${best.a} in ${best.b} ${tail}`;
+  const share = hi - lo < 3 ? `about ${Math.round((lo + hi) / 2)}%` : `${lo}–${hi}%`;
+  return `Other agents wrote ${share} of the instructions your agents got.`;
 }
 
 /**
@@ -245,4 +228,43 @@ export function recordsGoneLine(lost: { id: string; from: string | null }[]): st
   const dated = known.filter((x) => F.validDate(x.from)).map((x, k) => `${name(x.id)}${k ? "" : " records"} before ${F.shortDate(x.from!)}`);
   const out = [all.length ? `${and(all)} records are gone.` : "", dated.length ? `${and(dated)} are gone.` : ""].filter(Boolean).join(" ");
   return out || null;
+}
+
+/**
+ * The sky's one note: the start of agent work and, after it, each tool whose records start later, or are gone, as one
+ * sentence: "Agent work since 8 Oct, Claude Code's since 23 Oct." Only sources the story can name, and only real
+ * dates. Null when there is nothing to note.
+ */
+export function coverNote(label: string, lost: { id: string; from: string | null }[]): string | null {
+  const known = lost.filter((x) => Object.hasOwn(SOURCE_NAMES, x.id));
+  const parts = [
+    label,
+    ...known.filter((x) => F.validDate(x.from)).map((x) => `${SOURCE_NAMES[x.id]}'s since ${F.shortDate(x.from!)}`),
+    ...known.filter((x) => !x.from).map((x) => `${SOURCE_NAMES[x.id]}'s records are gone`),
+  ].filter(Boolean);
+  if (!parts.length) return null;
+  const s = parts.join(", ");
+  return `${s[0].toUpperCase()}${s.slice(1)}.`;
+}
+
+/**
+ * A scene's coverage note when only part of the period has agent records: its own words for the range ("agent work
+ * since 8 Oct", "time alone since 8 Oct") and each tool's later start, as one sentence (`coverNote`). Null otherwise.
+ */
+export function coverOf(cov: { partial: boolean; none: boolean; label: string; lost: { id: string; from: string | null }[] }, label = cov.label): string | null {
+  return cov.partial && !cov.none ? coverNote(label, cov.lost) : null;
+}
+
+/**
+ * The year scene's note: its coverage note, with one short clause for the tools whose early records are missing from
+ * the months it compares (`YearWindow.expiredSources`, engine: share-link/shared/year.mjs), named as the story names them.
+ * "Agent work since 8 Oct; early Claude Code records are missing." Null when there is nothing to note.
+ */
+export function yearNote(cover: string | null, expired: unknown): string | null {
+  const ids = Array.isArray(expired) ? expired.filter((x): x is string => typeof x === "string" && Object.hasOwn(SOURCE_NAMES, x)) : [];
+  const names = [...new Set(ids.map((x) => SOURCE_NAMES[x]))];
+  if (!names.length) return cover;
+  const and = names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+  const clause = `early ${and} records are missing`;
+  return cover ? `${cover.replace(/\.$/, "")}; ${clause}.` : `${clause[0].toUpperCase()}${clause.slice(1)}.`;
 }

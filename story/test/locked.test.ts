@@ -21,19 +21,20 @@ const cases = [{ name: "sample", recap: sampleRecap() }, ...edgeRecaps()];
 const years = yearRecaps();
 const settle = (b: PlannedBeat) => b.ms - 1;
 
-const playedCache = new WeakMap<object, Partial<Record<Shape, { c: ReturnType<typeof contextOf>; plan: PlannedBeat[]; played: ReturnType<typeof playStory>["played"] }>>>();
-function storyFor(recap: unknown, shape: Shape) {
-  let byShape = playedCache.get(recap as object);
-  if (!byShape) {
-    byShape = {};
-    playedCache.set(recap as object, byShape);
-  }
-  if (!byShape[shape]) {
+/**
+ * The last recap's stories, kept while a loop stays on it and let go when it moves on: a test process never holds
+ * every fixture's stories at once (scripts/unit-tests.ts holds it under a memory limit).
+ */
+type Played = { c: ReturnType<typeof contextOf>; plan: PlannedBeat[]; played: ReturnType<typeof playStory>["played"] };
+let kept: { recap: unknown; byShape: Partial<Record<Shape, Played>> } | null = null;
+function storyFor(recap: unknown, shape: Shape): Played {
+  if (kept?.recap !== recap) kept = { recap, byShape: {} };
+  if (!kept.byShape[shape]) {
     const c = contextOf(recap as never);
     const { plan, played } = playStory(c, shape);
-    byShape[shape] = { c, plan, played };
+    kept.byShape[shape] = { c, plan, played };
   }
-  return byShape[shape]!;
+  return kept.byShape[shape]!;
 }
 
 function frame(b: PlannedBeat, t: number, n: number, rm = false, out = makeBuf(n)): Buf {
@@ -47,7 +48,8 @@ test("your clock: the latest night's gold star sits in a clearing of dark", () =
       const { c, plan, played } = storyFor(recap, shape);
       const probe = (played.clock as any)?.probe;
       const last = plan.filter((b) => b.scene === "clock").at(-1)!;
-      const at = plan.filter((b) => b.scene === "clock").reduce((a, b) => a + b.ms, 0) - 1;
+      // The probes run on the scene's own clock, its animation's: a beat's added hold stands still on it (pace.ts).
+      const at = plan.filter((b) => b.scene === "clock").reduce((a, b) => a + (b.pace?.animMs ?? b.ms), 0) - 1;
       const star = probe?.latest(at);
       if (!star) continue;
       const f = frame(last, settle(last), c.d.n);

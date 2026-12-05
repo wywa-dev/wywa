@@ -1,9 +1,11 @@
-import { COL, FRAMES, beatIncluded, makeBuf, sparseBoost, type Beat, type Buf, type Context, type Light, type Shape } from "../beats";
+import { COL, FRAMES, SOURCE_NAMES, beatIncluded, coverOf, makeBuf, sparseBoost, type Beat, type Buf, type Context, type Env, type Light, type Shape } from "../beats";
 import { WARM } from "../data";
 import * as F from "../format";
-import { C_COOL, C_DIM, C_INK, C_WARM, COOL_A, COOL_B, ROLE, WARM_A, WARM_B, hex, mix } from "../palette";
+import { C_COOL, C_INK, C_WARM, COOL_A, COOL_B, ROLE, WARM_A, WARM_B, hex, mix } from "../palette";
 import * as T from "../type";
+import * as Col from "../column";
 import { clamp, clamp01, lerp, ramp, smooth } from "../util";
+import { held, paceOf, type Pace } from "../pace";
 import { QUIET_LIGHT, blendLight, copyPoints, lightAtEnd, type PlannedBeat, type Prior } from "./plan";
 
 const TAU = Math.PI * 2;
@@ -13,6 +15,13 @@ const LAUNCH_AT = 1450;
 const FLIGHT_MS = 3700;
 const ARRIVE_AT = LAUNCH_AT + FLIGHT_MS;
 export const RUN_MS = 7700;
+/** The run's words arrive as it launches, before it flies: the label, then when and where. */
+const LABEL_AT = 900;
+const SUPPORT_AT = 1080;
+/** The last line to land: the end time at the run's head, as it arrives (`drawFigureLabels`). */
+const SETTLE_MS = ARRIVE_AT + 300;
+const TEXT_FADE = 300;
+const LABEL = "the longest one agent kept working without you stepping in.";
 const TRAVEL_MS = 1050;
 /** How sharply the head leaves the prompt: an ease-out of this power, so the count runs fast, then slows into its last minute. */
 const LAUNCH_POWER = 2.15;
@@ -54,8 +63,10 @@ export function run(c: Context, shape: Shape, prior: Prior) {
   const field = starfield(d, facts, form, project, origin, shape);
   const arriveAt = (rm: boolean) => (rm ? LAUNCH_AT : ARRIVE_AT);
 
+  const pace = runPace(facts);
   const beat: Beat = {
-    textFadeMs: 300,
+    textFadeMs: TEXT_FADE,
+    more: ({ stateFacts }) => runMore(facts, stateFacts),
     fill(t, out, rm) {
       field.fill(out, Math.min(t, RUN_MS), rm);
     },
@@ -65,15 +76,16 @@ export function run(c: Context, shape: Shape, prior: Prior) {
       if (t <= peak) return blendLight(QUIET_LIGHT, PEAK, ramp(t, peak - PEAK_RISE, PEAK_RISE, smooth));
       return blendLight(PEAK, SETTLED, ramp(t, peak, PEAK_FALL, smooth));
     },
-    text({ ctx, hide, rm, note }, local, fade) {
+    text(env, local, fade) {
+      const { ctx, rm } = env;
       const t = Math.min(local, RUN_MS);
       drawFigureLabels(ctx, shape, facts, form, project, t, rm, fade);
-      drawColumn(ctx, wide, facts, t, rm, fade, hide, note);
+      drawColumn(env, wide, facts, t, fade);
     },
   };
 
   return {
-    plan: [{ id: "run", scene: "out", ms: RUN_MS, beat }] as PlannedBeat[],
+    plan: [{ id: "run", scene: "out", ms: pace.ms, beat: held(beat, pace), pace: pace }] as PlannedBeat[],
     prompt: field.prompt,
     probe: {
       facts, timing: { igniteAt: IGNITE_AT, launchAt: LAUNCH_AT, arriveAt: ARRIVE_AT, duration: RUN_MS },
@@ -94,9 +106,8 @@ export function run(c: Context, shape: Shape, prior: Prior) {
 // ───────────────────────── facts
 
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? Math.max(0, v) : 0);
-const SOURCE: Record<string, string> = { "claude-code": "Claude Code", codex: "Codex", pi: "Pi", t3: "T3 Code" };
 
-function readRun(d: Data) {
+export function readRun(d: Data) {
   const R = d.recap;
   const run = R.agentWork?.longestRun;
   const runMin = d.coverage.none ? 0 : Math.round(num(run?.minutes));
@@ -127,12 +138,11 @@ function readRun(d: Data) {
       if (u > 0 && u < 1) midnights.push(u);
     }
   }
-  const median = Math.round(num(R.agentWork?.medianRunMinutes));
   const srcKey = typeof run?.source === "string" ? run.source : "";
   return {
     runMin, unit, beads, midnights,
     mostlyAlone: runMin > 0 && num(run?.minutesAlone) > runMin / 2,
-    source: Object.hasOwn(SOURCE, srcKey) ? SOURCE[srcKey] : "An agent",
+    source: Object.hasOwn(SOURCE_NAMES, srcKey) ? SOURCE_NAMES[srcKey] : "An agent",
     date: startDate ?? "",
     endDate: endDate ?? "",
     multiDay: !!startDate && !!endDate && (F.dayNumber(endDate) - F.dayNumber(startDate) >= 2 || runMin >= 1440),
@@ -140,8 +150,7 @@ function readRun(d: Data) {
     end: endClock ? F.hhmm(endClock.h, endClock.m) : "",
     calls: num(run?.toolCalls),
     project: run?.projectLabel || "",
-    median: median > 0 && median < runMin ? median : 0,
-    coverage: d.coverage.partial && !d.coverage.none ? d.coverage.label : "",
+    coverage: coverOf(d.coverage),
   };
 }
 
@@ -157,6 +166,16 @@ function beadUnit(min: number) {
 
 function elapsed(facts: Facts, u: number) {
   return F.duration(Math.max(1, Math.round(facts.runMin * u)));
+}
+
+/** The widest value the count passes through ("2 h 06 min" on the way to "50 h"), so it is sized once to fit them all. */
+function widestElapsed(facts: Facts) {
+  let widest = elapsed(facts, 1);
+  for (let k = 1; k < 64; k++) {
+    const s = elapsed(facts, k / 64);
+    if (s.length > widest.length) widest = s;
+  }
+  return widest;
 }
 
 /** The head's place along the run, 0 to 1. */
@@ -703,53 +722,47 @@ function drawFigureLabels(ctx: CanvasRenderingContext2D, shape: Shape, facts: Fa
   if (end) T.text(ctx, facts.end, end.x, end.y, endStyle);
 }
 
-function drawColumn(ctx: CanvasRenderingContext2D, wide: boolean, facts: Facts, t: number, rm: boolean, fade: number, hide: boolean, note: string | null | undefined) {
-  const x = wide ? COL.x : 540;
-  const align: CanvasTextAlign = wide ? "left" : "center";
-  const width = wide ? COL.w : 960;
-  const at = (start: number, ms = 420) => fade * ramp(t, start, rm ? 0 : ms, smooth);
-  const arrive = rm ? LAUNCH_AT : ARRIVE_AT;
-
-  line(ctx, "Their longest run", x, wide ? 196 : 236, wide ? 44 : 50, width, align, C_WARM, at(IGNITE_AT));
-  const heroMax = wide ? 176 : 196;
-  const heroSize = Math.floor(heroMax * Math.min(1, width / T.numberWidth(ctx, elapsed(facts, 1), heroMax, 270)));
-  T.number(ctx, elapsed(facts, headU(t, rm)), x, wide ? 372 : 430, {
-    size: heroSize, weight: 270, align, color: ROLE.number("agentMinutes"), alpha: at(LAUNCH_AT - 260, 360), rise: 10,
-  });
-  const statement = facts.mostlyAlone ? "An agent kept working, unbroken, while you were away." : "An agent kept working, unbroken.";
-  line(ctx, statement, x, wide ? 448 : 516, wide ? 40 : 44, width, align, C_INK, at(LAUNCH_AT + 220));
-
-  const sub = wide ? 30 : 32;
+/** When the run happened and where: "9 November, 21:34 to 02:12, in copper-lantern." */
+function whenWhere(facts: Facts, hide: boolean) {
+  const project = hide || !facts.project ? "one project" : facts.project;
+  // Only what the recap records: a missing or malformed start or end is left out, never made up as 00:00 or 1 January.
   const when =
     facts.date && facts.start && facts.endDate && facts.end
       ? facts.multiDay
-        ? `${facts.source} · ${F.longDate(facts.date)}, ${facts.start} to ${F.longDate(facts.endDate)}, ${facts.end}`
-        : `${facts.source} · ${F.longDate(facts.date)} · ${facts.start} to ${facts.end}`
+        ? `${F.longDate(facts.date)}, ${facts.start} to ${F.longDate(facts.endDate)}, ${facts.end}`
+        : `${F.longDate(facts.date)}, ${facts.start} to ${facts.end}`
       : facts.endDate && facts.end
-        ? `${facts.source} · ${F.longDate(facts.endDate)}, ${facts.end}`
+        ? `Ended ${F.longDate(facts.endDate)}, ${facts.end}`
         : facts.date
-          ? `${facts.source} · ${F.longDate(facts.date)}`
+          ? F.longDate(facts.date)
           : facts.endDate
-            ? `${facts.source} · ${F.longDate(facts.endDate)}`
-            : facts.end
-              ? `${facts.source} · ${facts.end}`
-              : facts.source;
-  const project = hide || !facts.project ? "one project" : facts.project;
-  const calls = `${F.int(facts.calls)} ${facts.calls === 1 ? "tool call" : "tool calls"} in ${project}`;
-  const factsY = wide ? 560 : 1580;
-  line(ctx, when, x, factsY, sub, width, align, C_DIM, at(LAUNCH_AT + 600) * 0.86);
-  line(ctx, calls, x, factsY + (wide ? 46 : 50), sub, width, align, C_DIM, at(LAUNCH_AT + 800) * 0.86);
-  if (facts.median) line(ctx, `Your median run: ${F.duration(facts.median)}.`, x, wide ? 712 : 1730, wide ? 38 : 42, width, align, C_INK, at(arrive + 520, 520));
-  if (facts.coverage) line(ctx, facts.coverage, x, wide ? FRAMES.wide[1] - 44 : 1856, 30, width, align, C_DIM, at(900) * 0.8);
-  // The smarter mode's note, warm, under the median run.
-  if (note) {
-    const alpha = at(arrive + 900, 500);
-    const f = T.fitWrap(ctx, note, wide ? 30 : 28, 24, 400, wide ? COL.w : 920, wide ? 2 : 1);
-    if (alpha > 0.003) f.lines.forEach((l, k) => T.text(ctx, l, x, (wide ? 790 : 1796) + k * f.size * 1.28, { size: f.size, color: C_WARM, align, alpha: alpha * 0.82, rise: 8 }));
-  }
+            ? `Ended ${F.longDate(facts.endDate)}`
+            : "";
+  return when ? `${when}, in ${project}.` : `In ${project}.`;
 }
 
-function line(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, size: number, width: number, align: CanvasTextAlign, color: string, alpha: number) {
-  if (!text || alpha <= 0.003) return;
-  T.text(ctx, text, x, y, { size: T.fitSize(ctx, text, size, width), align, color, alpha, rise: 8 });
+/** How long the run plays: its words held for their count once the run has landed (`pace.ts`). */
+export function runPace(facts: Facts): Pace {
+  return paceOf(RUN_MS, SETTLE_MS, [elapsed(facts, 1), LABEL, whenWhere(facts, false)], TEXT_FADE, SUPPORT_AT + 420);
 }
+
+/** What left the run's frame for Read as text: which tool ran it, and how many tool calls it made. */
+function runMore(facts: Facts, stateFacts: Env["stateFacts"]): string[] {
+  if (!facts.calls) return facts.source === "An agent" ? [] : [`It ran in ${facts.source}.`];
+  stateFacts?.("agentWork.longestRun.toolCalls");
+  const calls = `${F.int(facts.calls)} ${facts.calls === 1 ? "tool call" : "tool calls"}`;
+  return [facts.source === "An agent" ? `It made ${calls}.` : `It ran in ${facts.source} and made ${calls}.`];
+}
+
+function drawColumn({ ctx, rm, hide, stateFacts }: Env, wide: boolean, facts: Facts, t: number, fade: number) {
+  stateFacts?.("agentWork.longestRun.minutes");
+  if (!hide && facts.project) stateFacts?.("agentWork.longestRun.projectLabel");
+  const at = (start: number, ms = 420) => fade * ramp(t, start, rm ? 0 : ms, smooth);
+  const shape = wide ? "wide" : "portrait";
+  const y = wide ? Col.GEO.wide.heroBase : 430;
+  Col.hero(ctx, shape, elapsed(facts, headU(t, rm)), elapsed(facts, 1), wide ? 180 : 196, ROLE.number("agentMinutes"), at(LAUNCH_AT - 260, 360), y, 270, undefined, widestElapsed(facts));
+  const last = Col.label(ctx, shape, LABEL, Col.labelY(shape, y), at(LABEL_AT));
+  Col.support(ctx, shape, whenWhere(facts, hide), wide ? last : 1560, at(SUPPORT_AT), C_INK, 3);
+  Col.note(ctx, shape, null, facts.coverage, at(900));
+}
+

@@ -29,7 +29,7 @@ import { sampleRecap } from "../../fixtures/gen";
 import { writePage } from "../../cli/lib/page.js";
 import { cardNumbers } from "../src/beats";
 import { contextOf } from "../src/story";
-import { DIST, openStory, recordWebGL } from "./browser";
+import { CHROME_ARGS, DIST, openStory, recordWebGL } from "./browser";
 import { syntheticInsights } from "./insights-fixture";
 
 const useWebkit = process.argv.includes("--webkit");
@@ -45,7 +45,7 @@ type CheckFn = (name: string, ok: boolean, detail?: string) => void;
 const show = (xs: string[]) => xs.slice(0, 4).map((x) => JSON.stringify(x)).join(", ");
 
 async function launch(): Promise<Browser> {
-  if (!useWebkit) return chromium.launch({ channel: "chrome", headless: true, args: ["--enable-gpu", "--ignore-gpu-blocklist", "--enable-unsafe-swiftshader"] });
+  if (!useWebkit) return chromium.launch({ channel: "chrome", headless: true, args: CHROME_ARGS });
   return webkit.launch(process.env.WEBKIT_PATH ? { executablePath: process.env.WEBKIT_PATH } : {});
 }
 

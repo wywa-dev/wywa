@@ -520,9 +520,12 @@ async function year(o, c, { page, run, recap, out, cap, newPage, capture }) {
     s.audit.on = false;
     return out;
   }, beat);
-  const words = { grew: `It grew from ${facts.first.ratio} in ${facts.first.month}.`, eased: `It eased off from ${facts.first.ratio} in ${facts.first.month}.`, steady: `It held steady: ${facts.first.ratio} in ${facts.first.month}.` }[facts.trend];
-  const want = [facts.last.ratio, `hours in ${facts.last.month}.`, words];
-  const missing = want.filter((w) => !drawn.includes(w));
+  const same = facts.first.ratio === facts.last.ratio;
+  const words = { grew: `It grew from ${facts.first.ratio} in ${facts.first.month}.`, eased: `It eased off from ${facts.first.ratio} in ${facts.first.month}.`, steady: same ? `It held steady from ${facts.first.month}.` : `It held steady: ${facts.first.ratio} in ${facts.first.month}.` }[facts.trend];
+  const want = [facts.last.ratio, `agent hours for every hour you were there, in ${facts.last.month}.`, words];
+  // The label may wrap onto two lines: read the frame as sentences.
+  const whole = drawn.join(" ");
+  const missing = want.filter((w) => !drawn.includes(w) && !whole.includes(w));
   c.check("year: it draws the last month's number and the first month's, in the words the 1.5x rule gives", missing.length === 0, missing.length ? `missing ${missing.map((m) => JSON.stringify(m)).join(", ")}` : want.join(" | "));
   const said = [...new Set((await lines(yp)).flatMap((f) => saidIn(f.draws, f.wraps)))];
   writeFileSync(join(cap, "lines-year.txt"), said.join("\n") + "\n");

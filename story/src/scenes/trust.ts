@@ -1,8 +1,10 @@
-import { COL, FRAMES, NOTE, makeBuf, sparseBoost, type Beat, type Buf, type Context, type Light, type Shape } from "../beats";
+import { COL, FRAMES, coverOf, makeBuf, sparseBoost, type Beat, type Buf, type Context, type Light, type Shape } from "../beats";
 import * as F from "../format";
-import { C_DIM, C_INK, C_RED, C_WARM, COOL_A, COOL_B, RED_A, RED_B, WARM_A, WARM_B, hex, mix, type RGB } from "../palette";
+import { C_DIM, C_INK, C_RED, COOL_A, COOL_B, RED_A, RED_B, WARM_A, WARM_B, hex, mix, type RGB } from "../palette";
 import * as T from "../type";
+import * as Col from "../column";
 import { trustCopy, type Records } from "../trust";
+import { held, paceOf, type Pace } from "../pace";
 import { clamp, clamp01, easeInOutSine, lerp, ramp, smooth } from "../util";
 import { QUIET_LIGHT, blendLight, copyPoints, lightAtEnd, type PlannedBeat, type Prior } from "./plan";
 
@@ -25,6 +27,8 @@ const CREST_SPAN = 2100;
 const SETTLE_MS = 2300;
 const CALM_SETTLE = 2000;
 const RM_AT = 700;
+/** The label and its support arrive before the strikes do: within 1.5 s of the beat's start. */
+const LABEL_AT = 1000;
 const RM_PEAK = 1200;
 const TEXT_FADE = 300;
 /** Within a day, each further interruption strikes this much later, so a heavy day builds its stack. */
@@ -174,6 +178,19 @@ export function timingOf(f: Facts) {
   };
 }
 type Timing = ReturnType<typeof timingOf>;
+
+/**
+ * How long Trust plays (`pace.ts`): its words, the rules' (the smarter mode's range takes the support's place and never
+ * changes the timeline), held from the moment the count is exact and the key is in.
+ */
+export function trustPace(f: Facts): Pace {
+  const tm = timingOf(f);
+  const copy = trustCopy(f.interruptions, null, f.records);
+  const hero = copy.hero ? ("count" in copy.hero ? F.int(copy.hero.count) : copy.hero.text) : copy.statement;
+  const settle = Math.max(SWEEP_AT - 380 + 400, TRAVEL_END + 300, tm.strikes ? tm.end + 20 : 0);
+  const read = copy.hero ? ("count" in copy.hero ? LABEL_AT + 100 + 450 : 850 + 450) : 400 + 500;
+  return paceOf(tm.ms, settle, [hero, copy.label, copy.support], TEXT_FADE, read);
+}
 
 // ───────────────────────── the camera
 
@@ -427,7 +444,7 @@ function figureSpan(shape: Shape): [number, number] {
 }
 
 /** Month names under the axis, at each month's middle, as many as fit without touching, recent months first. */
-function layoutAt(f: Facts, geo: Geo, shape: Shape, P: Proj, cover: string, keyItems: string[]): Layout {
+function layoutAt(f: Facts, geo: Geo, shape: Shape, P: Proj, cover: string | null, keyItems: string[]): Layout {
   const [fx0, fx1] = figureSpan(shape);
   const placed: Label[] = [];
   const order = f.months
@@ -451,7 +468,8 @@ function layoutAt(f: Facts, geo: Geo, shape: Shape, P: Proj, cover: string, keyI
   }
   const stars: [number, number][] = [];
   const items: { s: string; x: number; y: number }[] = [];
-  const row = KEY_ROW[shape];
+  // In portrait the key sits above the note, however many lines a long coverage note and its caveat take.
+  const row = shape === "portrait" ? { ...KEY_ROW.portrait, y: Math.min(KEY_ROW.portrait.y, Col.noteTop(shape, cover, 1) - 40) } : KEY_ROW[shape];
   const ws = keyItems.map((s) => measure(s, row.size) + 26);
   let x = row.cx - (ws.reduce((a, b) => a + b, 0) + 40 * (ws.length - 1)) / 2;
   keyItems.forEach((s, j) => {
@@ -460,7 +478,7 @@ function layoutAt(f: Facts, geo: Geo, shape: Shape, P: Proj, cover: string, keyI
     x += ws[j] + 40;
   });
   while (stars.length < 2) stars.push([-100, -100]);
-  stars.push(cover ? (shape === "wide" ? [COL.x + 6, FRAMES.wide[1] - 54] : [540 - measure(cover, NOTE.size) / 2 - 16, 1846]) : [-100, -100]);
+  stars.push(Col.noteDot(shape, cover, trustCopy(f.interruptions, null, f.records).honesty));
   return { months: placed, keys: { stars, items } };
 }
 
@@ -472,7 +490,7 @@ export function trust(c: Context, shape: Shape, prior: Prior) {
   const origin = prior.origin;
   const facts = readTrust(d);
   const tm = timingOf(facts);
-  const cover = d.coverage.partial && !d.coverage.none && F.validDate(d.coverage.from) ? `interruptions since ${F.shortDate(d.coverage.from)}` : "";
+  const cover = F.validDate(d.coverage.from) ? coverOf(d.coverage, `interruptions since ${F.shortDate(d.coverage.from)}`) : coverOf(d.coverage);
   const keyItems = ["you", ...(facts.maxM > 1e-6 ? ["your agents"] : [])];
 
   const n = d.n;
@@ -496,6 +514,7 @@ export function trust(c: Context, shape: Shape, prior: Prior) {
 
   const beat: Beat = {
     textFadeMs: TEXT_FADE,
+    more: ({ corrections }) => trustCopy(facts.interruptions, corrections, facts.records).more,
     fill: (t, out, rm) => stars.fill(out, Math.min(t, tm.ms), rm),
     light(t, rm) {
       if (t < 700) return blendLight(lightAtEnd(origin, rm), QUIET_LIGHT, ramp(t, 0, 700, smooth));
@@ -505,39 +524,32 @@ export function trust(c: Context, shape: Shape, prior: Prior) {
       if (t <= at) return blendLight(QUIET_LIGHT, peak, ramp(t, from, at - from, smooth));
       return blendLight(peak, SETTLED, ramp(t, at, PEAK_FALL, smooth));
     },
-    text({ ctx, rm, corrections, note }, local, fade) {
+    text({ ctx, rm, corrections, stateFacts }, local, fade) {
       const t = Math.min(local, tm.ms);
       const at = (start: number, ms = 450) => fade * ramp(t, rm ? Math.min(start, RM_AT) : start, rm ? 0 : ms, smooth);
       const copy = trustCopy(facts.interruptions, corrections, facts.records);
-      const lock = tm.peak(rm);
-      /** Where the next line in the column goes. */
-      let y = 0;
-      if (copy.heading) say(ctx, shape, copy.heading, wide ? 232 : 236, 46, at(300, 500), C_INK, 2);
-      /** The line under the headline sits 30 px clear of its ink. */
-      const under = (ink: number) => Math.max(wide ? 596 : 566, ink + 30 + (wide ? 38 * COL.k : 36) * 0.82);
-      if (copy.hero && "count" in copy.hero) y = under(hero(ctx, shape, F.int(tm.count(t, rm)), heroW, wide ? 520 : 476, at(SWEEP_AT - 380, 400)));
-      else if (copy.hero) y = under(hero(ctx, shape, copy.hero.text, copy.hero.text, wide ? 520 : 476, at(300, 450)));
-      if (copy.statement) y = (wide ? 420 : 430) + say(ctx, shape, copy.statement, wide ? 420 : 430, 64, at(400, 500), C_INK, 2, 300);
-      if (copy.lines) {
-        const start = copy.heading ? lock : 600;
-        y += say(ctx, shape, copy.lines[0], y, wide ? 38 : 36, at(start, 450) * 0.9, C_INK, 2);
-        if (copy.lines[1]) y += say(ctx, shape, copy.lines[1], y + 4, wide ? 32 : 30, at(start + 250, 450) * 0.82, C_DIM, 2);
-      }
-      const settled = copy.heading ? lock + 500 : 900;
-      if (copy.honesty) {
-        const top = wide ? Math.max(y + 18, 700) : 1608;
-        y = top + honesty(ctx, shape, copy.honesty, top, at(settled, 500));
-      }
-      agentNote(ctx, shape, note, wide ? Math.max(y + 14, 700) : 1776, at(settled + 200, 500));
+      const hy = wide ? Col.GEO.wide.heroBase : 476;
+      if (copy.hero && "count" in copy.hero) {
+        stateFacts?.("trust.interruptions");
+        Col.hero(ctx, shape, F.int(tm.count(t, rm)), heroW, wide ? 213 : 190, C_RED, at(SWEEP_AT - 380, 400), hy);
+        const last = Col.label(ctx, shape, copy.label, Col.labelY(shape, hy), at(LABEL_AT, 450));
+        Col.support(ctx, shape, copy.support, last, at(LABEL_AT + 100, 450), copy.supportIsRange ? C_RED : C_INK);
+      } else if (copy.hero) {
+        Col.hero(ctx, shape, copy.hero.text, copy.hero.text, wide ? 213 : 190, C_RED, at(300, 450), hy);
+        // A range in words ("up to 6%") hangs below its baseline: its label keeps 30 px clear of the descender.
+        const last = Col.label(ctx, shape, copy.label, Col.labelY(shape, hy) + (/[gjpqy]/.test(copy.hero.text) ? 14 : 0), at(600, 450));
+        Col.support(ctx, shape, copy.support, last, at(850, 450));
+      } else if (copy.statement) Col.heroText(ctx, shape, copy.statement, 64, 34, 300, C_INK, at(400, 500), hy);
+      Col.note(ctx, shape, cover, copy.honesty, at(900, 500));
       const L = layout(t, rm);
       const axisA = at(900, 500);
       for (const l of L.months) T.text(ctx, l.s, l.x, l.y, { size: LABEL, weight: 500, color: C_DIM, align: "center", alpha: axisA * 0.74 });
       const ka = at(TRAVEL_END - 200, 500);
       for (const it of L.keys.items) T.text(ctx, it.s, it.x, it.y, { size: KEY_ROW[shape].size, weight: 400, align: "left", alpha: ka * 0.8 });
-      coverage(ctx, shape, cover, at(900, 400));
     },
   };
-  const plan: PlannedBeat[] = [{ id: "trust", scene: "trust", ms: tm.ms, beat }];
+  const pace = trustPace(facts);
+  const plan: PlannedBeat[] = [{ id: "trust", scene: "trust", ms: pace.ms, beat: held(beat, pace), pace: pace }];
   return { plan, facts, tm, geo, origin, probe: { reds: stars.reds, glyphs: stars.glyphs, layout, pose } };
 }
 
@@ -827,50 +839,3 @@ function cast(d: Data, f: Facts, geo: Geo, origin: PlannedBeat, seen: Buf, sky: 
 
 // ───────────────────────── type
 
-/** Lines in the column: left-aligned on the wide stage, centred in portrait. Returns the height used. */
-function say(ctx: CanvasRenderingContext2D, shape: Shape, str: string, y: number, size: number, alpha: number, color = C_INK, lines = 1, weight = 400): number {
-  if (shape === "wide") {
-    const big = Math.round(size * COL.k);
-    const w = T.fitWrap(ctx, str, big, Math.max(22, Math.round(big * 0.8)), weight, COL.w, lines);
-    if (alpha > 0.003) w.lines.forEach((l, k) => T.text(ctx, l, COL.x, y + k * w.size * 1.25, { size: w.size, weight, alpha, color, rise: 8, align: "left" }));
-    return w.lines.length * w.size * 1.25;
-  }
-  const w = T.fitWrap(ctx, str, size, Math.max(22, Math.round(size * 0.72)), weight, 980, lines);
-  if (alpha > 0.003) w.lines.forEach((l, k) => T.text(ctx, l, 540, y + k * w.size * 1.25, { size: w.size, weight, alpha, color, rise: 8 }));
-  return w.lines.length * w.size * 1.25;
-}
-
-/** The crimson count, sized once for the final number so it never jumps as it climbs. */
-/** The headline number; returns where its ink ends below the baseline, so the line under it keeps clear of a descender. */
-function hero(ctx: CanvasRenderingContext2D, shape: Shape, str: string, widest: string, y: number, alpha: number): number {
-  const wide = shape === "wide";
-  const size = wide ? Math.round(190 * COL.k) : 190;
-  const maxW = wide ? COL.w : 960;
-  const s = Math.max(96, Math.min(size, Math.floor((size * maxW) / Math.max(1, T.numberWidth(ctx, widest, size, 280)))));
-  if (alpha > 0.003) T.number(ctx, str, wide ? COL.x : 540, y, { size: s, weight: 280, alpha, color: C_RED, align: wide ? "left" : "center", rise: 10 });
-  ctx.font = T.font(280, s);
-  return y + ctx.measureText(widest).actualBoundingBoxDescent;
-}
-
-/** How far the numbers can be trusted: up to three lines in the wide column, two across the portrait stage. Returns the height used. */
-function honesty(ctx: CanvasRenderingContext2D, shape: Shape, str: string, y: number, alpha: number): number {
-  const wide = shape === "wide";
-  const w = T.fitWrap(ctx, str, NOTE.size, NOTE.size, 400, wide ? COL.w : 980, wide ? 3 : 2);
-  if (alpha > 0.003) w.lines.forEach((l, k) => T.text(ctx, l, wide ? COL.x : 540, y + k * 39, { size: NOTE.size, weight: 400, alpha: alpha * NOTE.alpha, color: C_DIM, rise: 6, align: wide ? "left" : "center" }));
-  return w.lines.length * 39;
-}
-
-/** The smarter mode's note: warm, under the column's lines on the wide stage, between the key and the coverage in portrait. */
-function agentNote(ctx: CanvasRenderingContext2D, shape: Shape, str: string | null | undefined, y: number, alpha: number) {
-  if (!str || alpha <= 0.003) return;
-  const wide = shape === "wide";
-  const f = T.fitWrap(ctx, str, wide ? 30 : 28, 24, 400, wide ? COL.w : 920, wide ? 2 : 1);
-  f.lines.forEach((l, k) => T.text(ctx, l, wide ? COL.x : 540, y + k * f.size * 1.28, { size: f.size, weight: 400, alpha: alpha * 0.82, color: C_WARM, rise: 6, align: wide ? "left" : "center" }));
-}
-
-function coverage(ctx: CanvasRenderingContext2D, shape: Shape, cover: string, alpha: number) {
-  if (!cover || alpha <= 0.003) return;
-  const style = { size: NOTE.size, weight: 400, alpha: alpha * NOTE.alpha, color: C_DIM };
-  if (shape === "wide") T.text(ctx, cover, COL.x + 22, FRAMES.wide[1] - 44, { ...style, align: "left" });
-  else T.text(ctx, cover, 540, 1856, style);
-}

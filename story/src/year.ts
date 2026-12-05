@@ -32,6 +32,8 @@ export function verdict(y: YearWindow): string {
   const from = `${ratioText(y.first.ratio!)} in ${monthLabel(y, y.first)}`;
   if (y.trend === "grew") return `It grew from ${from}.`;
   if (y.trend === "eased") return `It eased off from ${from}.`;
+  // A first month that reads as the hero's own number is not said twice on one frame.
+  if (ratioText(y.first.ratio!) === ratioText(y.last.ratio!)) return `It held steady from ${monthLabel(y, y.first)}.`;
   return `It held steady: ${from}.`;
 }
 

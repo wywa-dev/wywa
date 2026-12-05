@@ -73,16 +73,18 @@
           <div class="end-controls" id="end-controls">
             <div class="share" id="share" hidden>
               <div class="share-controls" id="share-controls">
-                <div class="shape-picker" id="card-shape" role="radiogroup" aria-label="Card shape">
-                  <button class="shape-opt" type="button" role="radio" data-card-shape="wide" aria-checked="true" tabindex="0"><span class="shape-dot" aria-hidden="true"></span>Wide <span class="shape-ratio">16:9</span></button>
-                  <button class="shape-opt" type="button" role="radio" data-card-shape="feed" aria-checked="false" tabindex="-1"><span class="shape-dot" aria-hidden="true"></span>Feed <span class="shape-ratio">4:5</span></button>
-                  <button class="shape-opt" type="button" role="radio" data-card-shape="story" aria-checked="false" tabindex="-1"><span class="shape-dot" aria-hidden="true"></span>Story <span class="shape-ratio">9:16</span></button>
-                </div>
-                <div class="share-row">
-                  <button type="button" id="copy">Copy card</button>
-                  <button type="button" id="post-x">Post on X</button>
-                  <button type="button" id="post-bsky">Post on Bluesky</button>
-                  <button type="button" id="notes-btn" aria-expanded="false" aria-controls="notes-sheet" hidden>Agent notes</button>
+                <div class="share-actions">
+                  <div class="shape-picker" id="card-shape" role="radiogroup" aria-label="Card shape">
+                    <button class="shape-opt" type="button" role="radio" data-card-shape="wide" aria-checked="true" tabindex="0"><span class="shape-dot" aria-hidden="true"></span>Wide <span class="shape-ratio">16:9</span></button>
+                    <button class="shape-opt" type="button" role="radio" data-card-shape="feed" aria-checked="false" tabindex="-1"><span class="shape-dot" aria-hidden="true"></span>Feed <span class="shape-ratio">4:5</span></button>
+                    <button class="shape-opt" type="button" role="radio" data-card-shape="story" aria-checked="false" tabindex="-1"><span class="shape-dot" aria-hidden="true"></span>Story <span class="shape-ratio">9:16</span></button>
+                  </div>
+                  <div class="share-row">
+                    <button type="button" id="copy">Copy card</button>
+                    <button type="button" id="post-x">Post on X</button>
+                    <button type="button" id="post-bsky">Post on Bluesky</button>
+                    <button type="button" id="notes-btn" aria-expanded="false" aria-controls="notes-sheet" hidden>Agent notes</button>
+                  </div>
                 </div>
                 <div class="share-notes" id="share-notes">
                   <p class="share-note" id="folder"></p>

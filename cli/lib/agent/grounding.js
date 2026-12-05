@@ -59,7 +59,7 @@ export function groundInsights(raw, pack, recap, identity = identifyRecap(recap)
   const withheld = [...names].filter((name) => name !== shownRun && !shown.has(name)).map(phrase);
   const projectLabels = [...names].map(phrase);
   const privateLabels = [...new Set([...names, ...projects.flatMap((p) => p.stack ?? [])])].map(phrase);
-  function line(raw, max) {
+  function line(raw, max, scene = false) {
     const template = typeof raw === "string" ? raw : raw?.text;
     if (typeof template !== "string" || template.length > 512) return null;
     const literal = template.replace(PLACEHOLDER, " ");
@@ -68,6 +68,7 @@ export function groundInsights(raw, pack, recap, identity = identifyRecap(recap)
     const normalized = literal.normalize("NFKC");
     if (SYMBOL_QUANTITY.test(normalized) || ROMAN_NUMERAL.test(normalized)
         || QUANTITY_WORDS.some((pattern) => pattern.test(normalized))) return null;
+    const factKeys = new Set();
     let valid = true;
     let personal = raw?.personal === true;
     const text = template.replace(PLACEHOLDER, (_, id, offset) => {
@@ -76,19 +77,21 @@ export function groundInsights(raw, pack, recap, identity = identifyRecap(recap)
       const after = template.slice(offset + id.length + 2).normalize("NFKC");
       if (!value || FACT_PREFIX.test(before) || FACT_SUFFIX.test(after)) valid = false;
       if (id.startsWith("projects.") && !id.endsWith(".label") || id.startsWith("compare.projects.")) personal = true;
+      factKeys.add(id);
       return value ?? "";
     }).trim();
     if (!valid || !text || text.length > max || UNSAFE_TEXT.test(text) || contradicts(text, pack)) return null;
     if (withheld.some((name) => name.test(text))) return null;
     personal ||= privateLabels.some((label) => label.test(text));
-    return personal && pack.tier === 0 ? null : { text, personal };
+    if (personal && pack.tier === 0) return null;
+    return { text, personal, ...(scene && factKeys.size > 0 && { factKeys: [...factKeys] }) };
   }
 
   const result = emptyInsights(pack.tier, identity);
   const tagline = line(raw?.tagline, 110);
   if (tagline && !Object.entries(ARCHETYPE_NAMES).some(([id, name]) =>
     id !== pack.archetype.id && phrase(name.replace(/^The /, "")).test(tagline.text))) result.tagline = tagline;
-  for (const id of NOTE_SCENES) result.scenes[id] = line(raw?.scenes?.[id], 110);
+  for (const id of NOTE_SCENES) result.scenes[id] = line(raw?.scenes?.[id], 110, true);
   if (pack.tier === 1 && Array.isArray(raw?.projectSummaries)) {
     const labels = new Set([...shown].filter((label) => names.has(label)));
     for (const item of raw.projectSummaries.slice(0, 5)) {

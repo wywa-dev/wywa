@@ -9,36 +9,41 @@ import { notesFor, type SampledCorrections } from "../src/insights";
 import { correctionWords, trustCopy } from "../src/trust";
 
 const range = (lowPct: number, highPct: number): SampledCorrections => ({ method: "agent-sample", agents: ["claude"], sampleSize: 280, uncertain: 9, lowPct, highPct });
-const ESTIMATE = "Corrections: an estimate from 280 of your messages to claude, each read by the agent that received it.";
+const ESTIMATE = "Each message in that sample was read by the agent that received it: claude.";
 
-test("with the range, Trust leads with interruptions and adds the share of messages that were corrections", () => {
+test("with the range, Trust leads with interruptions and adds the share of messages that were corrections, in red, as its support", () => {
   expect(trustCopy(61, range(14, 22), "full")).toEqual({
-    heading: "Every red flicker is you stepping in.",
     hero: { count: 61 },
     statement: null,
-    lines: ["times you stopped an agent mid-turn.", "Corrections: about 1 in 6 of your messages, 14–22%"],
-    honesty: ESTIMATE,
+    label: "times you stopped an agent mid-turn.",
+    support: "14–22% of your messages corrected an agent, about 1 in 6.",
+    supportIsRange: true,
+    honesty: "Corrections estimated from 280 of your messages.",
+    more: ["Each red flicker is a time you stopped an agent mid-turn.", ESTIMATE],
   });
 });
-
 test("with the range and no interruptions, the range is the headline and no flicker is claimed", () => {
-  expect(trustCopy(0, range(14, 22), "full")).toEqual({ heading: null, hero: { text: "14–22%" }, statement: null, lines: ["of your messages were corrections, about 1 in 6.", "No interruptions on record."], honesty: ESTIMATE });
+  expect(trustCopy(0, range(14, 22), "full")).toEqual({
+    hero: { text: "14–22%" },
+    statement: null,
+    label: "of your messages were corrections, about 1 in 6.",
+    support: "No interruptions on record.",
+    supportIsRange: false,
+    honesty: "Corrections estimated from 280 of your messages.",
+    more: [ESTIMATE],
+  });
 });
-
-test("without the range, Trust shows no correction number and says corrections need the smarter mode", () => {
+test("without the range, Trust shows no correction number and its note says corrections need the smarter mode", () => {
   const c = trustCopy(1, null, "full");
-  expect(c.lines).toEqual(["time you stopped an agent mid-turn.", null]);
-  expect(c.honesty).toBe("Corrections need the smarter mode.");
+  expect([c.label, c.support, c.honesty, c.more]).toEqual(["time you stopped an agent mid-turn.", "Each red flicker is one of them.", "Corrections need the smarter mode.", []]);
   expect(JSON.stringify(c)).not.toMatch(/\d+ corrections?/i);
 });
-
 test("a light year never had to stop an agent and says nothing about corrections", () => {
   for (const c of [trustCopy(0, null, "full"), trustCopy(0, undefined, "full")]) {
-    expect(c).toEqual({ heading: null, hero: null, statement: "You never had to stop an agent.", lines: null, honesty: null });
+    expect(c).toEqual({ hero: null, statement: "You never had to stop an agent.", label: null, support: null, supportIsRange: false, honesty: null, more: [] });
   }
   expect(trustCopy(0, null, "gone").statement).toBe("No interruptions on record.");
 });
-
 test("1 in N is said only where it lies inside the range and is at most a half; with none seen, the range is 'up to'", () => {
   const words = (l: number, h: number) => correctionWords(range(l, h));
   expect(words(0, 1)).toEqual({ range: "up to 1%", share: null });
@@ -54,12 +59,11 @@ test("1 in N is said only where it lies inside the range and is at most a half; 
 
 test("Trust says a range with no gloss, or 'up to', in both its shapes", () => {
   expect(trustCopy(0, range(0, 6), "full").hero).toEqual({ text: "up to 6%" });
-  expect(trustCopy(0, range(0, 6), "full").lines).toEqual(["of your messages were corrections.", "No interruptions on record."]);
-  expect(trustCopy(0, range(60, 74), "full").lines).toEqual(["of your messages were corrections.", "No interruptions on record."]);
-  expect(trustCopy(4, range(0, 6), "full").lines).toEqual(["times you stopped an agent mid-turn.", "Corrections: up to 6% of your messages"]);
-  expect(trustCopy(4, range(75, 87), "full").lines).toEqual(["times you stopped an agent mid-turn.", "Corrections: 75–87% of your messages"]);
+  expect([trustCopy(0, range(0, 6), "full").label, trustCopy(0, range(0, 6), "full").support]).toEqual(["of your messages were corrections.", "No interruptions on record."]);
+  expect(trustCopy(0, range(60, 74), "full").label).toBe("of your messages were corrections.");
+  expect(trustCopy(4, range(0, 6), "full").support).toBe("up to 6% of your messages corrected an agent.");
+  expect(trustCopy(4, range(75, 87), "full").support).toBe("75–87% of your messages corrected an agent.");
 });
-
 test("a range of 0–0% is not one: Trust shows no correction number", () => {
   const slot = (corrections: unknown) => ({ state: "ready", data: { schema: 1, tier: 0, recap: { generatedAt: "2026-11-29T00:00:00", hash: "h" }, tagline: null, scenes: {}, projectSummaries: [], insights: [], voices: null, corrections } });
   expect(notesFor(slot(range(0, 0)), "h")?.corrections).toBeUndefined();
@@ -67,9 +71,8 @@ test("a range of 0–0% is not one: Trust shows no correction number", () => {
 });
 
 test("with records that start late, a year with no interruptions says only that none are on record", () => {
-  expect(trustCopy(0, null, "partial")).toEqual({ heading: null, hero: null, statement: "No interruptions on record.", lines: null, honesty: null });
+  expect(trustCopy(0, null, "partial")).toEqual({ hero: null, statement: "No interruptions on record.", label: null, support: null, supportIsRange: false, honesty: null, more: [] });
 });
-
 /** Two days: a prompt and work on the first, and one interruption alone on the second. */
 function interruptionOnItsOwnDay() {
   const r = structuredClone(sampleRecap()) as any;

@@ -15,27 +15,15 @@ const sample = sampleRecap();
 const edges = edgeRecaps();
 const years = yearRecaps();
 const CASES = [{ name: "sample", recap: sample }, ...edges, ...years.slice(0, 2)];
-const contextCache = new WeakMap<object, ReturnType<typeof contextOf>>();
-const cachedContext = (recap: unknown) => {
-  let c = contextCache.get(recap as object);
-  if (!c) {
-    c = contextOf(recap as never);
-    contextCache.set(recap as object, c);
+/**
+ * Each case's plan at each shape, made when a loop reaches it and let go after: a test process never holds every
+ * fixture's plans at once (scripts/unit-tests.ts holds each process under a memory limit).
+ */
+function* plans() {
+  for (const { name, recap } of CASES) {
+    const c = contextOf(recap as never);
+    for (const shape of SHAPES) yield { name, recap, shape, n: c.d.n, plan: planStory(c, shape) };
   }
-  return c;
-};
-const plans = CASES.flatMap(({ name, recap }) => {
-  const c = cachedContext(recap);
-  return SHAPES.map((shape) => ({ name, recap, shape, n: c.d.n, plan: planStory(c, shape) }));
-});
-const eagerByRecap = new WeakMap<object, Partial<Record<Shape, PlannedBeat[]>>>();
-for (const p of plans) {
-  let byShape = eagerByRecap.get(p.recap as object);
-  if (!byShape) {
-    byShape = {};
-    eagerByRecap.set(p.recap as object, byShape);
-  }
-  byShape[p.shape] = p.plan;
 }
 
 function zeroBuf(out: Buf) {
@@ -102,7 +90,7 @@ test("float32 equality helper matches Bun's toEqual on NaN payloads, signed zero
 const CUT = { 1: { move: 1.5, alpha: 0.05, size: 0.5, light: 0.02 }, 16: { move: 16, alpha: 0.35, size: 3, light: 0.1 } } as const;
 
 test("no cut jumps: at 1 ms and 16 ms past every cut, stars, sizes and light carry on from where the beat before ended, in normal and reduced motion", () => {
-  for (const { name, shape, n, plan } of plans) {
+  for (const { name, shape, n, plan } of plans()) {
     const a = makeBuf(n);
     const b = makeBuf(n);
     for (const rm of [false, true])
@@ -129,7 +117,7 @@ test("no cut jumps: at 1 ms and 16 ms past every cut, stars, sizes and light car
 });
 
 test("each scene has exactly one bloom peak, and none or one with reduced motion", () => {
-  for (const { name, shape, plan } of plans)
+  for (const { name, shape, plan } of plans())
     for (const beats of scenes(plan))
       for (const rm of [false, true]) {
         const exposures = beats.flatMap((b) => Array.from({ length: Math.ceil(b.ms / 10) }, (_, k) => b.beat.light?.(k * 10, rm).exposure ?? 0));
@@ -145,7 +133,7 @@ test("a double bloom counts as two, and a light that only wavers at the threshol
 });
 
 test("with reduced motion each beat holds its settled state still once it has arrived: place, light, size, colour and its numbers", () => {
-  for (const { name, shape, n, plan } of plans) {
+  for (const { name, shape, n, plan } of plans()) {
     const a = makeBuf(n);
     const z = makeBuf(n);
     for (const b of plan) {
@@ -168,9 +156,9 @@ test("with reduced motion each beat holds its settled state still once it has ar
   }
 });
 
-test("a full year plays 55 to 90 seconds, and every scene in order", () => {
+test("a full year plays 55 to 90 seconds, its holds included, and every scene in order", () => {
   const order = ["sky", "clock", "out", "fleet", "year", "trust", "built", "constellation", "card"];
-  for (const { name, shape, plan } of plans) {
+  for (const { name, shape, plan } of plans()) {
     const s = scenes(plan).map((b) => b[0].scene);
     expect(s).toEqual(order.filter((x) => s.includes(x)));
     if (s.length === order.length) {
@@ -184,11 +172,11 @@ test("lazy story matches eager story on every fixture, both shapes, and several 
   const allCases = [{ name: "sample", recap: sample }, ...edges, ...years];
   const orders = ["forward", "reverse", "jump-end-then-mid", "warm-then-read"] as const;
   for (const { recap } of allCases) {
-    const c = cachedContext(recap);
+    const c = contextOf(recap as never);
     const n = c.d.n;
     const lf = makeBuf(n);
     for (const shape of SHAPES) {
-      const eager = eagerByRecap.get(recap as object)?.[shape] ?? planStory(c, shape);
+      const eager = planStory(c, shape);
       const eagerSig = eager.map((b) => ({ id: b.id, scene: b.scene, ms: b.ms }));
       const eagerData = eager.map((eb) => {
         const t = Math.round(eb.ms * 0.6);

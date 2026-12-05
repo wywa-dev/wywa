@@ -7,8 +7,14 @@ import { yearRecaps } from "./year-fixtures";
 
 export const DIST = resolve(import.meta.dir, "../dist/index.html");
 
+/**
+ * Chrome for every story check: WebGL in software where there is no GPU, and every host name resolving to nothing but
+ * the loopback address, so no check can open a connection off this machine.
+ */
+export const CHROME_ARGS = ["--enable-gpu", "--ignore-gpu-blocklist", "--enable-unsafe-swiftshader", "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1"];
+
 export async function launch(headed = false): Promise<Browser> {
-  return chromium.launch({ channel: "chrome", headless: !headed, args: ["--enable-gpu", "--ignore-gpu-blocklist", "--enable-unsafe-swiftshader", "--autoplay-policy=user-gesture-required", "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1"] });
+  return chromium.launch({ channel: "chrome", headless: !headed, args: [...CHROME_ARGS, "--autoplay-policy=user-gesture-required"] });
 }
 
 /**

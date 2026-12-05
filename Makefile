@@ -110,8 +110,9 @@ check-score: home
 
 check-story: home
 	cd story && $(call T,600) bun install --frozen-lockfile
-	cd story && $(call T,600) bun test test
+	cd story && $(call T,600) bun scripts/unit-tests.ts
 	cd story && $(call T,600) bun run build
+	cd story && $(call T,600) bun scripts/layout.ts
 	cd story && $(call T,1800) bun scripts/check.ts --headless $(if $(STORY_SHARD),--shard=$(STORY_SHARD))
 	cd story && $(call T,300) bun scripts/determinism.ts
 	cd story && $(call T,300) bun scripts/determinism.ts "--q=paused=1&nosound=1&frame=wide"
@@ -126,8 +127,9 @@ check-story-sweep: home
 
 check-story-rest: home
 	cd story && $(call T,600) bun install --frozen-lockfile
-	cd story && $(call T,600) bun test test
+	cd story && $(call T,600) bun scripts/unit-tests.ts
 	cd story && $(call T,600) bun run build
+	cd story && $(call T,600) bun scripts/layout.ts
 	cd story && $(call T,300) bun scripts/determinism.ts
 	cd story && $(call T,300) bun scripts/determinism.ts "--q=paused=1&nosound=1&frame=wide"
 	cd story && $(call T,600) bun scripts/context-loss.ts

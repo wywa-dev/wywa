@@ -1,8 +1,10 @@
-import { AXIS, COL, FRAMES, NOTE, beatIncluded, hoursOf, makeBuf, sparseBoost, type Beat, type Buf, type Context, type Light, type Shape } from "../beats";
+import { FRAMES, beatIncluded, coverOf, hoursOf, makeBuf, sparseBoost, type Beat, type Buf, type Context, type Light, type Shape } from "../beats";
 import * as F from "../format";
-import { C_DIM, C_INK, C_WARM, COOL_A, COOL_B, LOOK, ROLE, WARM_A, WARM_B, hex, mix, type RGB } from "../palette";
+import { COOL_A, COOL_B, LOOK, ROLE, WARM_A, WARM_B, hex, mix, type RGB } from "../palette";
 import * as T from "../type";
+import * as Col from "../column";
 import { clamp, clamp01, easeInOutSine, easeOutCubic, lerp, ramp, smooth } from "../util";
+import { held, paceOf, type Pace } from "../pace";
 import { QUIET_LIGHT, blendLight, copyPoints, lightAtEnd, type PlannedBeat, type Prior } from "./plan";
 import { driftingSky } from "./trust";
 
@@ -77,6 +79,8 @@ export interface Facts {
   ship: boolean;
   files: number;
   covOn: boolean;
+  /** Whether there are agent records at all: without them, no line may say agents worked. */
+  worked: boolean;
   cover: string;
   shipCover: string;
   honesty: string;
@@ -114,10 +118,11 @@ export function readBuilt(c: Context): Facts {
     projects: beatIncluded("projects", c) && bodies.length > 0,
     ship: beatIncluded("ship", c),
     files,
+    worked: !cov.none,
     covOn,
-    cover: covOn ? (aloneAll > 0 && F.validDate(cov.from) ? `time alone since ${F.shortDate(cov.from)}` : cov.label) : "",
-    shipCover: covOn ? cov.label : "",
-    honesty: files > 0 ? "Counted from the commands and edits your agents ran." : "Counted from the commands your agents ran.",
+    cover: (covOn ? coverOf(cov, aloneAll > 0 && F.validDate(cov.from) ? `time alone since ${F.shortDate(cov.from)}` : cov.label) : null) ?? "",
+    shipCover: (covOn ? coverOf(cov) : null) ?? "",
+    honesty: files > 0 ? "Counted from your agents' commands and edits." : "Counted from your agents' commands.",
   };
 }
 
@@ -188,6 +193,33 @@ export function shipTiming(rows: Row[]) {
   };
 }
 export type ShipTiming = ReturnType<typeof shipTiming>;
+
+/** The projects' label and support arrive before the worlds light: within 1.5 s of the beat's start. */
+const PROJECT_LABEL_AT = 900;
+
+/** The projects' frame as words: the count, its label and the colour key's sentence. */
+function projectWords(f: Facts): [string, string, string] {
+  return [
+    F.int(f.total),
+    // With no agent records, the projects are the person's alone: no line says agents worked.
+    `${f.total === 1 ? "project" : "projects"} ${f.worked ? "you and your agents worked in." : "you worked in."}`,
+    f.aloneAll > 0 ? "Warm is your prompts, cool is their time alone." : "Warm is your prompts.",
+  ];
+}
+
+/**
+ * How long the projects and the ship play (`pace.ts`): the projects hold from the last world's name, the ship from
+ * the moment every counter has landed. The ship's frame says its title and each counter with its label.
+ */
+export function builtPace(f: Facts): { projects: Pace; ship: Pace } {
+  const ptm = projTiming(f);
+  const stm = shipTiming(f.rows);
+  return {
+    projects: paceOf(ptm.ms, ptm.last + 530, projectWords(f), TEXT_FADE, PROJECT_LABEL_AT + 600),
+    // The ship's words are its title and each counter's label, the last arriving as its counter starts.
+    ship: paceOf(stm.ms, stm.lock + 20, ["What your agents shipped.", ...f.rows.flatMap((r) => [r.v >= 1e6 ? millions(r.v) : F.int(r.v), r.label])], TEXT_FADE, stm.startAt(Math.max(0, stm.K - 1)) + 300),
+  };
+}
 
 // ───────────────────────── stars to draw with
 
@@ -529,9 +561,8 @@ function figureBox(shape: Shape, belt: boolean): { box: Box; band: Box | null } 
 }
 
 /** The coverage words' star, just before them. */
-function coverStar(shape: Shape, cover: string): [number, number] {
-  if (!cover) return [-100, -100];
-  return shape === "wide" ? [COL.x + 6, FRAMES.wide[1] - 54] : [540 - measure(cover, NOTE.size) / 2 - 16, 1846];
+function coverStar(shape: Shape, cover: string, extra: string | null = null): [number, number] {
+  return Col.noteDot(shape, cover, extra);
 }
 
 // ───────────────────────── the scene
@@ -562,7 +593,8 @@ export function built(c: Context, shape: Shape, prior: Prior) {
     const seen = makeBuf(d.n);
     fromOrigin.fill(seen, false);
     proj = projectsBeat(d, facts, ptm, shape, classify(d, seen, FH), fromOrigin, k1, a1);
-    plan.push({ id: "projects", scene: "built", ms: ptm.ms, beat: proj.beat });
+    const pace = builtPace(facts).projects;
+    plan.push({ id: "projects", scene: "built", ms: pace.ms, beat: held(proj.beat, pace), pace: pace });
   }
   let ship: ReturnType<typeof shipBeat> | null = null;
   if (facts.ship) {
@@ -570,7 +602,8 @@ export function built(c: Context, shape: Shape, prior: Prior) {
     /** The ziggurat rises from the ringed worlds' last frame, or from the scene before when there are no projects. */
     const before: Before = worlds ? { fill: (out, rm) => worlds.fill(ptm.ms, out, rm), light: (rm) => worlds.light!(ptm.ms, rm) } : fromOrigin;
     ship = shipBeat(d, facts, stm, shape, before, k1, a1);
-    plan.push({ id: "ship", scene: "built", ms: stm.ms, beat: ship.beat });
+    const pace = builtPace(facts).ship;
+    plan.push({ id: "ship", scene: "built", ms: pace.ms, beat: held(ship.beat, pace), pace: pace });
   }
   return { plan, facts, ptm, stm, origin, wide, probe: { proj: proj?.probe ?? null, ship: ship?.probe ?? null } };
 }
@@ -812,13 +845,16 @@ function projectsBeat(d: Data, f: Facts, tm: ProjTiming, shape: Shape, cls: Clas
       if (t <= at) return blendLight(QUIET_LIGHT, top, ramp(t, from, at - from, smooth));
       return blendLight(top, SETTLED, ramp(t, at, PEAK_FALL, smooth));
     },
-    text({ ctx, rm, hide, note }, local, fade) {
+    more: ({ hide }) => f.bodies.map((b, k) => `${hide ? `Project ${"ABCDE"[k]}` : b.name || "unnamed"}: ${subOf(b)}.`),
+    text({ ctx, rm, hide }, local, fade) {
       const t = Math.min(local, tm.ms);
       const at = (start: number, ms = 450) => fade * ramp(t, rm ? Math.min(start, RM_AT) : start, rm ? 0 : ms, smooth);
       const shown = tm.count(t, rm);
-      if (shown >= 1) hero(ctx, shape, F.int(shown), heroW, wide ? 400 : 380, at((tm.Q > 0 ? tm.beltAt : tm.first) - 60, 320), ROLE.number("projects"));
-      say(ctx, shape, `${F.plural(f.total, "project", "projects")}. ${f.aloneAll > 0 ? "Warm for your prompts, cool for time alone." : "Warm for your prompts."}`, wide ? 490 : 454, 32, at(tm.first - 200, 500) * 0.85, C_INK, 2);
-      agentNote(ctx, shape, note, wide ? 620 : 528, at(tm.last + 300, 500));
+      const hy = wide ? Col.GEO.wide.heroBase : 380;
+      const [, label, support] = projectWords(f);
+      if (shown >= 1) Col.hero(ctx, shape, F.int(shown), heroW, wide ? 213 : 190, ROLE.number("projects"), at((tm.Q > 0 ? tm.beltAt : tm.first) - 60, 320), hy);
+      const last = Col.label(ctx, shape, label, Col.labelY(shape, hy), at(PROJECT_LABEL_AT, 500));
+      Col.support(ctx, shape, support, last, at(PROJECT_LABEL_AT + 100, 500));
       f.bodies.forEach((b, k) => {
         const a = at(tm.igniteAt(rank[k]) + 80, 450);
         if (a <= 0.003) return;
@@ -828,10 +864,8 @@ function projectsBeat(d: Data, f: Facts, tm: ProjTiming, shape: Shape, cls: Clas
         const room = packed.room[k];
         const fl = T.fitLine(ctx, raw, 34, 22, 400, room);
         T.text(ctx, fl.s, x, y + LABEL_TOP + 30, { size: fl.size, weight: 400, alpha: a * (hide ? 0.8 : 1), rise: 6 });
-        const sub = T.fitLine(ctx, subOf(b), AXIS.size, 22, 400, room);
-        T.text(ctx, sub.s, x, y + LABEL_TOP + 64, { size: sub.size, weight: 400, alpha: a * AXIS.alpha, rise: 6, color: C_DIM });
       });
-      coverage(ctx, shape, f.cover, at(900, 400));
+      Col.note(ctx, shape, f.cover, null, at(900, 400));
     },
   };
   return { beat, probe: { rank, bodyStars, jewelStars, role, packed, sp, s, keyStar } };
@@ -1107,8 +1141,15 @@ function shipBox(shape: Shape): Box {
 }
 
 /** Where each counter sits: two columns. */
+/** A counter's centre and baseline: two centred cells either side of the column's middle. */
 function counterAt(shape: Shape, k: number): [number, number] {
-  return shape === "wide" ? [COL.x + (k % 2) * 380, 400 + Math.floor(k / 2) * 230] : [k % 2 ? 590 : 120, 1420 + Math.floor(k / 2) * 190];
+  return shape === "wide" ? [Col.GEO.wide.cx + (k % 2 ? 175 : -175), 470 + Math.floor(k / 2) * 230] : [k % 2 ? 770 : 310, 1420 + Math.floor(k / 2) * 190];
+}
+
+/** The counter's key star: just before its centred label. */
+function counterStar(shape: Shape, k: number, label: string): [number, number] {
+  const [x, y] = counterAt(shape, k);
+  return [x + 11 - measure(label, 26) / 2 - 16, y + 41];
 }
 
 function shipBeat(d: Data, f: Facts, tm: ShipTiming, shape: Shape, before: Before, k1: number, a1: number) {
@@ -1164,7 +1205,7 @@ function shipBeat(d: Data, f: Facts, tm: ShipTiming, shape: Shape, before: Befor
     keys.push(i);
   }
   for (let i = 0; i < n; i++) if (!taken[i]) role[i] = cls.sky[i] ? SKY : FADE;
-  const coverAt = coverStar(shape, f.shipCover);
+  const coverAt = coverStar(shape, f.shipCover, f.honesty);
 
   const from = makeBuf(n);
   let reduced: boolean | undefined;
@@ -1242,9 +1283,9 @@ function shipBeat(d: Data, f: Facts, tm: ShipTiming, shape: Shape, before: Befor
       if (R === KEY) {
         const k = site[i];
         if (k < f.rows.length) {
-          const [x, y] = counterAt(shape, k);
+          const [x, y] = counterStar(shape, k, f.rows[k].label);
           const on = rm ? 1 : ramp(t, tm.startAt(k) - 150, 400, smooth);
-          set(out, i, x + 7, y + 38, 15 * k1, 2.1 * on * a1, f.rows[k].c);
+          set(out, i, x, y, 15 * k1, 2.1 * on * a1, f.rows[k].c);
         } else {
           const on = rm ? 1 : ramp(t, 900, 400, smooth);
           set(out, i, coverAt[0], coverAt[1], 16 * k1, 1.6 * on * a1, PALE);
@@ -1353,10 +1394,10 @@ function shipBeat(d: Data, f: Facts, tm: ShipTiming, shape: Shape, before: Befor
       if (t <= at) return blendLight(QUIET_LIGHT, PEAK, ramp(t, fromT, at - fromT, smooth));
       return blendLight(PEAK, SETTLED, ramp(t, at, PEAK_FALL, smooth));
     },
-    text({ ctx, rm, note }, local, fade) {
+    text({ ctx, rm, stateFacts }, local, fade) {
       const t = Math.min(local, tm.ms);
       const at = (start: number, ms = 450) => fade * ramp(t, rm ? Math.min(start, RM_AT) : start, rm ? 0 : ms, smooth);
-      say(ctx, shape, "What your agents shipped.", wide ? 170 : 220, 46, at(450, 500), C_INK, 1);
+      Col.label(ctx, shape, "What your agents shipped.", wide ? 250 : 220, at(450, 500));
       f.rows.forEach((r, k) => {
         const [x, y] = counterAt(shape, k);
         const al = at(tm.startAt(k) - 60, 360);
@@ -1366,12 +1407,12 @@ function shipBeat(d: Data, f: Facts, tm: ShipTiming, shape: Shape, before: Befor
         const size = Math.max(64, Math.min(110, T.fitSize(ctx, widest, 110, wide ? 340 : 420, 280)));
         // A counter never reads 0: it starts on its first unit (or its first tenth of a million).
         const value = rm || p >= 1 ? r.v : Math.max(r.v >= 1e6 ? 1e5 : 1, Math.round(r.v * p));
-        T.number(ctx, rm || p >= 1 ? widest : fmt(r, value), x, y, { size, weight: 280, align: "left", alpha: al, color: ROLE.number(r.key) });
-        T.text(ctx, r.label, x + 22, y + 46, { size: 26, weight: 400, align: "left", alpha: al * 0.66 });
+        if (r.v < 1e6) stateFacts?.(`shipping.${r.key}`);
+        const w = T.numberWidth(ctx, widest, size, 280);
+        T.number(ctx, rm || p >= 1 ? widest : fmt(r, value), x - w / 2, y, { size, weight: 280, align: "left", alpha: al, color: ROLE.number(r.key) });
+        T.text(ctx, r.label, x + 11, y + 50, { size: 26, weight: 400, align: "center", alpha: al * 0.66 });
       });
-      agentNote(ctx, shape, note, wide ? 770 : 1714, at(tm.lock + 200, 500));
-      honesty(ctx, shape, f.honesty, wide ? 920 : 1792, at(tm.lock + 350, 500));
-      coverage(ctx, shape, f.shipCover, at(900, 400));
+      Col.note(ctx, shape, f.shipCover, f.honesty, at(900, 400));
     },
   };
   return { beat, probe: { role, site, sites, layerStars, keys, sp, pose } };
@@ -1389,50 +1430,6 @@ function invEaseOut(p: number) {
 }
 
 // ───────────────────────── type
-
-function say(ctx: CanvasRenderingContext2D, shape: Shape, str: string, y: number, size: number, alpha: number, color = C_INK, lines = 1, weight = 400): number {
-  if (shape === "wide") {
-    const big = Math.round(size * COL.k);
-    const w = T.fitWrap(ctx, str, big, Math.max(22, Math.round(big * 0.8)), weight, COL.w, lines);
-    if (alpha > 0.003) w.lines.forEach((l, k) => T.text(ctx, l, COL.x, y + k * w.size * 1.25, { size: w.size, weight, alpha, color, rise: 8, align: "left" }));
-    return w.lines.length * w.size * 1.25;
-  }
-  const w = T.fitWrap(ctx, str, size, Math.max(22, Math.round(size * 0.72)), weight, 980, lines);
-  if (alpha > 0.003) w.lines.forEach((l, k) => T.text(ctx, l, 540, y + k * w.size * 1.25, { size: w.size, weight, alpha, color, rise: 8 }));
-  return w.lines.length * w.size * 1.25;
-}
-
-/** The count, sized once for the final number so it never jumps as it climbs. */
-function hero(ctx: CanvasRenderingContext2D, shape: Shape, str: string, widest: string, y: number, alpha: number, color: string) {
-  if (alpha <= 0.003) return;
-  const wide = shape === "wide";
-  const size = wide ? Math.round(190 * COL.k) : 190;
-  const maxW = wide ? COL.w : 960;
-  const s = Math.max(96, Math.min(size, Math.floor((size * maxW) / Math.max(1, T.numberWidth(ctx, widest, size, 280)))));
-  T.number(ctx, str, wide ? COL.x : 540, y, { size: s, weight: 280, alpha, color, align: wide ? "left" : "center", rise: 10 });
-}
-
-/** The smarter mode's note: warm, two lines in the wide column, one across the portrait stage. */
-function agentNote(ctx: CanvasRenderingContext2D, shape: Shape, str: string | null | undefined, y: number, alpha: number) {
-  if (!str || alpha <= 0.003) return;
-  const wide = shape === "wide";
-  const f = T.fitWrap(ctx, str, wide ? 30 : 28, 24, 400, wide ? COL.w : 920, wide ? 2 : 1);
-  f.lines.forEach((l, k) => T.text(ctx, l, wide ? COL.x : 540, y + k * f.size * 1.28, { size: f.size, weight: 400, alpha: alpha * 0.82, color: C_WARM, rise: 6, align: wide ? "left" : "center" }));
-}
-
-function honesty(ctx: CanvasRenderingContext2D, shape: Shape, str: string, y: number, alpha: number) {
-  if (alpha <= 0.003) return;
-  const wide = shape === "wide";
-  const w = T.fitWrap(ctx, str, NOTE.size, NOTE.size, 400, wide ? COL.w : 980, 2);
-  w.lines.forEach((l, k) => T.text(ctx, l, wide ? COL.x : 540, y + k * NOTE.size * 1.3, { size: NOTE.size, weight: 400, alpha: alpha * NOTE.alpha, color: C_DIM, rise: 6, align: wide ? "left" : "center" }));
-}
-
-function coverage(ctx: CanvasRenderingContext2D, shape: Shape, cover: string, alpha: number) {
-  if (!cover || alpha <= 0.003) return;
-  const style = { size: NOTE.size, weight: 400, alpha: alpha * NOTE.alpha, color: C_DIM };
-  if (shape === "wide") T.text(ctx, cover, COL.x + 22, FRAMES.wide[1] - 44, { ...style, align: "left" });
-  else T.text(ctx, cover, 540, 1856, style);
-}
 
 // ───────────────────────── shared
 

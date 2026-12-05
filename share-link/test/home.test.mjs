@@ -57,8 +57,8 @@ test("the home page sets its words for every reader and hides the sky from them,
 
     assert.match(html, /<div class="sky" aria-hidden="true"><canvas><\/canvas><p class="name"><\/p><\/div>/);
     assert.ok(html.includes(`<h1><span>${esc(HERO.h1[0])}</span> <span class="end">${esc(HERO.h1[1]).replace(" were away", " were&nbsp;away")}</span></h1>`), "were away stays on one line");
-    for (const line of HERO.lede) assert.ok(html.replace(/<span class="nw">([^<]*)<\/span>/g, "$1").includes(`<span>${esc(line)}</span>`), line);
-    assert.ok(html.includes('<span class="nw">one-minute</span>') && styles[0].includes(".lede .nw{display:inline;white-space:nowrap}"), "a phone never breaks one-minute at its hyphen");
+    for (const line of HERO.lede) assert.ok(html.includes(`<span>${esc(line)}</span>`), line);
+    assert.ok(HERO.lede[1].includes("a short story") && !/minute/.test(HERO.lede.join(" ")), "the lede promises no length: the story's own play screen says how long it runs");
     assert.ok(styles[0].includes(".sky [hidden]{display:none}"), "a sky that gives up hides its canvas and name, which display:block would otherwise keep");
     assert.ok(HERO.lede[0].includes("Claude Code, Codex, T3 Code and Pi"), "the source list includes Pi");
     for (const line of [DEEP.h2, ...DEEP.lines, DEEP.close]) assert.ok(html.includes(esc(line)), line);

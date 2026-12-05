@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { writePage } from "../../cli/lib/page.js";
 import { sampleRecap } from "../../fixtures/gen";
+import { HINT_FADE_MS, HINT_REDUCED_FADE_MS } from "../src/column";
 import { launch, DIST } from "./browser";
 import { syntheticInsights } from "./insights-fixture";
 
@@ -133,6 +134,54 @@ try {
     const ds = await state(dc);
     check(`double-clicking Play in ${shapeName} keeps the film playing`, ds.playing && ds.pos > 150, `${ds.pos} ms, playing ${ds.playing}`);
     await dc.close();
+  }
+
+  const compact = await ctx.newPage();
+  await compact.addInitScript((notes) => {
+    window.__insights = { state: "ready", data: notes };
+    window.__recapIdentity = notes.recap;
+  }, syntheticInsights(sampleRecap(), "compact-controls"));
+  const cdp = await ctx.newCDPSession(compact);
+  for (const [height, bottom, withDetails] of [[280, 34, false], [280, 34, true], [300, 21, true]] as const) {
+    await compact.setViewportSize({ width: 844, height });
+    await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { top: 0, right: 47, bottom, left: 47 } });
+    await compact.goto(`${pathToFileURL(withDetails ? sharePage : DIST).href}?paused=1&nosound=1&t=999999`);
+    await compact.locator("#share").waitFor({ state: "visible" });
+    const frame = (await compact.locator("#frame").boundingBox())!;
+    const dock = (await compact.locator("#end-controls").boundingBox())!;
+    const rim = frame.y + frame.height * 802 / 1080;
+    const label = `844 × ${height} ${withDetails ? "with" : "without"} share details`;
+    const detailsVisible = Boolean(await compact.locator("#folder").textContent());
+    check(`${label}: dock clears the card dial`, dock.y >= rim && detailsVisible === withDetails, `dock y=${dock.y.toFixed(1)}, rim y=${rim.toFixed(1)}`);
+    if (withDetails) {
+      const notes = await compact.locator("#share").evaluate((share) => {
+        const bounds = share.getBoundingClientRect();
+        return Array.from(share.querySelectorAll<HTMLElement>("#folder, #link-note"), (note) => {
+          const box = note.getBoundingClientRect();
+          const style = getComputedStyle(note);
+          const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+          const whole = box.height > 0 && box.top >= bounds.top && box.bottom <= bounds.bottom && note.contains(hit)
+            && box.height <= parseFloat(style.lineHeight) + 0.5;
+          return { id: note.id, whole, ellipsis: style.textOverflow === "ellipsis", tooltip: !!note.title && note.title === note.textContent };
+        });
+      });
+      check(`${label}: full-height share notes with ellipses and full-text tooltips`, notes.every(({ whole, ellipsis, tooltip }) => whole && ellipsis && tooltip), JSON.stringify(notes));
+      const buttons = await compact.locator("#card-shape button:visible, .share-row button:visible, #replay:visible").all();
+      const reachable: boolean[] = [];
+      for (const button of buttons) reachable.push(await button.click({ trial: true, timeout: 3000 }).then(() => true, () => false));
+      check(`${label}: every share control is reachable`, reachable.length === 8 && reachable.every(Boolean), `${reachable.filter(Boolean).length}/${reachable.length}`);
+    }
+  }
+  await compact.close();
+
+  for (const [rm, fadeMs] of [[0, HINT_FADE_MS], [1, HINT_REDUCED_FADE_MS]]) {
+    const hintPage = await ctx.newPage();
+    await hintPage.goto(`file://${DIST}?paused=1&nosound=1&rm=${rm}`);
+    await hintPage.locator("#hint").waitFor({ state: "visible" });
+    await hintPage.keyboard.press("h");
+    const duration = await hintPage.locator("#hint").evaluate((hint) => parseFloat(getComputedStyle(hint).transitionDuration) * 1000);
+    check(`hint uses the shared ${rm ? "reduced-motion " : ""}fade duration`, duration === fadeMs, `${duration} ms, expected ${fadeMs} ms`);
+    await hintPage.close();
   }
 
   await page.goto(`${pathToFileURL(sharePage).href}?t=20000`);

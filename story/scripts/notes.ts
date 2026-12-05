@@ -34,20 +34,24 @@ const lines = Object.fromEntries(Object.entries(notes.scenes).map(([k, v]) => [k
 const SAMPLED_VOICES = voicesLine(notes.voices!.lowPct, notes.voices!.highPct)!;
 const RULE_VOICES = voicesLine(...rulesVoices(recap.voices)!)!;
 
-/** Every string each beat draws once it has settled, with wrapped lines whole. */
-const drawn = (page: Page) =>
-  page.evaluate(() => {
+/**
+ * Every string each beat says: what it draws once it has settled, with wrapped lines whole, then what it says only in
+ * the text version (`story.more`), where the smarter mode's scene notes go. With `framed`, the drawn words alone.
+ */
+const drawn = (page: Page, framed = false) =>
+  page.evaluate((framed) => {
     const s = (window as any).story;
     s.audit.on = true;
     const out: Record<string, string[]> = {};
-    for (const b of s.beats) {
+    s.beats.forEach((b: any, bi: number) => {
       s.renderAt(b.end - 420);
       const parts = new Set(s.audit.wraps.flatMap((w: any) => w.lines));
-      out[b.id] = [...s.audit.wraps.map((w: any) => w.whole), ...s.audit.draws.filter((d: any) => d.a > 0.05 && !parts.has(d.s)).map((d: any) => d.s)];
-    }
+      // A wrapped line can be recorded twice (its wrap and its join): each whole sentence once.
+      out[b.id] = [...new Set<string>(s.audit.wraps.map((w: any) => w.whole)), ...s.audit.draws.filter((d: any) => d.a > 0.05 && !parts.has(d.s)).map((d: any) => d.s), ...(framed ? [] : s.more(bi))];
+    });
     s.audit.on = false;
     return out;
-  });
+  }, framed);
 const drawer = (page: Page) =>
   page.evaluate(() => ({ button: !(document.getElementById("notes-btn") as HTMLButtonElement).hidden, items: [...document.querySelectorAll("#notes-list .notes-item")].map((e) => e.textContent ?? "") }));
 const share = (page: Page) =>
@@ -58,11 +62,13 @@ const share = (page: Page) =>
     return `${hash.slice(0, 16)} ${s.post().length}`;
   });
 const has = (d: Record<string, string[]>, beat: string, text: string) => !!d[beat]?.some((s) => s === text);
-const RANGE = "Corrections: about 1 in 6 of your messages, 14–22%";
-const ESTIMATE = "Corrections: an estimate from 280 of your messages to claude, each read by the agent that received it.";
+const RANGE = "14–22% of your messages corrected an agent, about 1 in 6.";
+const SHORT_ESTIMATE = "Corrections estimated from 280 of your messages.";
+const ESTIMATE = "Each message in that sample was read by the agent that received it: claude.";
 const NEEDS_SMARTER = "Corrections need the smarter mode.";
-/** Every line Trust draws that speaks of corrections. */
-const correctionLines = (d: Record<string, string[]>) => (d.trust ?? []).filter((s) => /correction/i.test(s));
+/** Every line Trust says that speaks of corrections. */
+const correctionLines = (d: Record<string, string[]>) => (d.trust ?? []).filter((s) => /correct/i.test(s));
+const starts = (d: Record<string, string[]>, beat: string, text: string) => !!d[beat]?.some((s) => s.startsWith(text));
 const anywhere = (d: Record<string, string[]>, text: string) => Object.values(d).some((xs) => xs.includes(text));
 
 const browser = await launch(process.argv.includes("--headed"));
@@ -102,20 +108,27 @@ try {
   for (const shape of ["portrait", "wide"]) {
     const page = await openStory(browser, `paused=1&nosound=1&frame=${shape}`, recap, shape === "wide" ? { width: 960, height: 540 } : { width: 540, height: 960 }, 1, { __insights: ready, __recapIdentity: identity });
     const d = await drawn(page);
+    const framed = await drawn(page, true);
     const beats = Object.keys(d);
     const last = (scene: string) => (page.evaluate((sc) => (window as any).story.beats.filter((b: any) => b.scene === sc).pop()?.id, scene) as Promise<string>);
+    const drawerItems = (await drawer(page)).items;
     for (const scene of NOTE_SCENES) {
+      if (!lines[scene]) continue;
       const host = await last(scene);
       const others = beats.filter((b) => b !== host && anywhere({ [b]: d[b] }, lines[scene]));
-      check(`${shape}: the ${scene} note is drawn on the scene's last beat, ${host}, and nowhere else`, has(d, host, lines[scene]) && others.length === 0, others.join(", "));
+      const repeated = scene === "fleet" || scene === "trust";
+      const where = repeated ? "in the drawer alone" : `in the text version after the scene's last beat, ${host}`;
+      const ok = repeated ? !anywhere(d, lines[scene]) : has(d, host, lines[scene]) && others.length === 0;
+      check(`${shape}: the ${scene} note is said ${where}, listed in the drawer and drawn on no frame`, ok && !anywhere(framed, lines[scene]) && drawerItems.some((x) => x.endsWith(lines[scene])), others.join(", "));
     }
     check(`${shape}: the agent's tagline takes the archetype's place on the name beat`, has(d, "name", notes.tagline!.text) && !anywhere(d, "You kept a whole section playing at once."), "");
-    check(`${shape}: Trust adds the sampled correction range and how it was sampled, and no count`, has(d, "trust", RANGE) && has(d, "trust", ESTIMATE) && correctionLines(d).length === 2, correctionLines(d).join(" | "));
+    check(`${shape}: Trust adds the sampled correction range and how it was sampled, and no count`, has(framed, "trust", RANGE) && has(framed, "trust", SHORT_ESTIMATE) && has(d, "trust", ESTIMATE) && correctionLines(d).length === 2, correctionLines(d).join(" | "));
     check(`${shape}: there is no Two voices scene`, !beats.includes("voices"), beats.join(", "));
     const fleet = await last("fleet");
     check(`${shape}: the fleet's Two voices line gives the sampled range, and no other beat does`, has(d, fleet, SAMPLED_VOICES) && beats.filter((b) => anywhere({ [b]: d[b] }, SAMPLED_VOICES)).length === 1, (d[fleet] ?? []).join(" | ").slice(0, 200));
     const dr = await drawer(page);
-    check(`${shape}: the Agent notes drawer offers both insights and the projects`, dr.button && dr.items.length === 3 && dr.items[2].startsWith("What you builtpersonal"), dr.items.map((x) => x.slice(0, 30)).join(" | "));
+    const sceneNotes = NOTE_SCENES.filter((sc) => lines[sc]).length;
+    check(`${shape}: the Agent notes drawer offers both insights, each scene's note and the projects`, dr.button && dr.items.length === 2 + sceneNotes + 1 && dr.items.at(-1)!.startsWith("What you builtpersonal") && NOTE_SCENES.every((sc) => !lines[sc] || dr.items.some((x) => x.endsWith(lines[sc]))), dr.items.map((x) => x.slice(0, 30)).join(" | "));
     if (shape === "portrait") base.card = await share(page);
     check(`${shape}: no page error and no request`, page.errLog.length === 0 && page.netLog.length === 0, [...page.errLog, ...page.netLog].join(" | "));
     await page.close();
@@ -126,10 +139,12 @@ try {
     const d = await drawn(page);
     const dr = await drawer(page);
     check("hidden: the personal built note goes, the SAFE notes stay", !anywhere(d, lines.built) && has(d, "alone", lines.sky) && has(d, "name", notes.tagline!.text), "");
-    check("hidden: the drawer keeps the SAFE insight alone, with no projects", dr.button && dr.items.length === 1 && dr.items[0].startsWith("Prompt volume"), dr.items.join(" | "));
+    const safeNotes = NOTE_SCENES.filter((sc) => notes.scenes[sc] && !notes.scenes[sc]!.personal).length;
+    const allNotes = NOTE_SCENES.filter((sc) => notes.scenes[sc]).length;
+    check("hidden: the drawer keeps the SAFE insight and the SAFE scene notes, with no projects", dr.button && dr.items.length === 1 + safeNotes && dr.items[0].startsWith("Prompt volume") && !dr.items.some((x) => x.includes(lines.built)), dr.items.join(" | "));
     await page.keyboard.press("h");
     const shown = await drawer(page);
-    check("H shows the personal notes again", shown.items.length === 3, String(shown.items.length));
+    check("H shows the personal notes again", shown.items.length === 2 + allNotes + 1, String(shown.items.length));
     await page.close();
   }
 
@@ -174,7 +189,7 @@ try {
     const vp = shape === "wide" ? { width: 960, height: 540 } : { width: 540, height: 960 };
     const off = await openStory(browser, `paused=1&nosound=1&frame=${shape}`, recap, vp, 1, { __insights: { state: "ready", data: { ...notes, corrections: undefined } }, __recapIdentity: identity });
     const d = await drawn(off);
-    check(`${shape}: without the range, Trust shows no correction number and says corrections need the smarter mode`, correctionLines(d).join() === NEEDS_SMARTER && has(d, "trust", "Every red flicker is you stepping in."), correctionLines(d).join(" | "));
+    check(`${shape}: without the range, Trust shows no correction number and says corrections need the smarter mode`, correctionLines(d).join() === NEEDS_SMARTER && has(d, "trust", "Each red flicker is one of them."), correctionLines(d).join(" | "));
     await off.close();
     const light = JSON.parse(readFileSync(join(import.meta.dir, "../../fixtures/edge/light-ten.json"), "utf8"));
     const lightNotes = { ...syntheticInsights(light, "light"), corrections: undefined };
@@ -244,7 +259,7 @@ try {
     const late = JSON.parse(readFileSync(join(import.meta.dir, "../../fixtures/edge/no-trust.json"), "utf8"));
     const page = await openStory(browser, "paused=1&nosound=1", late);
     const d = await drawn(page);
-    check("records that start late: Trust says no interruptions are on record, and since when", has(d, "trust", "No interruptions on record.") && has(d, "trust", "interruptions since 17 Aug") && !has(d, "trust", "You never had to stop an agent."), (d.trust ?? []).join(" | "));
+    check("records that start late: Trust says no interruptions are on record, and since when", has(d, "trust", "No interruptions on record.") && starts(d, "trust", "Interruptions since 17 Aug") && !has(d, "trust", "You never had to stop an agent."), (d.trust ?? []).join(" | "));
     await page.close();
   }
 
@@ -261,10 +276,12 @@ try {
         const draws = s.audit.draws;
         s.audit.on = false;
         const top = draws.find((d: any) => d.s === h);
-        const under = draws.find((d: any) => d.s.startsWith("of your messages were"));
+        // The label may wrap: its first line starts "of your messages".
+        const under = draws.find((d: any) => d.s.startsWith("of your messages"));
         return top && under ? { gap: under.ink[0] - top.ink[1], baseline: top.y0 + (top.y1 - top.y0) * 0.78 } : null;
       }, hero);
-      const home = shape === "wide" ? 520 : 476;
+      // The hero's baseline on every wide scene (src/column.ts GEO.wide.heroBase), and Trust's in portrait.
+      const home = shape === "wide" ? 470 : 476;
       check(`${shape}: the line under the "${hero}" headline keeps 30 px clear of its ink${/[a-z]/.test(hero) ? "" : ", and the headline keeps its place"}`, !!m && m.gap >= 30 && (/[a-z]/.test(hero) || Math.abs(m.baseline - home) < 0.5), JSON.stringify(m));
       await page.close();
     }

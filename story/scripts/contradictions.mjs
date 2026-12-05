@@ -24,10 +24,21 @@ const NEVER_STEPPED = [
  * interruptions alone, which session records count in full, so it is held to the recap's interruptions instead.
  */
 const NEVER_STOPPED = /^You never had to stop an agent\.$/;
+/**
+ * The run's label speaks of one run, the longest stretch with no step-in, never of the year, so it does not claim the
+ * person never stepped in (docs/SPEC.md, Scenes: While you were away).
+ */
+const ONE_RUN = /^the longest one agent kept working without you stepping in\.$/;
 const NEVER_WHY = "claims or implies you never stepped in; corrections are known only as a sampled range, so a year may have some whatever the rules found";
 
+/**
+ * A scene's one coverage note (story/src/beats.ts `coverNote`): where its records start, then each tool's later start or
+ * lost records, as one sentence. "Agent work since 8 Oct, Claude Code's since 23 Oct."
+ */
+const COVER_NOTE = /^(Agent work|Time alone|Interruptions) since (\d{1,2} [A-Z][a-z]{2})(?:, (?:[A-Z][\w ]*'s since \d{1,2} [A-Z][a-z]{2}|[A-Z][\w ]*'s records are gone))*(?:; early [A-Z][\w ,]* records are missing)?\.$/;
+
 /** The Dispatcher's evidence: whole sessions agents started, as a share of whole sessions. */
-const WHOLE = /^Whole sessions agents started: (\d+)%$/;
+const WHOLE = /^Whole sessions agents started: (\d+)%\.?$/;
 
 /** Lines that give one count of sessions agents started in the other count's words. */
 const MISWORDED = [
@@ -53,7 +64,7 @@ const worked = (n, unit) => `${num(n)} ${unit.startsWith("hour") ? "h" : "min"}`
  * The year's headline month: "hours in November." It counts up through each month as its tower rises and lands on the
  * last, so every month it names must be one the year shows (YEAR_MONTH below); the test of the scene holds where it lands.
  */
-const YEAR_MONTH = /^hours in ([A-Z][a-z]+(?: \d{4})?)\.$/;
+const YEAR_MONTH = /^(?:hours|agent hours for every hour you were there,) in ([A-Z][a-z]+(?: \d{4})?)\.$/;
 
 /** A month's longest run on "How your year changed": "14.6 h in Nov". */
 const YEAR_RUN = /^([\d.]+) h in ([A-Z][a-z]{2}(?: \d{4})?)$/;
@@ -123,6 +134,7 @@ const LINES = [
   [YEAR_MONTH, {}],
   [/^It (grew|eased off) from ([\d.]+) in ([A-Z][a-z]+(?: \d{4})?)\.$/, (m) => ({ year: m[1] === "grew" ? "grew" : "eased", yearFrom: `${m[2]} in ${m[3]}` })],
   [/^It held steady: ([\d.]+) in ([A-Z][a-z]+(?: \d{4})?)\.$/, (m) => ({ year: "steady", yearFrom: `${m[1]} in ${m[2]}` })],
+  [/^It held steady from ([A-Z][a-z]+(?: \d{4})?)\.$/, { year: "steady" }],
   [YEAR_RUN, (m) => ({ [`yearRun ${m[2]}`]: m[1] })],
   [/^(an hour you were there|your agents' hours|longest run)$/, {}],
   [/ ran overnight, with no word from you\.$/, { alone: "some", overnight: "some", night: "some" }],
@@ -154,20 +166,20 @@ const LINES = [
   [/^Short runs, quick turns, all day long\.$/, { typical: "short" }],
   [/^Every model you met, kept on speaking terms\.$/, {}],
   [/^Plenty of room left for your agents\.$/, {}],
-  [/^Longest run: (.+)$/, (m) => longest(m[1])],
-  [/^Typical run: (.+)$/, (m) => typical(m[1])],
-  [/^Runs a day: [\d,]+$/, {}],
+  [/^Longest run: (.+?)\.?$/, (m) => longest(m[1])],
+  [/^Typical run: (.+?)\.?$/, (m) => typical(m[1])],
+  [/^Runs a day: [\d,]+\.?$/, {}],
   [/^(Model families|Sources in steady use): /, {}],
-  [/^(Prompts|Active days): [\d,]+$/, {}],
-  [/^Agent records: gone$/, { records: "gone" }],
+  [/^(Prompts|Active days): [\d,]+\.?$/, {}],
+  [/^Agent records: gone\.?$/, { records: "gone" }],
   [/^Your agents did their best work while you slept\.$/, { alone: "some", overnight: "some", night: "some" }],
-  [/^(Alone time overnight|Overnight hours alone): (.+)$/, (m) => (zero(m[2]) ? {} : { alone: "some", overnight: "some", night: "some" })],
+  [/^(Alone time overnight|Overnight hours alone): (.+?)\.?$/, (m) => (zero(m[2]) ? {} : { alone: "some", overnight: "some", night: "some" })],
 
   [/^agents working at once\.$/, { fleet: "many" }],
   [/^agents at once(, at your peak)?$/, { fleet: "many" }],
   [/^You kept a whole section playing at once\.$/, { fleet: "many" }],
-  [/^Most at once: ([\d,]+)$/, (m) => atOnce(num(m[1]))],
-  [/^At once on a typical day: ([\d,]+)$/, (m) => (num(m[1]) === 0 ? { fleet: "none" } : {})],
+  [/^Most at once: ([\d,]+)\.?$/, (m) => atOnce(num(m[1]))],
+  [/^At once on a typical day: ([\d,]+)\.?$/, (m) => (num(m[1]) === 0 ? { fleet: "none" } : {})],
   [/^One at a time\.$/, { fleet: "one" }],
   [/^Your agents never overlapped\.$/, { fleet: "one" }],
 
@@ -205,11 +217,48 @@ const LINES = [
   [/^of your messages were corrections, about 1 in [\d,]+\.$/, { stepped: "some", corrected: "some" }],
   [/^of your messages were corrections\.$/, {}],
   [/^Corrections: an estimate from [\d,]+ of your messages to .+, each read by the agent that received it\.$/, {}],
+  [/^Each message in that sample was read by the agent that received it: .+\.$/, {}],
+  [/^Each red flicker is a time you stopped an agent mid-turn\.$/, { stepped: "some", interrupted: "some" }],
   [/^Corrections need the smarter mode\.$/, {}],
   [/^You let them fly, and stepped in the moment they drifted\.$/, { stepped: "some", interrupted: "some" }],
-  [/^(Prompts stopped mid-turn|Interruptions): (.+)$/, (m) => (zero(m[2]) ? {} : { stepped: "some", interrupted: "some" })],
+  [/^(Prompts stopped mid-turn|Interruptions): (.+?)\.?$/, (m) => (zero(m[2]) ? {} : { stepped: "some", interrupted: "some" })],
   [/^interruptions since /, {}],
   [/^agent work since (\d{1,2} [A-Z][a-z]{2})$/, (m) => ({ coverage: "partial", since: m[1] })],
+
+  // The copy pass (docs/SPEC.md, Scenes): each frame's hero, label, support and one note, and what moved to Read as text.
+  [/^Out of ([\d,]+) (hour|hours|minute|minutes) in all\.$/, (m) => ({ worked: worked(m[1], m[2]) })],
+  [COVER_NOTE, (m) => ({ coverage: "partial", ...(m[1] === "Agent work" ? { since: m[2] } : {}), ...(m[1] === "Time alone" ? { alone: "some" } : {}) })],
+  [/^Your latest night: (\d{2}):\d\d on .+\.$/, (m) => (Number(m[1]) < 6 ? { night: "some" } : {})],
+  [ONE_RUN, {}],
+  [/^It ran in .+?(?: and made [\d,]+ tool calls?)?\.$/, {}],
+  [/^It made [\d,]+ tool calls?\.$/, {}],
+  [/^agents working at once(?:, on [^,]+)?(?:, ([\d,]+) of them scripted)?\.$/, { fleet: "many" }],
+  [/^Your agents never overlapped(?: on .+)?\.$/, { fleet: "one" }],
+  [/^you started$/, {}],
+  [/^[\d,]+ of the day's(?: [\d,]+)? sessions shown\.$/, {}],
+  [/^Other agents wrote (?:about )?\d+(–\d+)?% of the instructions your agents got\.$/, {}],
+  [/^Of the (?:day's )?[\d,]+ sessions?(?: that day| shown)?, (?:you started [\d,]+)?(?:,? ?(?:and )?agents started ([\d,]+))?(?:,? ?(?:and )?scripts started [\d,]+)?\.(?: For [\d,]+, the records don't say who did\.)?$/, (m) => (m[1] && num(m[1]) > 0 ? { started: "some" } : {})],
+  [/^started by scripts$/, {}],
+  [/^[\d,]+ sessions? (?:this year|since [A-Z][a-z]{2} \d{4}) (was a scripted run|were scripted runs)\.$/, {}],
+  [/^Agents started [\d,]+ of the day's [\d,]+ sessions\.(?: Scripts started [\d,]+\.)?$/, { started: "some" }],
+  [/^[\d,]+ of them circle the agent that started them\. For the other [\d,]+, the records don't say which agent did(?:, or it isn't drawn here)?\.$/, { started: "some" }],
+  [/^The records don't say which agents started (them|the ones drawn here, or those agents aren't drawn)\.$/, { started: "some" }],
+  [/^(?:This year|Since [A-Z][a-z]{2} \d{4}), added up, your agents worked [\d,]+ (hour|hours|minute|minutes) in the [\d,]+ (hour|hours|minute|minutes) any of them was working\.$/, { fleet: "many" }],
+  [/^([\d,]+) subagents? (?:this year|since [A-Z][a-z]{2} \d{4})\.$/, (m) => ({ started: "some", subagents: String(num(m[1])) })],
+  [/^of the [\d,]+ sessions shown (was|were) started by other agents\.$/, { started: "some" }],
+  [/^Of the [\d,]+ sessions shown, agents started [\d,]+: [\d,]+ circle the agent that started them, and for the other [\d,]+ the records don't say which agent did, or it isn't shown\.$/, { started: "some" }],
+  [/^For (?:all [\d,]+ (?:of the day's sessions|sessions shown|sessions that day)|the 1 session that day), the records don't say who started (?:them|it)\.$/, {}],
+  [/^Of the day's [\d,]+ sessions, agents started ([\d,]+)(?: and scripts started [\d,]+)?; you started the other [\d,]+, or the records don't say who did\.$/, (m) => (num(m[1]) > 0 ? { started: "some" } : {})],
+  [/^Lit here: that day's deepest, .+ deep\.$/, { started: "some" }],
+  [/^Each red flicker is one of them\.$/, { stepped: "some", interrupted: "some" }],
+  [/^[1-9]\d*(–\d+)?% of your messages corrected an agent(?:, about 1 in [\d,]+)?\.$/, { stepped: "some", corrected: "some" }],
+  [/^up to \d+% of your messages corrected an agent\.$/, {}],
+  [/^Corrections estimated from [\d,]+ of your messages\.$/, {}],
+  [/^Warm is your prompts, cool is their time alone\.$/, { alone: "some" }],
+  [/^Warm is your prompts\.$/, {}],
+  [/^Early [A-Z][\w ,]* records are missing\.$/, {}],
+  [/^.+: [\d,]+ (hour|hours|minute|minutes) alone\.$/, { alone: "some" }],
+  [/^Drawn from your sessions on .+?(, and which agent started which)?\.$/, (m) => (m[1] ? { started: "some" } : {})],
 ];
 
 const COUNT = "[1-9][\\d,]*|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|[a-z]+teen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|a hundred";
@@ -295,6 +344,7 @@ const NEEDS_RECORDS = [
   /^(Your agents started )?[\d,]+ subagents? in all\.$/,
   /^What your agents shipped\.$/,
   /^hours in [A-Z][a-z]+( \d{4})?\.$/,
+  /^It (grew|eased off|held steady)\b/,
   YEAR_RUN,
   /^Time your agents worked alone/,
   / ran overnight, (with no word from|without) you\.$/,
@@ -304,6 +354,18 @@ const NEEDS_RECORDS = [
   /^set off their longest run\.$/,
   /^Your median run: /,
   /^[\d,]+ tool calls? in /,
+  /^Out of [\d,]+ (hour|hours|minute|minutes) in all\.$/,
+  ONE_RUN,
+  /^It (ran in|made) /,
+  /^agents working at once/,
+  /^Your agents never overlapped/,
+  /^Other agents wrote .+ of the instructions your agents got\.$/,
+  /^Agents started [\d,]+ of the day's/,
+  /circle the agent that started them\./,
+  /^(This year|Since [A-Z][a-z]{2} \d{4}), added up, your agents worked /,
+  /^[\d,]+ subagents? (this year|since [A-Z][a-z]{2} \d{4})\.$/,
+  /sessions shown (was|were) started by other agents\.$/,
+  /^agent hours for every hour you were there, /,
   /^((It|Each) )?orbits? the agent that started (it|them)\.$/,
   /^The other [\d,]+ came from /,
   /^Lit here: /,
@@ -391,7 +453,8 @@ export function recapFacts(recap) {
   if (t && typeof t === "object") {
     const started = count(t.agentStartedSessions) + count(t.subagentSessions);
     say("started", started > 0 ? "some" : "none", `${started} of ${count(t.sessions) + count(t.subagentSessions)} sessions started by agents`);
-    const [whole, sessions] = [count(t.agentStartedSessions), count(t.sessions)];
+    // Scripted runs are neither yours nor agents' (engine: `totals.scriptedSessions`), so they leave the denominator.
+    const [whole, sessions] = [count(t.agentStartedSessions), Math.max(0, count(t.sessions) - count(t.scriptedSessions))];
     say("wholeShare", `${sessions ? Math.round((whole / sessions) * 100) : 0}%`, `${whole} of ${sessions} whole sessions started by agents`);
     say("subagents", String(count(t.subagentSessions)), `${count(t.subagentSessions)} subagent sessions on record`);
   }
@@ -424,7 +487,8 @@ function capStated(lines, recap) {
   const total = count(recap?.fleet?.peakDay?.total);
   const drawn = Array.isArray(recap?.fleet?.peakDay?.sessions) ? recap.fleet.peakDay.sessions.length : 0;
   if (!(total > drawn && drawn > 0)) return [];
-  const stated = (line) => [/^([\d,]+) sessions? on your busiest day/, /\bthe ([\d,]+) sessions\b/].some((re) => num(re.exec(line)?.[1] ?? NaN) === drawn);
+  // "the 500 sessions shown" names the drawn sessions as what they are, never as the day's count.
+  const stated = (line) => [/^([\d,]+) sessions? on your busiest day/, /\bthe ([\d,]+) sessions\b(?! shown)/].some((re) => num(re.exec(line)?.[1] ?? NaN) === drawn);
   return lines.filter(stated);
 }
 
@@ -469,7 +533,7 @@ export function contradictions(lines, recap, { agent = [] } = {}) {
   const notes = new Set(agent.map((l) => String(l).trim()));
   const named = (line) => (notes.has(line) ? `agent: ${line}` : line);
   const misworded = all.filter((line) => !notes.has(line)).flatMap((line) => MISWORDED.filter(([bad]) => bad(line)).map(([, why]) => [line, why]));
-  const never = all.filter((line) => !(NEVER_STOPPED.test(line) && !notes.has(line)) && NEVER_STEPPED.some((re) => re.test(line)));
+  const never = all.filter((line) => !((NEVER_STOPPED.test(line) || ONE_RUN.test(line)) && !notes.has(line)) && NEVER_STEPPED.some((re) => re.test(line)));
   const out = never.map((line) => `never: ${JSON.stringify(named(line))} ${NEVER_WHY}`);
   for (const [topic, values] of Object.entries(topics)) {
     const keys = Object.keys(values);

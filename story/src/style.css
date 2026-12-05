@@ -24,6 +24,17 @@
   --warm: rgb(255 206 150);
   --cool: rgb(160 190 255);
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  /*
+   * The device's safe area. The story's frame is fitted inside it, so a notch, rounded corners or a home indicator never
+   * covers the frame, and the page's own controls, set the same distance in from the safe area's edge, keep the same
+   * place on the frame whatever the insets.
+   */
+  --sa-t: env(safe-area-inset-top, 0px);
+  --sa-r: env(safe-area-inset-right, 0px);
+  --sa-b: env(safe-area-inset-bottom, 0px);
+  --sa-l: env(safe-area-inset-left, 0px);
+  --safe-w: calc(100vw - var(--sa-l) - var(--sa-r));
+  --safe-h: calc(100dvh - var(--sa-t) - var(--sa-b));
   color-scheme: dark;
 }
 
@@ -72,6 +83,11 @@ body {
   cursor: pointer;
 }
 
+/* Under the safe area's insets the stage shows the colour the canvas's own edge fades to, so no seam shows between them. */
+.stage:not([data-fixed="true"]) {
+  background: var(--void);
+}
+
 .stage[data-fixed="true"] {
   aspect-ratio: 9 / 16;
   width: auto;
@@ -86,23 +102,24 @@ body {
 
 .frame {
   position: absolute;
-  inset: 0;
+  inset: var(--sa-t) var(--sa-r) var(--sa-b) var(--sa-l);
   z-index: 3;
   margin: auto;
   pointer-events: none;
   container-type: inline-size;
   aspect-ratio: 9 / 16;
-  height: min(100dvh, calc(100vw * 16 / 9));
+  height: min(var(--safe-h), calc(var(--safe-w) * 16 / 9));
   width: auto;
 }
 
 .stage[data-shape="wide"] .frame {
   aspect-ratio: 16 / 9;
-  width: min(100vw, calc(100dvh * 16 / 9));
+  width: min(var(--safe-w), calc(var(--safe-h) * 16 / 9));
   height: auto;
 }
 
 .stage[data-fixed="true"] .frame {
+  inset: 0;
   width: 100%;
   height: 100%;
 }
@@ -117,11 +134,33 @@ canvas {
   height: 100%;
 }
 
-.reading {
+/* The story's canvases fill the safe area (the page measures its box to size them); the stage's background runs on under the insets. */
+#story,
+.reading,
+.safe-box {
   position: absolute;
-  inset: 0;
+  top: var(--sa-t);
+  left: var(--sa-l);
+  width: calc(100% - var(--sa-l) - var(--sa-r));
+  height: calc(100% - var(--sa-t) - var(--sa-b));
+}
+
+.reading {
   z-index: 4;
   pointer-events: none;
+}
+
+.safe-box {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.stage[data-fixed="true"] #story,
+.stage[data-fixed="true"] .reading,
+.stage[data-fixed="true"] .safe-box {
+  inset: 0;
+  width: 100%;
+  height: 100%;
 }
 
 .probe {
@@ -376,6 +415,7 @@ canvas {
 .play-screen {
   position: absolute;
   inset: 0;
+  padding: var(--sa-t) var(--sa-r) var(--sa-b) var(--sa-l);
   z-index: 2;
   display: grid;
   place-items: center;
@@ -393,13 +433,13 @@ canvas {
   position: relative;
   container-type: inline-size;
   aspect-ratio: 9 / 16;
-  height: min(100dvh, calc(100vw * 16 / 9));
+  height: min(var(--safe-h), calc(var(--safe-w) * 16 / 9));
   width: auto;
 }
 
 .stage[data-shape="wide"] .play-frame {
   aspect-ratio: 16 / 9;
-  width: min(100vw, calc(100dvh * 16 / 9));
+  width: min(var(--safe-w), calc(var(--safe-h) * 16 / 9));
   height: auto;
 }
 
@@ -520,21 +560,18 @@ canvas {
   transition: filter 120ms ease;
 }
 
-.stage[data-reduced-motion="true"] .hint {
-  transition-duration: 200ms;
-}
-
 .hint {
   position: absolute;
   left: 50%;
   bottom: calc(2.4% + env(safe-area-inset-bottom));
   transform: translateX(-50%);
   font-size: 12px;
+  line-height: 1;
   letter-spacing: 0.04em;
   color: var(--ink-dim);
   white-space: nowrap;
   pointer-events: none;
-  transition: opacity 800ms ease;
+  transition: opacity var(--hint-fade, 0ms) ease;
 }
 
 .hint.gone {
@@ -686,7 +723,8 @@ canvas {
   overflow: hidden;
 }
 
-.share-controls {
+.share-controls,
+.share-actions {
   flex: 0 1 auto;
   min-height: 0;
   width: 100%;
@@ -700,7 +738,12 @@ canvas {
   scrollbar-width: none;
 }
 
-.share-controls::-webkit-scrollbar {
+.share-actions {
+  display: contents;
+}
+
+.share-controls::-webkit-scrollbar,
+.share-actions::-webkit-scrollbar {
   display: none;
 }
 
@@ -742,7 +785,7 @@ canvas {
 }
 
 .stage:not([data-fixed="true"])[data-shape="wide"] .frame > .end-controls > .share {
-  bottom: calc((min(100dvh, calc(100vw * 9 / 16)) - 100dvh) / 2 + 4px + env(safe-area-inset-bottom));
+  bottom: calc((min(var(--safe-h), calc(var(--safe-w) * 9 / 16)) - var(--safe-h)) / 2 + 4px);
 }
 
 .stage[data-shape="wide"] .frame > .end-controls > .replay {
@@ -907,9 +950,9 @@ canvas {
   left: 50%;
   right: auto;
   transform: translateX(-50%);
-  width: min(calc(100vw - 20px), 440px);
+  width: min(calc(var(--safe-w) - 20px), 440px);
   top: 78.4%;
-  bottom: calc((min(100dvh, calc(100vw * 16 / 9)) - 100dvh) / 2 + 4px + env(safe-area-inset-bottom));
+  bottom: calc((min(var(--safe-h), calc(var(--safe-w) * 16 / 9)) - var(--safe-h)) / 2 + 4px);
 }
 
 /* Compact spacing on short viewports so portrait and landscape phones keep every row crisp and comfortably inside the stage. */
@@ -964,7 +1007,7 @@ canvas {
 /* On narrow phones (e.g. 320×568), keep all four share buttons on one single row so status and Replay always fit without clipping. */
 @media (max-width: 380px) {
   .stage:not([data-shape="wide"]) .frame > .end-controls {
-    width: min(calc(100vw - 12px), 440px);
+    width: min(calc(var(--safe-w) - 12px), 440px);
   }
   .stage:not([data-shape="wide"]) .frame > .end-controls .share-row,
   .card-preview-controls .share-row {
@@ -1046,11 +1089,11 @@ canvas {
     gap: 1px;
   }
   .stage:not([data-fixed="true"])[data-shape="wide"] .frame > .end-controls > .share {
-    bottom: calc((min(100dvh, calc(100vw * 9 / 16)) - 100dvh) / 2 + 2px + env(safe-area-inset-bottom));
+    bottom: calc((min(var(--safe-h), calc(var(--safe-w) * 9 / 16)) - var(--safe-h)) / 2 + 2px);
   }
   .stage[data-shape="wide"] .frame > .end-controls > .replay {
     left: 7.3%;
-    bottom: calc(4px + env(safe-area-inset-bottom));
+    bottom: 4px;
     transform: none;
     min-height: 24px;
     font-size: 11px;
@@ -1097,7 +1140,7 @@ canvas {
 /*
  * Ultra-short landscape windows (below 320 px tall, e.g. 844×280 with a 34 px bottom safe-area inset, 812×300, 568×254):
  * below the full end screen's minimum height, dock controls and Replay into one compact safe-area-bounded bar right of npx wywa
- * with `.share-controls` scrolling and `#share-status` pinned so recovery actions are never clipped.
+ * with the actions scrolling below the dial and notes and status outside that scroll area.
  */
 @media (max-height: 315px) {
   .stage[data-shape="wide"] .frame > .end-controls {
@@ -1107,7 +1150,7 @@ canvas {
     justify-content: flex-end;
     gap: 8px;
     position: absolute;
-    left: 30%;
+    left: calc(var(--cmd-left, 8%) + var(--cmd-width, 22%) + 8px);
     right: 8px;
     width: fit-content;
     margin-left: auto;
@@ -1120,15 +1163,21 @@ canvas {
     pointer-events: auto;
   }
   .stage:not([data-fixed="true"])[data-shape="wide"] .frame > .end-controls {
-    right: calc((min(100vw, calc(100dvh * 16 / 9)) - 100vw) / 2 + 8px + env(safe-area-inset-right));
-    bottom: calc((min(100dvh, calc(100vw * 9 / 16)) - 100dvh) / 2 + 2px + env(safe-area-inset-bottom));
+    right: calc((min(var(--safe-w), calc(var(--safe-h) * 16 / 9)) - var(--safe-w)) / 2 + 8px);
+    bottom: calc((min(var(--safe-h), calc(var(--safe-w) * 9 / 16)) - var(--safe-h)) / 2 + 2px);
   }
   .stage[data-shape="wide"] .frame > .end-controls > .share {
     position: static;
     inset: auto;
     flex: 1 1 auto;
     min-width: 0;
-    max-height: min(74px, calc(100dvh - 50px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
+    display: grid;
+    grid-template:
+      "actions actions" minmax(0, 1fr)
+      "notes status" auto
+      / minmax(24px, 1fr) auto;
+    /* The wide dial's outer rim ends at 74.3% of the frame. Reserve the bottom quarter for the dock, including its padding. */
+    max-height: max(22px, calc(min(var(--safe-h), var(--safe-w) * 9 / 16) * 0.25 - 8px));
     gap: 1px;
   }
   .stage[data-shape="wide"] .frame > .end-controls > .replay {
@@ -1153,9 +1202,34 @@ canvas {
   .stage[data-shape="wide"] .frame > .end-controls .share-row {
     gap: 0 8px;
   }
+  .stage[data-shape="wide"] .frame > .end-controls .share-controls {
+    display: contents;
+  }
+  .stage[data-shape="wide"] .frame > .end-controls .share-actions {
+    display: flex;
+    grid-area: actions;
+    align-self: stretch;
+  }
+  .stage[data-shape="wide"] .frame > .end-controls .share-notes {
+    grid-area: notes;
+    contain: inline-size;
+    flex-direction: row;
+    justify-content: center;
+    gap: min(8px, 4%);
+  }
   .stage[data-shape="wide"] .frame > .end-controls .share-note {
     font-size: 10px;
     line-height: 1.2;
+  }
+  .stage[data-shape="wide"] .frame > .end-controls .share-status {
+    grid-area: status;
+  }
+  .stage[data-shape="wide"] .frame > .end-controls .share-notes > .share-note {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
   }
   .card-preview[open] {
     padding: calc(6px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) calc(4px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left));
@@ -1176,12 +1250,6 @@ canvas {
     min-height: 22px;
     font-size: 10.5px;
     padding: 2px 2px;
-  }
-}
-
-@media (max-height: 315px) and (min-width: 740px) {
-  .stage[data-shape="wide"] .frame > .end-controls {
-    left: 44%;
   }
 }
 

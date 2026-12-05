@@ -21,7 +21,7 @@ export function syntheticInsights(recap: any, hash: string): AgentInsights {
   const projects: any[] = Array.isArray(recap.projects) ? recap.projects : [];
   const lead = projects.find((p) => p?.label);
   const hours = (m: number) => (m < 60 ? `${int(m)} minutes` : `${int(m / 60)} hours`);
-  const safe = (text: string) => ({ text, personal: false });
+  const safe = (text: string, factKey?: string) => ({ text, personal: false, ...(factKey && { factKeys: [factKey] }) });
   const v = recap.voices ?? {};
   const all = n(v.person) + n(v.agent) + n(v.uncertain);
   const upper = all ? (n(v.agent) + n(v.uncertain)) / all : 0;
@@ -31,12 +31,12 @@ export function syntheticInsights(recap: any, hash: string): AgentInsights {
     recap: { generatedAt: String(recap.generatedAt ?? ""), hash },
     tagline: prompts ? safe(`${int(prompts)} prompts set the course.`) : null,
     scenes: {
-      sky: !minutes ? null : alone > 0 ? safe(`Your agents spent ${Math.round((alone / minutes) * 100)}% of their hours with no word from you.`) : safe("You stayed close for every hour they worked."),
+      sky: !minutes ? null : alone > 0 ? safe(`Your agents spent ${Math.round((alone / minutes) * 100)}% of their hours with no word from you.`, "agentWork.aloneSharePct") : safe("You stayed close for every hour they worked."),
       clock: prompts ? safe(`Your prompts came on ${int(days)} days this year.`) : null,
-      out: overnight > 0 ? safe(`${hours(overnight)} of their time alone ran between midnight and 6 a.m.`) : run > 0 ? safe(`Their longest run took ${hours(run)}.`) : null,
-      fleet: peak >= 2 ? safe(`At the peak, ${int(peak)} agents worked at once.`) : peak === 1 ? safe("Your agents took turns, one at a time.") : null,
-      trust: interruptions > 0 ? safe(`You stopped an agent mid-turn ${int(interruptions)} times.`) : null,
-      built: lead ? { text: `Most of the shipping happened in ${lead.label}.`, personal: true } : commits > 0 ? safe(`Your agents made ${int(commits)} commits.`) : null,
+      out: overnight > 0 ? safe(`${hours(overnight)} of their time alone ran between midnight and 6 a.m.`, overnight < 60 ? "agentWork.minutesAloneOvernight" : "agentWork.hoursAloneOvernight") : run > 0 ? safe(`Their longest run took ${hours(run)}.`) : null,
+      fleet: peak >= 2 ? safe(`At the peak, ${int(peak)} agents worked at once.`, "fleet.peakParallel") : peak === 1 ? safe("Your agents took turns, one at a time.") : null,
+      trust: interruptions > 0 ? safe(`You stopped an agent mid-turn ${int(interruptions)} times.`, "trust.interruptions") : null,
+      built: lead ? { text: `Most of the shipping happened in ${lead.label}.`, personal: true } : commits > 0 ? safe(`Your agents made ${int(commits)} commits.`, "shipping.commitsByAgents") : null,
     },
     projectSummaries: projects.filter((p) => p?.label).slice(0, 3).map((p) => ({ label: String(p.label), summary: `${int(n(p.prompts))} prompts went into it.` })),
     insights: [

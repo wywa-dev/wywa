@@ -6,6 +6,8 @@ export type AgentCli = "claude" | "codex";
 export interface AgentLine {
   text: string;
   personal: boolean;
+  /** Scene notes only. Fact-pack keys include their scope within the recap identified by the slot. */
+  factKeys?: string[];
 }
 
 /** The page publishes this identity in the `wywo-recap` JSON slot beside its recap. */

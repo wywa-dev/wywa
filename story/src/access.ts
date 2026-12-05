@@ -8,6 +8,8 @@ export interface Told {
   beatAt(ms: number): number;
   /** Beat `bi`'s settled words in reading order, as drawn with the options and notes it has now. */
   words(bi: number): string[];
+  /** What beat `bi` says only in the text version, after its words: the lines that left its frame, and its scene's note. */
+  more(bi: number): string[];
   /** How far into beat `bi` its settled words are all drawn, in ms. */
   settleMs(bi: number): number;
 }
@@ -29,6 +31,9 @@ export function newWords(s: Told, bi: number): string[] {
   const items = fresh(s.words(bi), before.map((k) => s.words(k)));
   return before.length ? items : [s.scenes[sceneOf(s, bi)].title, ...items];
 }
+
+/** What the live region says for beat `bi`: its new words, then what it says only in the text version. */
+export const sayOf = (s: Told, bi: number) => [...newWords(s, bi), ...s.more(bi)];
 
 /** The canvas's name for the scene at `ms`: which scene, and where it falls in the story. */
 export function canvasName(s: Told, ms: number): string {
@@ -72,7 +77,7 @@ export class Narrator {
     const bi = this.s.beatAt(ms);
     if (this.said.has(bi) || ms < this.s.beats[bi].start + this.s.settleMs(bi)) return null;
     this.said.add(bi);
-    const words = newWords(this.s, bi);
+    const words = sayOf(this.s, bi);
     if (!words.length) return null;
     this.spoke = { bi, text: spoken(words) };
     return this.spoke.text;
@@ -84,7 +89,7 @@ export class Narrator {
    */
   stale(): boolean {
     if (!this.spoke) return false;
-    const now = this.s.beats[this.spoke.bi] ? spoken(newWords(this.s, this.spoke.bi)) : "";
+    const now = this.s.beats[this.spoke.bi] ? spoken(sayOf(this.s, this.spoke.bi)) : "";
     if (now === this.spoke.text) return false;
     this.spoke = null;
     return true;
@@ -93,13 +98,16 @@ export class Narrator {
 
 type Scene = { title: string; beats: string[][] };
 
-/** The story's text scene by scene, from beat `from` to `upTo`: each scene's title and the words its beats draw once settled, each said once, as phrases. */
-export function textOf(s: Pick<Told, "beats" | "scenes" | "words">, upTo = s.beats.length - 1, from = 0): Scene[] {
+/**
+ * The story's text scene by scene, from beat `from` to `upTo`: each scene's title and the words its beats draw once
+ * settled, each said once, as phrases, then what each beat says only here (`Told.more`).
+ */
+export function textOf(s: Pick<Told, "beats" | "scenes" | "words" | "more">, upTo = s.beats.length - 1, from = 0): Scene[] {
   const out: Scene[] = [];
   for (let bi = from; bi <= upTo; bi++) {
     const before = earlier(s, bi);
     if (!before.length || !out.length) out.push({ title: before.length ? "" : s.scenes[sceneOf(s, bi)].title, beats: [] });
-    out[out.length - 1].beats.push(phrases(fresh(s.words(bi), before.map((k) => s.words(k)))));
+    out[out.length - 1].beats.push([...phrases(fresh(s.words(bi), before.map((k) => s.words(k)))), ...s.more(bi)]);
   }
   return out;
 }

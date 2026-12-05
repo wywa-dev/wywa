@@ -1,10 +1,13 @@
-import { COL, FIG, FRAMES, makeBuf, markFromLine, sparseBoost, type Beat, type Buf, type Context, type Light, type Shape } from "../beats";
+import { COL, FIG, FRAMES, SOURCE_NAMES, makeBuf, markFromLine, sparseBoost, type Beat, type Buf, type Context, type Light, type Shape } from "../beats";
+import * as F from "../format";
 import { archetypeOf, knownArchetype } from "../archetypes";
 import { COOL, DUST } from "../data";
 import { placeFigure } from "../fleet";
-import { C_DIM, C_INK, C_WARM, COOL_A, COOL_B, LOOK, ROLE, WARM_A, WARM_B, hex, mix, type RGB } from "../palette";
+import { C_DIM, C_INK, COOL_A, COOL_B, LOOK, ROLE, WARM_A, WARM_B, hex, mix, type RGB } from "../palette";
 import * as T from "../type";
+import * as Col from "../column";
 import { allocate, clamp, clamp01, easeInOutCubic, easeOutCubic, hashString, lerp, ramp, smooth } from "../util";
+import { held, paceOf, type Pace } from "../pace";
 import { QUIET_LIGHT, blendLight, copyPoints, lightAtEnd, type PlannedBeat, type Prior } from "./plan";
 
 const TAU = Math.PI * 2;
@@ -20,6 +23,19 @@ const TAU = Math.PI * 2;
 export const JOIN_MS = 4000;
 export const NAME_MS = 5600;
 const TEXT_FADE = 300;
+/** The name's one line of evidence arrives with its tagline, within the beat's first two seconds. */
+const SUPPORT_AT = 1250;
+
+/**
+ * How long the join and the name play (`pace.ts`): the join holds its title and where the mark was drawn from, from the
+ * moment the provenance has landed; the name holds the name, its tagline and its one line of evidence.
+ */
+export function constellationPace(f: Facts): { join: Pace; name: Pace } {
+  return {
+    join: paceOf(JOIN_MS, 1620, ["Your constellation.", f.provenance], 0),
+    name: paceOf(NAME_MS, SUPPORT_AT + 520, [f.name, f.tagline, f.support], TEXT_FADE),
+  };
+}
 const TRAVEL_MS = 820;
 const RM_AT = 650;
 const RM_PEAK = 900;
@@ -57,6 +73,7 @@ export interface Facts {
   name: string;
   tagline: string;
   evidence: { label: string; value: string }[];
+  support: string | null;
   provenance: string;
   worked: boolean;
 }
@@ -65,7 +82,7 @@ const INT_VAL = /^\d{1,3}(,\d{3})*$|^\d+$/;
 const PCT_VAL = /^\d{1,3}%$/;
 const DUR_VAL = /^(none|under a minute|\d+ min|\d+ h( \d+ min)?)$/;
 const FAMILIES = new Set(["claude", "codex", "gemini", "gpt", "o1", "o3", "o4", "llama", "mistral", "qwen", "deepseek", "grok", "other"]);
-const SOURCES = new Set(["Claude Code", "Codex", "Pi", "T3 Code", "Cursor"]);
+const SOURCES = new Set(Object.values(SOURCE_NAMES));
 
 function listOf(value: string, allowed: Set<string>): boolean {
   const parts = value
@@ -115,13 +132,15 @@ function safeEvidence(id: unknown, raw: unknown): { label: string; value: string
 export function readFacts(c: Context): Facts {
   const { d, fleet, fig } = c;
   const R = d.recap;
-  const S = fleet.sessions.length;
-  const day = R.fleet?.peakDay;
-  const dayTotal = Number.isInteger(day?.total) && day!.total >= S ? day!.total : null;
-  const provenance = fig.from === "fleet" ? markFromLine(S, dayTotal) : fig.from === "days" ? "Drawn from your busiest days." : "Drawn from the hours you worked.";
+  const peakAt = R.fleet?.peakParallel?.at;
+  const dayDate = F.validDate(peakAt) ? peakAt : R.fleet?.peakDay?.date;
+  const date = F.validDate(dayDate) ? F.longDate(dayDate) : null;
+  const provenance = fig.from === "fleet" ? markFromLine(date, fleet.moons > 0) : fig.from === "days" ? "Drawn from your busiest days." : "Drawn from the hours you worked.";
   const arch = archetypeOf(R.archetype?.id);
   const evidence = safeEvidence(R.archetype?.id, R.archetype?.evidence);
-  return { name: arch.name, tagline: arch.tagline, evidence, provenance, worked: num(R.agentWork?.minutes) > 0 };
+  /** One evidence row stays on the frame as the support; the rest are said in Read as text. */
+  const support = evidence[0] ? `${evidence[0].label}: ${evidence[0].value}.` : null;
+  return { name: arch.name, tagline: arch.tagline, evidence, support, provenance, worked: num(R.agentWork?.minutes) > 0 };
 }
 
 // ───────────────────────── the mark
@@ -547,6 +566,7 @@ export interface Layout {
   /** The archetype's tagline as laid out, and the size and width an agent's tagline is fitted to in its two lines. */
   tag: { lines: string[]; size: number; y: number; max: number; width: number };
   rows: Row[];
+  support: string | null;
   /** The smarter mode's note: its first baseline, under the evidence. */
   noteY: number;
 }
@@ -556,54 +576,33 @@ function meterCtx(): CanvasRenderingContext2D | null {
   if (meter === undefined) meter = typeof document === "undefined" ? null : document.createElement("canvas").getContext("2d");
   return meter;
 }
-function width(str: string, size: number, weight: number) {
-  const m = meterCtx();
-  return m ? T.measure(m, str, size, weight) : str.length * size * 0.52;
-}
-
 function layoutOf(shape: Shape, geo: Geo, f: Facts, rm: boolean): Layout {
   const wide = shape === "wide";
   const m = meterCtx();
   const fitLine = (s: string, size: number, min: number, weight: number, w: number) => (m ? T.fitLine(m, s, size, min, weight, w) : { s, size: Math.min(size, Math.floor(w / (s.length * 0.52))) });
   const fitWrap = (s: string, size: number, min: number, weight: number, w: number, lines: number) => (m ? T.fitWrap(m, s, size, min, weight, w, lines) : { lines: s ? [s] : [], size });
-  const x = wide ? COL.x : 540;
-  const align: CanvasTextAlign = wide ? "left" : "center";
+  const x = Col.GEO[shape].cx;
+  const align: CanvasTextAlign = "center";
   const titleSize = wide ? Math.round(46 * COL.k) : 46;
   const titleNameY = wide ? 300 : 220;
-  const titleJoinY = wide ? (rm ? titleNameY : 470) : 220;
+  const titleJoinY = wide ? (rm ? titleNameY : Col.GEO.wide.heroBase) : 220;
   const below = geo.cy + geo.ringR;
-  const provW = fitWrap(f.provenance, wide ? 34 : 30, wide ? 26 : 22, 400, wide ? COL.w : 960, wide ? 2 : 1);
-  const prov = { ...provW, y: wide ? titleJoinY + 82 : Math.max(1446, below + 92) };
-  const nameF = fitLine(f.name, wide ? 124 : 112, 64, 300, wide ? COL.w : 980);
-  const nameY = wide ? 470 : Math.max(1450, below + 104);
+  const provW = fitWrap(f.provenance, wide ? 32 : 30, wide ? 26 : 22, 400, wide ? Col.GEO.wide.width : 900, 2);
+  const prov = { ...provW, y: wide ? titleJoinY + 92 : Math.max(1446, below + 92) };
+  const nameF = fitLine(f.name, wide ? 124 : 112, 64, 300, wide ? Col.GEO.wide.width : 900);
+  const nameY = wide ? Col.GEO.wide.heroBase : Math.max(1450, below + 104);
   const tagSize = wide ? 40 : 36;
-  const tagW = fitWrap(f.tagline, tagSize, 28, 400, wide ? COL.w : 900, 2);
-  const tagY = nameY + (wide ? 88 : 84);
-  // Two lines of tagline are kept whatever the archetype's own takes: the agent's tagline (the smarter mode) arrives
-  // after the evidence's bullet stars are placed, and takes the room without moving them.
-  let y = tagY + tagSize * 1.3 + (wide ? 76 : 70);
+  const tagW = fitWrap(f.tagline, tagSize, 28, 400, wide ? Col.GEO.wide.width : 900, 2);
+  const tagY = nameY + (wide ? 100 : 96);
+  const y = tagY + tagSize * 1.3 + (wide ? 76 : 70);
+  /** The evidence is said, not listed: its first row is the name's support, the rest are said in Read as text. */
   const rows: Row[] = [];
-  const step = wide ? 60 : 56;
-  for (const e of f.evidence) {
-    let size = wide ? 32 : 30;
-    const room = wide ? COL.w - 34 : 900;
-    let wl = width(e.label, size, 400), wv = width(e.value, size, 500);
-    const total = () => wl + size * 0.5 + wv;
-    if (total() > room) {
-      size = Math.max(22, Math.floor((size * room) / total()));
-      wl = width(e.label, size, 400);
-      wv = width(e.value, size, 500);
-    }
-    const gap = size * 0.5;
-    const lx = wide ? COL.x + 34 : 540 - (wl + gap + wv) / 2 + 13;
-    rows.push({ label: e.label, value: e.value, size, lx, vx: lx + wl + gap, y, bx: lx - 20, by: y - size * 0.33 });
-    y += step;
-  }
   return {
     wide, x, align, titleSize, titleJoinY, titleNameY, prov,
     name: { s: nameF.s, size: nameF.size, y: nameY },
-    tag: { lines: tagW.lines, size: tagW.size, y: tagY, max: tagSize, width: wide ? COL.w : 900 },
+    tag: { lines: tagW.lines, size: tagW.size, y: tagY, max: tagSize, width: wide ? Col.GEO.wide.width : 900 },
     rows,
+    support: f.support,
     noteY: y + (wide ? 12 : 10),
   };
 }
@@ -616,10 +615,10 @@ function drawJoin(ctx: CanvasRenderingContext2D, L: Layout, t: number, fade: num
   L.prov.lines.forEach((l, k) => T.text(ctx, l, L.x, L.prov.y + k * L.prov.size * 1.28, { size: L.prov.size, weight: 400, alpha: pa, color: C_DIM, align: L.align, rise: 8 }));
 }
 
-function drawName(ctx: CanvasRenderingContext2D, L: Layout, t: number, fade: number, rm: boolean, agentTag: string | null | undefined, note: string | null | undefined) {
+function drawName(ctx: CanvasRenderingContext2D, L: Layout, t: number, fade: number, rm: boolean, agentTag: string | null | undefined) {
   const at = (s: number, ms = 560) => fade * ramp(t, rm ? Math.min(s, RM_AT) : s, rm ? 400 : ms, smooth);
   const slide = rm ? 1 : ramp(t, 0, 500, easeInOutCubic);
-  T.text(ctx, "Your constellation.", L.x, lerp(L.titleJoinY, L.titleNameY, slide), { size: L.titleSize, weight: 400, alpha: fade * (1 - 0.18 * ramp(t, 500, 700, smooth)), align: L.align });
+  T.text(ctx, "Your constellation.", L.x, lerp(L.titleJoinY, L.titleNameY, slide), { size: L.titleSize, weight: 400, alpha: fade * (1 - ramp(t, 300, 500, smooth)), align: L.align });
   const pa = fade * 0.78 * (1 - ramp(t, 0, 300, smooth));
   if (L.prov.lines.length > 1) T.joined(L.prov.lines.join(" "), L.prov.lines);
   L.prov.lines.forEach((l, k) => T.text(ctx, l, L.x, L.prov.y + k * L.prov.size * 1.28, { size: L.prov.size, weight: 400, alpha: pa, color: C_DIM, align: L.align }));
@@ -635,11 +634,7 @@ function drawName(ctx: CanvasRenderingContext2D, L: Layout, t: number, fade: num
     T.text(ctx, r.value, r.vx, r.y, { size: r.size, weight: 500, alpha: a, color: C_INK, align: "left", rise: 8 });
     T.joined(`${r.label}: ${r.value}`, [r.label, r.value]);
   });
-  if (note) {
-    const f = T.fitWrap(ctx, note, L.wide ? 30 : 28, 24, 400, L.wide ? COL.w : 920, L.wide ? 2 : 1);
-    const na = at(2050 + 260 * L.rows.length, 520) * 0.82;
-    f.lines.forEach((l, k) => T.text(ctx, l, L.x, L.noteY + k * f.size * 1.28, { size: f.size, weight: 400, alpha: na, color: C_WARM, align: L.align, rise: 6 }));
-  }
+  if (L.support) Col.support(ctx, L.wide ? "wide" : "portrait", L.support, L.tag.y + (tag.lines.length - 1) * tag.size * 1.3, at(SUPPORT_AT, 520));
 }
 
 // ───────────────────────── the scene
@@ -662,6 +657,7 @@ export function constellation(c: Context, shape: Shape, prior: Prior) {
   const dl = new Float32Array(n);
   for (let i = 0; i < n; i++) dl[i] = 40 + 320 * (1 - clamp01(Math.hypot(seen.x[i] - geo.cx, seen.y[i] - geo.cy) / 760)) + 200 * d.r0[i];
   const scene = loom(d, geo, cast, facts, shape, origin, layouts.normal, dl);
+  const pace = constellationPace(facts);
   const join: Beat = {
     textFadeMs: 0,
     fill: (t, o, rm) => scene.fill(clamp(t, 0, JOIN_MS), o, rm),
@@ -672,16 +668,17 @@ export function constellation(c: Context, shape: Shape, prior: Prior) {
     textFadeMs: TEXT_FADE,
     fill: (t, o, rm) => scene.fill(JOIN_MS + clamp(t, 0, NAME_MS), o, rm),
     light: (t, rm) => scene.light(JOIN_MS + clamp(t, 0, NAME_MS), rm),
-    text: ({ ctx, rm, tagline, note }, t, fade) => drawName(ctx, rm ? layouts.reduced : layouts.normal, Math.min(t, NAME_MS), fade, rm, tagline, note),
+    text: ({ ctx, rm, tagline }, t, fade) => drawName(ctx, rm ? layouts.reduced : layouts.normal, Math.min(t, NAME_MS), fade, rm, tagline),
+    more: () => facts.evidence.slice(1).map((e) => `${e.label}: ${e.value}.`),
   };
   const plan: PlannedBeat[] = [
-    { id: "join", scene: "constellation", ms: JOIN_MS, beat: join },
-    { id: "name", scene: "constellation", ms: NAME_MS, beat: name },
+    { id: "join", scene: "constellation", ms: pace.join.ms, beat: held(join, pace.join), pace: pace.join },
+    { id: "name", scene: "constellation", ms: pace.name.ms, beat: held(name, pace.name), pace: pace.name },
   ];
   return {
     plan, facts, geo, layouts,
     /** When the bloom peaks, from the start of join. */
-    peakAt: (rm: boolean) => JOIN_MS + (rm ? RM_PEAK : PEAK_AT),
+    peakAt: (rm: boolean) => pace.join.ms + (rm ? RM_PEAK : PEAK_AT),
     probe: { vertStar: cast.vertStar, halo: cast.halo, role: cast.role, beads: cast.beads.star, arms: cast.arms.star, armVert: cast.arms.v, ring: cast.ring.star, bullets: cast.bullets },
   };
 }

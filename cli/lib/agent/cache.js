@@ -11,7 +11,7 @@ export function identifyRecap(recap) {
 export function insightsCache(home, recap, { agent, agents, tier }) {
   const folder = join(home, ".cache", "wywo", "insights");
   const scope = tier === 1 ? "1-by-agent" : "0";
-  const file = join(folder, `${recap.hash}-${agent}-${agents.join("+")}-${scope}-v7.json`);
+  const file = join(folder, `${recap.hash}-${agent}-${agents.join("+")}-${scope}-v8.json`);
   return {
     read() {
       try {

@@ -1,8 +1,10 @@
-import { AXIS, COL, FIG, FRAMES, NOTE, hoursOf, recordsGoneLine, sparseBoost, type Beat, type Buf, type Context, type Light, type Shape } from "../beats";
+import { AXIS, FIG, FRAMES, coverNote, hoursOf, recordsGoneLine, sparseBoost, type Beat, type Buf, type Context, type Env, type Light, type Shape } from "../beats";
 import * as F from "../format";
-import { C_DIM, C_WARM, COOL_A, COOL_B, DUST, LOOK, ROLE, mix } from "../palette";
+import { C_DIM, C_INK, COOL_A, COOL_B, DUST, LOOK, ROLE, mix } from "../palette";
 import * as T from "../type";
+import * as Col from "../column";
 import { clamp, easeInOutSine, lerp, ramp, smooth } from "../util";
+import { held, paceFrom, paceOf } from "../pace";
 import type { PlannedBeat } from "./plan";
 
 /**
@@ -23,6 +25,8 @@ const QUIET_LIGHT = { exposure: 1.12, bloom: 0.92 };
 const SETTLED_LIGHT = { exposure: 1.16, bloom: 0.98 };
 const PEAK_LIGHT = { exposure: 1.82, bloom: 1.65 };
 const WORDS_FADE = 220;
+/** How long a note held for the page's startup hint takes to fade in once the hint has gone. */
+const NOTE_IN = 400;
 /** How long a beat's light takes to leave the last beat's, and with reduced motion how long its stars take to fade in. */
 const EASE_IN = 400;
 /** How long the title's spark takes to leap to the ring and light the fuse. */
@@ -32,18 +36,24 @@ const DIAL = { ring: 301, beads: 150, tick: [451, 455, 459], cover: [227, 233, 2
 const DIAL_C = mix(COOL_A, COOL_B, 0.4);
 /** A year with no agent work whose records did not expire: the clip's words for it (render-native/src/clip.rs). */
 const UNMEASURED = "No agent work was measured.";
+/**
+ * When each beat's last line lands, in ms from its start: the title's month initials, the prompt count's climb (and on
+ * a year with no agent records the lines after it), and the hours' count. Its words are in by `words` (with no agent
+ * records, the spark's last lines come with the count); the hold (`pace.ts`) runs from there.
+ */
+export const SETTLE = { title: 1030, spark: 1550, sparkMissing: 1910, eruption: 1000, alone: 1000, words: 340 };
 
 type Phase = "title" | "spark" | "eruption" | "alone";
-type Words = (env: { ctx: CanvasRenderingContext2D; note?: string | null }, t: number, alpha: number, rm: boolean, last: boolean) => void;
+/** A beat's words at `t`, at `alpha`; `noteIn` is how far in its note is, which waits for the page's startup hint to go. */
+type Words = (env: Env, t: number, alpha: number, rm: boolean, noteIn: number) => void;
 
 export function sky({ d }: Context, shape: Shape): PlannedBeat[] {
   const wide = shape === "wide";
   const [width, height] = FRAMES[shape];
-  const { cx, cy } = wide ? FIG : { cx: width / 2, cy: 820 };
-  const scale = wide ? 0.94 : 1;
-  const x = wide ? COL.x : cx;
-  const align = wide ? "left" : "center";
-  const textWidth = wide ? COL.w : 920;
+  // On the wide stage the ring sits a little high and small, so its lowest month initials stay above the page's startup
+  // hint (src/column.ts, HINT) on the smallest landscape phone.
+  const { cx, cy } = wide ? { cx: FIG.cx, cy: FIG.cy - 8 } : { cx: width / 2, cy: 820 };
+  const scale = wide ? 0.88 : 1;
   const prompts = d.recap.totals.prompts;
   const total = Math.max(0, d.recap.agentWork.minutes);
   const alone = clamp(d.recap.agentWork.minutesAlone, 0, total);
@@ -51,6 +61,7 @@ export function sky({ d }: Context, shape: Shape): PlannedBeat[] {
   const gone = missing && d.coverage.gone;
   const partial = d.coverage.partial && !missing;
   const hasCover = partial && !!d.coverage.label;
+  /** The sky's one note: agent work's start and each tool's own (`coverNote`); with no partial coverage, what was lost. */
   const lost = recordsGoneLine(d.coverage.lost) ?? (partial ? "Older agent work is no longer on disk." : null);
   const year = F.parseDate(d.recap.period.to).y;
   /** A period that crosses New Year is named by its own range, never as "this year". */
@@ -59,75 +70,84 @@ export function sky({ d }: Context, shape: Shape): PlannedBeat[] {
   const what = d.recap.totals.prompts === 1 ? "prompt you sent" : "prompts you sent";
   const sent = since < year ? `${what} from ${since} to ${year}.` : `${what} this year.`;
   const calendar = yearDial(d, year);
-  const coverLeft = wide ? x : x - (measure(d.coverage.label, NOTE.size) + 22) / 2;
-  const field = starfield(d, calendar, cx, cy, width, height, scale, hasCover, hasCover ? [coverLeft + 5, height - 71] : null);
+  const footNote = partial ? coverNote(d.coverage.label, d.coverage.lost) : null;
+  /** With partial records and no tool to name, the note says older work is gone; with none partial, what was lost. */
+  const footExtra = partial ? (recordsGoneLine(d.coverage.lost) ? null : "Older agent work is no longer on disk.") : lost;
+  const field = starfield(d, calendar, cx, cy, width, height, scale, hasCover, footNote ? Col.noteDot(shape, footNote, footExtra) : null);
   const plan: PlannedBeat[] = [];
-  const phases: Phase[] = missing ? ["title", "spark"] : alone ? ["title", "spark", "eruption", "alone"] : ["title", "spark", "eruption"];
 
-  function add(id: Phase, ms: number, own: NonNullable<Beat["light"]>, words: Words) {
-    const start = plan.reduce((elapsed, beat) => elapsed + beat.ms, 0);
-    const last = id === phases[phases.length - 1];
+  /** Where each beat starts on the sky's own clock: its animation's length, never the hold it was given. */
+  let clockAt = 0;
+  /** Where each beat starts in the story, held as it plays: the sky opens the story. */
+  let storyAt = 0;
+  function add(id: Phase, ms: number, own: NonNullable<Beat["light"]>, words: Words, pace: { settle: number; read: number; lines: (string | null | undefined)[]; notes?: (string | null | undefined)[]; more?: string[] }) {
+    const start = clockAt;
+    clockAt += ms;
+    /**
+     * The page's startup hint covers the frame's foot for the story's first moments (src/column.ts, HINT), so a beat
+     * that starts in them keeps its note back until the hint has gone, and then holds it as long as its own words.
+     */
+    const waits = storyAt < Col.HINT_UNTIL_MS;
+    const noteFrom = Col.HINT_UNTIL_MS - storyAt;
+    const noteRead = waits && pace.notes?.some(Boolean) && noteFrom + NOTE_IN > pace.read ? noteFrom + NOTE_IN : 0;
+    let raw = 0;
+    const noteIn = (rm: boolean) => (!waits ? 1 : rm ? (raw >= noteFrom ? 1 : 0) : ramp(raw, noteFrom, NOTE_IN, smooth));
     const before = plan[plan.length - 1];
     /** Each beat's light eases in from where the beat before left it. */
     const light: NonNullable<Beat["light"]> = before
       ? (t, rm) => (t < EASE_IN ? fadeLight(before.beat.light!(before.ms, rm), own(t, rm), ramp(t, 0, EASE_IN, smooth)) : own(t, rm))
       : own;
+    const framePace = paceOf(ms, pace.settle, pace.lines, WORDS_FADE, pace.read);
+    const p = noteRead ? paceFrom(framePace, noteRead, pace.notes!) : framePace;
+    storyAt += p.ms;
+    const beat = held({
+      textFadeMs: WORDS_FADE,
+      more: pace.more ? () => pace.more! : undefined,
+      fill(t, out, rm) {
+        field(id, start + t, t, out, rm, ms, noteIn(rm));
+      },
+      light,
+      text(env, t, fade) {
+        const { ctx, rm } = env;
+        const alpha = (rm ? 1 : 0.4 + 0.6 * ramp(t, 0, 340, smooth)) * fade;
+        const lit = id === "title" ? (rm ? 1 : ramp(t, 130, 900, smooth)) : 1;
+        for (const { label, theta } of calendar.months) {
+          const [mx, my] = point(cx, cy, theta, MONTH_RADIUS * scale);
+          T.text(ctx, label, mx, my + 9, { size: AXIS.size, weight: 500, color: C_DIM, alpha: lit * AXIS.alpha * fade });
+        }
+        words(env, t, alpha, rm, noteIn(rm));
+      },
+    }, p);
+    // The note's wait runs on the story's own time, through the hold: the beat's time as it plays, before it is held.
     plan.push({
       id,
       scene: "sky",
-      ms,
+      ms: p.ms,
+      pace: p,
       beat: {
-        textFadeMs: WORDS_FADE,
+        ...beat,
         fill(t, out, rm) {
-          field(id, start + t, t, out, rm, ms);
+          raw = t;
+          beat.fill(t, out, rm);
         },
-        light,
-        text({ ctx, rm, note }, t, fade) {
-          const alpha = (rm ? 1 : 0.4 + 0.6 * ramp(t, 0, 340, smooth)) * fade;
-          const lit = id === "title" ? (rm ? 1 : ramp(t, 130, 900, smooth)) : 1;
-          for (const { label, theta } of calendar.months) {
-            const [mx, my] = point(cx, cy, theta, MONTH_RADIUS * scale);
-            T.text(ctx, label, mx, my + 9, { size: AXIS.size, weight: 500, color: C_DIM, alpha: lit * AXIS.alpha * fade });
-          }
-          words({ ctx, note }, t, alpha, rm, last);
+        text(env, t, fade) {
+          raw = t;
+          beat.text(env, t, fade);
         },
       },
     });
   }
 
+  /** The sky's readout: on the wide stage the column's centred block; in portrait the number inside the ring and its label under it. */
   function readout(ctx: CanvasRenderingContext2D, value: number, end: number, label: string, color: string, alpha: number) {
-    const max = wide ? 218 : 180;
-    const cap = wide ? textWidth : 396;
-    const size = Math.floor(Math.min(max, (max * cap) / Math.max(1, T.numberWidth(ctx, F.int(end), max, HERO_WEIGHT))));
-    ctx.font = T.font(HERO_WEIGHT, size);
-    const baseline = wide ? 490 : cy + ctx.measureText("0").actualBoundingBoxAscent / 2;
-    T.number(ctx, F.int(value), x, baseline, { size, weight: HERO_WEIGHT, align, alpha, color });
-    const caption = T.fitWrap(ctx, label, 44, 34, 400, textWidth, 2);
-    caption.lines.forEach((line, i) => T.text(ctx, line, x, (wide ? 582 : 1390) + i * 50, { size: caption.size, align, alpha }));
-    return (wide ? 582 : 1390) + (caption.lines.length - 1) * 50;
-  }
-
-  /** Honesty lines under the readout: on the wide stage in the column, on the portrait stage under the ring. */
-  function notes(ctx: CanvasRenderingContext2D, lines: string[], from: number, alpha: number): number {
-    let y = from;
-    for (const s of lines) {
-      const w = T.fitWrap(ctx, s, NOTE.size, NOTE.size, 400, textWidth, wide ? 3 : 2);
-      w.lines.forEach((l, k) => T.text(ctx, l, x, y + k * NOTE.size * 1.3, { size: NOTE.size, color: C_DIM, align, alpha: alpha * NOTE.alpha }));
-      y += w.lines.length * NOTE.size * 1.3 + 10;
+    if (wide) {
+      Col.hero(ctx, shape, F.int(value), F.int(end), 218, color, alpha, undefined, HERO_WEIGHT);
+      return Col.label(ctx, shape, label, Col.labelY(shape), alpha);
     }
-    return y;
-  }
-
-  function coverage(ctx: CanvasRenderingContext2D, alpha: number) {
-    if (!hasCover) return;
-    T.text(ctx, d.coverage.label, coverLeft + 22, height - 61, { size: NOTE.size, color: C_DIM, align: "left", alpha: alpha * NOTE.alpha });
-  }
-
-  /** The smarter mode's note on the sky: warm, under the scene's lines, on the scene's last beat. */
-  function agentNote(ctx: CanvasRenderingContext2D, note: string | null | undefined, y: number, alpha: number) {
-    if (!note || alpha <= 0) return;
-    const f = T.fitWrap(ctx, note, wide ? 30 : 28, 24, 400, textWidth, wide ? 2 : 1);
-    f.lines.forEach((l, k) => T.text(ctx, l, x, y + k * f.size * 1.28, { size: f.size, color: C_WARM, align, alpha: alpha * 0.82 }));
+    ctx.font = T.font(HERO_WEIGHT, 180);
+    const baseline = cy + ctx.measureText("0").actualBoundingBoxAscent / 2;
+    Col.hero(ctx, shape, F.int(value), F.int(end), 180, color, alpha, baseline, HERO_WEIGHT, 396);
+    return Col.label(ctx, shape, label, 1400, alpha);
   }
 
   add(
@@ -135,26 +155,29 @@ export function sky({ d }: Context, shape: Shape): PlannedBeat[] {
     TITLE_MS,
     (t, rm) => fadeLight({ exposure: 1.2, bloom: 1.0 }, { exposure: 1.05, bloom: 0.85 }, rm ? 1 : ramp(t, 0, TITLE_MS, smooth)),
     ({ ctx }, _t, alpha) => {
-      const title = T.fitLine(ctx, LOOK.brand.name, wide ? 94 : 88, 58, 300, textWidth);
-      T.text(ctx, title.s, x, wide ? 441 : 237, { size: title.size, weight: 300, align, alpha });
-      T.text(ctx, span, x, wide ? 520 : 306, { size: 36, color: C_DIM, align, alpha: alpha * 0.72 });
+      const ty = wide ? Col.GEO.wide.heroBase - 20 : 237;
+      Col.heroText(ctx, shape, LOOK.brand.name, wide ? 94 : 88, 58, 300, C_INK, alpha, ty);
+      T.text(ctx, span, Col.GEO[shape].cx, ty + (wide ? 92 : 76), { size: 36, color: C_DIM, align: "center", alpha: alpha * 0.72 });
     },
+    { settle: SETTLE.title, read: SETTLE.words, lines: [LOOK.brand.name, span] },
   );
 
+  const sparkSupport = missing ? (gone ? "Their records are gone." : UNMEASURED) : null;
+  const sparkNote = missing ? (gone ? "Your prompts still cover the whole period." : lost) : null;
   add(
     "spark",
     missing ? 3600 : 2800,
     (t, rm) => (missing && !rm ? fadeLight(FUSE_LIGHT, PEAK_LIGHT, lightHit(t - (FUSE_COUNT_MS - WORK_COUNT_MS))) : FUSE_LIGHT),
-    ({ ctx, note }, t, alpha, rm, last) => {
+    ({ ctx, stateFacts }, t, alpha, rm, noteIn) => {
+      stateFacts?.("totals.prompts");
       const progress = rm ? 1 : fuseProgress(t, FUSE_COUNT_MS);
-      readout(ctx, calendar.promptsAt(progress), prompts, sent, ROLE.number("prompts"), alpha);
+      const after = readout(ctx, calendar.promptsAt(progress), prompts, sent, ROLE.number("prompts"), alpha);
       if (!missing) return;
       const late = alpha * (rm ? 1 : ramp(t, FUSE_COUNT_MS, 360, smooth));
-      T.text(ctx, gone ? "Their records are gone." : UNMEASURED, x, wide ? 680 : 1500, { size: 34, align, alpha: late * 0.9 });
-      const honest = gone ? [...(lost && lost !== "Their records are gone." ? [lost] : []), "Your prompts still cover the whole period."] : lost ? [lost] : [];
-      const end = notes(ctx, honest, wide ? 744 : 1566, late);
-      if (last) agentNote(ctx, note, wide ? end + 24 : 1790, late);
+      Col.support(ctx, shape, sparkSupport, after, late);
+      Col.note(ctx, shape, null, sparkNote, late * noteIn);
     },
+    { settle: missing ? SETTLE.sparkMissing : SETTLE.spark, read: missing ? SETTLE.sparkMissing : SETTLE.words, lines: [F.int(prompts), sent, sparkSupport], notes: [sparkNote] },
   );
 
   if (missing) return plan;
@@ -162,23 +185,7 @@ export function sky({ d }: Context, shape: Shape): PlannedBeat[] {
   const work = total < 60 ? total : total / 60;
   const unit = hoursOf(total).unit;
   const label = alone ? `${unit} your agents worked.` : `${unit} your agents worked, always with you there.`;
-  const foot = (ctx: CanvasRenderingContext2D, note: string | null | undefined, after: number, alpha: number, last: boolean, below = after) => {
-    const at = below > after ? (wide ? below + 62 : Math.max(1530, below + 62)) : wide ? after + 72 : 1530;
-    const end = notes(ctx, lost ? [lost] : [], at, alpha);
-    if (last) agentNote(ctx, note, wide ? Math.max(end + 14, at) : 1700, alpha);
-    coverage(ctx, alpha);
-  };
-  /** The opening's last beat keeps the numbers it does not headline as small lines under its caption, as the clip's first beat does. */
-  const youSent = `You sent ${F.int(prompts)} ${prompts === 1 ? "prompt" : "prompts"}.`;
-  const supporting = (ctx: CanvasRenderingContext2D, lines: string[], after: number, alpha: number) => {
-    let y = after;
-    for (const [k, s] of lines.entries()) {
-      y += k ? (wide ? 44 : 46) : wide ? 54 : 56;
-      const f = T.fitLine(ctx, s, 32, 26, 400, textWidth);
-      T.text(ctx, f.s, x, y, { size: f.size, align, alpha: alpha * 0.8 });
-    }
-    return y;
-  };
+  const worked = hoursOf(total);
   add(
     "eruption",
     alone ? 2500 : 3400,
@@ -186,15 +193,21 @@ export function sky({ d }: Context, shape: Shape): PlannedBeat[] {
       const base = fadeLight(LAUNCH_LIGHT, QUIET_LIGHT, rm ? 1 : ramp(t, 0, 1350, smooth));
       return alone || rm ? base : fadeLight(base, PEAK_LIGHT, lightHit(t));
     },
-    ({ ctx, note }, t, alpha, rm, last) => {
-      const after = readout(ctx, work * (rm ? 1 : ramp(t, 0, WORK_COUNT_MS)), work, label, ROLE.number("agentMinutes"), alpha);
-      foot(ctx, note, after, alpha, last, last ? supporting(ctx, [youSent], after, alpha) : after);
+    ({ ctx, stateFacts }, t, alpha, rm, noteIn) => {
+      stateFacts?.(total > 0 && total < 60 ? "agentWork.minutesWorked" : "agentWork.hoursWorked");
+      readout(ctx, work * (rm ? 1 : ramp(t, 0, WORK_COUNT_MS)), work, label, ROLE.number("agentMinutes"), alpha);
+      Col.note(ctx, shape, footNote, footExtra, alpha * noteIn);
     },
+    // With the hours without you to come, their beat says the note again and holds it; this one shows it once the hint has gone.
+    { settle: SETTLE.eruption, read: SETTLE.words, lines: [worked.v, label], notes: alone ? [] : [footExtra, footNote] },
   );
 
   if (alone) {
     const end = alone < 60 ? alone : alone / 60;
-    const aloneUnit = alone < 60 ? "minutes" : "hours";
+    const aloneLabel = `${alone < 60 ? "minutes" : "hours"} your agents worked without you.`;
+    const own = hoursOf(alone);
+    /** "Out of" the agents' hours in all, unless that reads as the hero's own number: then it says nothing new. */
+    const outOf = own.v === worked.v && own.unit === worked.unit ? null : `Out of ${worked.v} ${worked.unit} in all.`;
     add(
       "alone",
       3200,
@@ -202,11 +215,13 @@ export function sky({ d }: Context, shape: Shape): PlannedBeat[] {
         const base = fadeLight(QUIET_LIGHT, SETTLED_LIGHT, rm ? 1 : ramp(t, 0, WORK_COUNT_MS, smooth));
         return rm ? base : fadeLight(base, PEAK_LIGHT, lightHit(t));
       },
-      ({ ctx, note }, t, alpha, rm, last) => {
-        const after = readout(ctx, end * (rm ? 1 : ramp(t, 0, WORK_COUNT_MS)), end, `of those ${aloneUnit}, without you.`, ROLE.number("aloneMinutes"), alpha);
-        const worked = hoursOf(total);
-        foot(ctx, note, after, alpha, last, supporting(ctx, [youSent, `They worked ${worked.v} ${worked.unit} in all.`], after, alpha));
+      ({ ctx, stateFacts }, t, alpha, rm, noteIn) => {
+        stateFacts?.(alone < 60 ? "agentWork.minutesAlone" : "agentWork.hoursAlone");
+        const after = readout(ctx, end * (rm ? 1 : ramp(t, 0, WORK_COUNT_MS)), end, aloneLabel, ROLE.number("aloneMinutes"), alpha);
+        Col.support(ctx, shape, outOf, after, alpha);
+        Col.note(ctx, shape, footNote, footExtra, alpha * noteIn);
       },
+      { settle: SETTLE.alone, read: SETTLE.words, lines: [own.v, aloneLabel, outOf], notes: [footExtra, footNote] },
     );
   }
 
@@ -219,7 +234,7 @@ function dialAlpha(phase: Phase, t: number, rm: boolean) {
   return 0.5;
 }
 
-function starfield(d: Context["d"], calendar: ReturnType<typeof yearDial>, cx: number, cy: number, width: number, height: number, scale: number, partial: boolean, dot: [number, number] | null): (phase: Phase, clock: number, t: number, out: Buf, rm: boolean, ms: number) => void {
+function starfield(d: Context["d"], calendar: ReturnType<typeof yearDial>, cx: number, cy: number, width: number, height: number, scale: number, partial: boolean, dot: [number, number] | null): (phase: Phase, clock: number, t: number, out: Buf, rm: boolean, ms: number, noteIn: number) => void {
   const nData = d.nWarm + d.nCool;
   const spark = d.n - 1;
   const boost = sparseBoost(nData);
@@ -247,7 +262,7 @@ function starfield(d: Context["d"], calendar: ReturnType<typeof yearDial>, cx: n
   const first = nData;
   const dust = nData + beads.length;
 
-  return (phase, clock, t, out, rm, ms) => {
+  return (phase, clock, t, out, rm, ms, noteIn) => {
     const dial = dialAlpha(phase, t, rm);
     /** The coverage beads come and go with the words beside them. */
     const words = ramp(t, 0, rm ? EASE_IN : 340, smooth) * (1 - ramp(t, ms - WORDS_FADE, WORDS_FADE, easeInOutSine));
@@ -256,7 +271,8 @@ function starfield(d: Context["d"], calendar: ReturnType<typeof yearDial>, cx: n
       out.x[i] = b.x;
       out.y[i] = b.y;
       out.s[i] = b.s / boost.size;
-      const shown = b.cover === "tick" ? (phase === "eruption" ? 0.8 * words : 0) : b.cover === "dot" ? (phase === "eruption" || phase === "alone" ? 0.8 * words : 0) : dial;
+      // The coverage star is its note's: it waits with it.
+      const shown = b.cover === "tick" ? (phase === "eruption" ? 0.8 * words : 0) : b.cover === "dot" ? (phase === "eruption" || phase === "alone" ? 0.8 * words * noteIn : 0) : dial;
       out.a[i] = (shown * b.a * 0.5) / boost.alpha;
       [out.r[i], out.g[i], out.b[i]] = DIAL_C;
     });
@@ -376,13 +392,6 @@ function lightHit(t: number) {
 
 function fadeLight(from: Light, to: Light, p: number): Light {
   return { exposure: lerp(from.exposure, to.exposure, p), bloom: lerp(from.bloom, to.bloom, p) };
-}
-
-let meter: CanvasRenderingContext2D | null | undefined;
-/** A line's width before any frame is drawn, for the stars set beside it; an estimate where there is no canvas. */
-function measure(str: string, size: number, weight = 400): number {
-  if (meter === undefined) meter = typeof document === "undefined" ? null : document.createElement("canvas").getContext("2d");
-  return meter ? T.measure(meter, str, size, weight) : str.length * size * 0.5;
 }
 
 const angle = (fraction: number) => -Math.PI / 2 + fraction * 2 * Math.PI;

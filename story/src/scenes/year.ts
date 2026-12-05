@@ -1,9 +1,11 @@
-import { COL, FRAMES, beatIncluded, makeBuf, sparseBoost, type Beat, type Buf, type Context, type Light, type Shape } from "../beats";
+import { COL, FRAMES, beatIncluded, coverOf, yearNote, makeBuf, sparseBoost, type Beat, type Buf, type Context, type Light, type Shape } from "../beats";
 import * as F from "../format";
 import { C_COOL, C_DIM, C_INK, COOL_A, COOL_B, WARM_A, WARM_B, hex, mix, type RGB } from "../palette";
 import * as T from "../type";
+import * as Col from "../column";
 import { clamp, clamp01, easeInOutSine, easeOutCubic, lerp, ramp, smooth } from "../util";
 import { axisShown, markRows, monthLabel, ratioText, runText, verdict, yearOf, type Year } from "../year";
+import { held, paceOf, type Pace } from "../pace";
 import { blendLight, copyPoints, lightAtEnd, type PlannedBeat, type Prior } from "./plan";
 
 const TAU = Math.PI * 2;
@@ -20,6 +22,8 @@ const SWEEP_SPAN = 3300;
 const TRAVEL_MS = 680;
 const TRAVEL_END = 1500;
 const SETTLE_MS = 2700;
+/** The label arrives as the hero does, before the sweep: within 1.5 s of the beat's start. Its month moves with the hero. */
+const LABEL_AT = 1000;
 const RUN_DRAW = 320;
 /** With reduced motion nothing rises: the year appears whole once the stars have arrived, and then it blooms. */
 const RM_AT = 700;
@@ -71,6 +75,18 @@ export function timingOf(YR: Year) {
   };
 }
 type Timing = ReturnType<typeof timingOf>;
+
+const yearLabel = (YR: Year, k: number) => `agent hours for every hour you were there, in ${monthLabel(YR, YR.months[k])}.`;
+
+/**
+ * How long the year plays (`pace.ts`): the hero lands on the last month at the crest, the verdict and the key after
+ * it; the hold runs from the key's arrival.
+ */
+export function yearPace(YR: Year): Pace {
+  const tm = timingOf(YR);
+  const last = YR.months.length - 1;
+  return paceOf(tm.ms, tm.crest + 1000, [ratioText(YR.months[last].ratio ?? 0), yearLabel(YR, last), verdict(YR)], TEXT_FADE, tm.verdictAt(false) + 450);
+}
 
 /** The month whose tower is rising, and the number the hero shows: counting from the month before to this one, then exact. */
 function heroAt(YR: Year, tm: Timing, t: number, rm: boolean): { value: number; k: number } {
@@ -385,17 +401,22 @@ function layoutAt(YR: Year, geo: Geo, shape: Shape, P: Proj, cover: string): Lay
   const stars: [number, number][] = [];
   const placed: { s: string; x: number; y: number }[] = [];
   if (wide) {
+    const keyW = Math.max(...items.map((it) => measure(it.s, 28))) + 20;
+    // The list ends above the note at the foot, however many lines its coverage takes.
+    const top = Math.min(822, Col.noteTop(shape, cover) - 34 - (items.length - 1) * 42);
     items.forEach((it, j) => {
-      const y = 792 + j * 44;
-      stars.push([COL.x + 8, y - 9]);
-      placed.push({ s: it.s, x: COL.x + 28, y });
+      const y = top + j * 42;
+      const x = Col.GEO.wide.cx - keyW / 2;
+      stars.push([x + 8, y - 9]);
+      placed.push({ s: it.s, x: x + 28, y });
     });
   } else {
     const ws = items.map((it) => measure(it.s, 26) + 26);
     const rowsOf = ws.reduce((a, b) => a + b, 0) + 34 * (ws.length - 1) > 980 ? [[0, 1], items.length > 2 ? [2] : []] : [items.map((_, j) => j)];
+    const top = Math.min(1660, Col.noteTop(shape, cover) - 34 - (rowsOf.filter((row) => row.length).length - 1) * 44);
     rowsOf.forEach((row, r) => {
       let x = 540 - (row.reduce((a, j) => a + ws[j], 0) + 34 * (row.length - 1)) / 2;
-      const y = 1660 + r * 44;
+      const y = top + r * 44;
       for (const j of row) {
         stars.push([x + 8, y - 9]);
         placed.push({ s: items[j].s, x: x + 26, y });
@@ -404,8 +425,7 @@ function layoutAt(YR: Year, geo: Geo, shape: Shape, P: Proj, cover: string): Lay
     });
   }
   while (stars.length < 3) stars.push([-100, -100]);
-  if (cover) stars.push(wide ? [COL.x + 6, FRAMES.wide[1] - 54] : [540 - measure(cover, 30) / 2 - 11, 1846]);
-  else stars.push([-100, -100]);
+  stars.push(Col.noteDot(shape, cover));
   return { axis, months, runs, marks, blocks, keys: { stars, items: placed } };
 }
 
@@ -422,7 +442,8 @@ export function year(c: Context, shape: Shape, prior: Prior) {
   const origin = prior.origin;
   const tm = timingOf(YR);
   const geo = colonnade(YR, shape, tm);
-  const cover = d.coverage.partial && !d.coverage.none ? d.coverage.label : "";
+  const cover = yearNote(coverOf(d.coverage), (YR as { expiredSources?: unknown }).expiredSources) ?? "";
+  const pace = yearPace(YR);
   let cached: { t: number; rm: boolean; L: Layout } | null = null;
   const layout = (t: number, rm: boolean) => {
     if (!cached || cached.t !== t || cached.rm !== rm) cached = { t, rm, L: layoutAt(YR, geo, shape, projector(geo.pose(t, rm)), cover) };
@@ -445,12 +466,11 @@ export function year(c: Context, shape: Shape, prior: Prior) {
     text({ ctx, rm }, local, fade) {
       const t = Math.min(local, tm.ms);
       const at = (start: number, ms = 450) => fade * ramp(t, rm ? Math.min(start, RM_AT) : start, rm ? 0 : ms, smooth);
-      say(ctx, shape, "For every hour you were there,", 250, 40, at(450) * 0.9);
-      say(ctx, shape, "your agents worked", wide ? 306 : 304, 40, at(SWEEP_AT - 250) * 0.9);
       const h = heroAt(YR, tm, t, rm);
-      hero(ctx, shape, ratioText(h.value), heroW, 500, at(SWEEP_AT - 150, 400));
-      say(ctx, shape, `hours in ${monthLabel(YR, YR.months[h.k])}.`, wide ? 600 : 594, 40, at(SWEEP_AT, 400) * 0.9);
-      say(ctx, shape, verdict(YR), wide ? 672 : 656, 32, at(tm.verdictAt(rm)) * 0.8, C_DIM, 2);
+      const hy = wide ? Col.GEO.wide.heroBase : 410;
+      Col.hero(ctx, shape, ratioText(h.value), heroW, wide ? 213 : 190, C_COOL, at(SWEEP_AT - 150, 400), hy);
+      const last = Col.label(ctx, shape, yearLabel(YR, h.k), Col.labelY(shape, hy), at(LABEL_AT, 400));
+      Col.support(ctx, shape, verdict(YR), last, at(tm.verdictAt(rm)));
       const L = layout(t, rm);
       const axisA = at(900, 500);
       for (const l of L.months) T.text(ctx, l.s, l.x, l.y, { size: LABEL, weight: 500, color: l.color, align: l.align, alpha: axisA * 0.72 });
@@ -465,11 +485,11 @@ export function year(c: Context, shape: Shape, prior: Prior) {
       });
       const ka = at(rm ? RM_AT : tm.crest + 500, 500);
       for (const it of L.keys.items) T.text(ctx, it.s, it.x, it.y, { size: wide ? 28 : 26, weight: 400, align: "left", alpha: ka * 0.8 });
-      coverage(ctx, shape, cover, at(900, 400));
+      Col.note(ctx, shape, cover, null, at(900, 400));
     },
   };
   return {
-    plan: [{ id: "year", scene: "year", ms: tm.ms, beat }] as PlannedBeat[],
+    plan: [{ id: "year", scene: "year", ms: pace.ms, beat: held(beat, pace), pace: pace }] as PlannedBeat[],
     YR, tm, geo,
     probe: { apexes: stars.apexes, jewels: stars.jewels, layout },
   };
@@ -764,31 +784,3 @@ function cast(d: Data, YR: Year, geo: Geo, origin: PlannedBeat, shape: Shape, tm
 
 // ───────────────────────── type
 
-/** One line in the column: left-aligned on the wide stage, centred in portrait. */
-function say(ctx: CanvasRenderingContext2D, shape: Shape, str: string, y: number, size: number, alpha: number, color = C_INK, lines = 1, weight = 400) {
-  if (alpha <= 0.003) return;
-  if (shape === "wide") {
-    const big = Math.round(size * COL.k);
-    const w = T.fitWrap(ctx, str, big, Math.max(22, Math.round(big * 0.8)), weight, COL.w, lines);
-    w.lines.forEach((l, k) => T.text(ctx, l, COL.x, y + k * w.size * 1.25, { size: w.size, weight, alpha, color, rise: 8, align: "left" }));
-    return;
-  }
-  const w = T.fitWrap(ctx, str, size, Math.max(22, Math.round(size * 0.72)), weight, 980, lines);
-  w.lines.forEach((l, k) => T.text(ctx, l, 540, y + k * w.size * 1.25, { size: w.size, weight, alpha, color, rise: 8 }));
-}
-
-/** The hero ratio, sized once for the widest month so it never jumps as it counts. */
-function hero(ctx: CanvasRenderingContext2D, shape: Shape, str: string, widest: string, y: number, alpha: number) {
-  const wide = shape === "wide";
-  const size = wide ? Math.round(190 * COL.k) : 190;
-  const maxW = wide ? COL.w : 960;
-  const s = Math.max(96, Math.min(size, Math.floor((size * maxW) / Math.max(1, T.numberWidth(ctx, widest, size, 280)))));
-  T.number(ctx, str, wide ? COL.x : 540, y, { size: s, weight: 280, alpha, color: C_COOL, align: wide ? "left" : "center", rise: 10 });
-}
-
-function coverage(ctx: CanvasRenderingContext2D, shape: Shape, cover: string, alpha: number) {
-  if (!cover || alpha <= 0.003) return;
-  const style = { size: 30, weight: 400, alpha: alpha * 0.78, color: C_DIM };
-  if (shape === "wide") T.text(ctx, cover, COL.x + 22, FRAMES.wide[1] - 44, { ...style, align: "left" });
-  else T.text(ctx, cover, 540 + 9, 1856, style);
-}

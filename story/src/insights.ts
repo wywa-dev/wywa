@@ -10,7 +10,11 @@ const text = (v: unknown, max: number): string | null => (typeof v === "string" 
 const line = (v: unknown): AgentLine | null => {
   const o = v as AgentLine | null;
   const t = text(o?.text, 160);
-  return t ? { text: t, personal: o!.personal === true } : null;
+  if (!t || !o) return null;
+  const keys = o.factKeys;
+  const factKeys = Array.isArray(keys) && keys.length > 0 && keys.every((key) => typeof key === "string" && /^[a-z][\w.-]*$/i.test(key))
+    ? [...keys] : undefined;
+  return { text: t, personal: o.personal === true, ...(factKeys && { factKeys }) };
 };
 const pct = (v: unknown) => typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 100;
 const count = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= 0;
@@ -82,10 +86,21 @@ export function slotOf(text: string | undefined): InsightsSlot | "ignore" {
 /** A note's words, or null when there is none or it is personal and personal text is hidden: the rules' lines stand. */
 export const shown = (l: AgentLine | null | undefined, hide: boolean): string | null => (l && !(hide && l.personal) ? l.text : null);
 
-/** What the Agent notes drawer lists: personal insights and every project summary go when personal text is hidden. */
-export function drawerOf(n: AgentInsights | null, hide: boolean): { insights: { title: string; body: string; personal: boolean }[]; projects: { label: string; summary: string }[] } {
-  if (!n) return { insights: [], projects: [] };
-  return { insights: n.insights.filter((x) => !(hide && x.personal)), projects: hide ? [] : n.projectSummaries };
+/**
+ * What the Agent notes drawer lists: the insights, each scene's note in story order (they are never drawn on a frame),
+ * and the project summaries. Personal insights and notes, and every project summary, go when personal text is hidden.
+ */
+export function drawerOf(n: AgentInsights | null, hide: boolean): {
+  insights: { title: string; body: string; personal: boolean }[];
+  scenes: { scene: NoteScene; text: string; personal: boolean }[];
+  projects: { label: string; summary: string }[];
+} {
+  if (!n) return { insights: [], scenes: [], projects: [] };
+  const scenes = NOTE_SCENES.flatMap((scene) => {
+    const l = n.scenes[scene];
+    return l && shown(l, hide) ? [{ scene, text: l.text, personal: l.personal }] : [];
+  });
+  return { insights: n.insights.filter((x) => !(hide && x.personal)), scenes, projects: hide ? [] : n.projectSummaries };
 }
 
 /** Who read the sampled messages, in words: "claude", "codex", or "claude and codex". */

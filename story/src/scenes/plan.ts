@@ -1,4 +1,5 @@
 import type { Beat, Buf, Light } from "../beats";
+import type { Pace } from "../pace";
 import { lerp } from "../util";
 
 export type SceneId = "sky" | "clock" | "out" | "fleet" | "year" | "trust" | "built" | "constellation" | "card";
@@ -9,6 +10,8 @@ export interface PlannedBeat {
   scene: SceneId;
   ms: number;
   beat: Beat;
+  /** How its length was found (`pace.ts`), for the checks: every beat but the card's has one. */
+  pace?: Pace;
 }
 
 /** What a scene opens on: the beat that played before it, held at its last frame, and the warm star the run left lit. */

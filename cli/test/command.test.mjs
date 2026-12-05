@@ -1522,7 +1522,7 @@ sys.exit(os.waitstatus_to_exitcode(code))
         const { data } = JSON.parse(page.match(/<script id="wywo-insights" type="application\/json">([\s\S]*?)<\/script>/)[1]);
         assert.deepEqual(data.tagline, { text: "Paper Moon set the pace.", personal: true });
         assert.equal(data.scenes.out, null);
-        assert.deepEqual(data.scenes.built, { text: "project 3 took the lead.", personal: false });
+        assert.deepEqual(data.scenes.built, { text: "project 3 took the lead.", personal: false, factKeys: ["projects.2.label"] });
         assert.deepEqual(data.projectSummaries, [{ label: "Paper Moon", summary: "It set the pace." }]);
       }
       else if (!name.startsWith("active-")) assert.ok(!existsSync(settings));

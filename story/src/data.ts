@@ -305,9 +305,14 @@ export function derive(recap: Recap): Data {
             : "";
   const covLabel = covFrom ? `agent work since ${shortDate(covFrom)}` : "";
   const gone = recordsExpired(R);
+  /**
+   * Where each tool's agent work starts. Engine hook (real-data audit, 4 December): a per-tool `agentWorkFrom`, once
+   * `sources[]` records one, is the start the coverage note names; until then, the day its session records start.
+   */
+  const workFrom = (s: { sessionsFrom?: string; agentWorkFrom?: unknown }) => (validDate(s.agentWorkFrom) ? s.agentWorkFrom : s.sessionsFrom);
   const lost = (Array.isArray(R.sources) ? R.sources : [])
-    .filter((s) => !!s?.promptsFrom && validDate(s.promptsFrom) && (num(s.sessions) === 0 || (validDate(s.sessionsFrom) && s.sessionsFrom > s.promptsFrom)))
-    .map((s) => ({ id: String(s.id), from: num(s.sessions) === 0 ? null : s.sessionsFrom! }));
+    .filter((s) => !!s?.promptsFrom && validDate(s.promptsFrom) && (num(s.sessions) === 0 || (validDate(workFrom(s)) && workFrom(s)! > s.promptsFrom)))
+    .map((s) => ({ id: String(s.id), from: num(s.sessions) === 0 ? null : workFrom(s)! }));
 
   return {
     recap,

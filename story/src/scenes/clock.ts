@@ -1,12 +1,44 @@
-import { COL, FRAMES, NOTE, hoursOf, makeBuf, sparseBoost, type Beat, type Buf, type Context, type Shape } from "../beats";
+import { coverOf, hoursOf, makeBuf, sparseBoost, type Beat, type Buf, type Context, type Env, type Shape } from "../beats";
 import * as F from "../format";
 import { C_COOL, C_DIM, C_INK, C_WARM, COOL_A, COOL_B, DUST, WARM_A, WARM_B, hex, mix, type RGB } from "../palette";
 import * as T from "../type";
+import * as Col from "../column";
 import { clamp, lerp, ramp, smooth } from "../util";
+import { held, paceOf, type Pace } from "../pace";
 import { QUIET_LIGHT, blendLight, copyPoints, lightAtEnd, type PlannedBeat, type Prior } from "./plan";
 
 export const DAY_MS = 3800;
 export const SINGLE_MS = 4800;
+/** On a night with nothing overnight, when its line arrives: as the peak hours settle, not after them. */
+const QUIET_AT = 1000;
+/**
+ * When each beat's last line lands, from its start: the peak hours (and on a quiet night its line, or the latest night
+ * with its gold star); overnight, the latest night beside its star. Peaks fade over their last 440 ms into the overnight
+ * beat, so their hold ends there.
+ */
+const SETTLE = { peaks: 1340, quiet: 1440, quietLatest: 2630, overnight: 1210, peaksFade: 440, lastFade: 250 };
+
+/** The clock's frames as words, for the hold: the peak hours and their labels, then the overnight hours. */
+export function clockWords(f: Facts): { peaks: (string | null)[]; overnight: (string | null)[] | null } {
+  const title = f.missing ? "When you work." : "When you work, and when they work.";
+  const peaks = [
+    title,
+    ...(f.youPeak >= 0 ? [F.hhmm(f.youPeak, 0), "your busiest hour"] : []),
+    ...(f.themPeak >= 0 ? [F.hhmm(f.themPeak, 0), "theirs, without you"] : []),
+  ];
+  if (f.overnight <= 0) return { peaks: [...peaks, quietLine(f), f.latest?.label ?? null], overnight: null };
+  const { v, unit } = hoursOf(f.overnight);
+  return { peaks, overnight: [v, `${unit} ran overnight, without you.`, f.latest?.label ?? null] };
+}
+
+/** How long each of the clock's beats plays (`pace.ts`). */
+export function clockPace(f: Facts): [Pace, Pace | null] {
+  const w = clockWords(f);
+  if (!w.overnight) return [paceOf(SINGLE_MS, f.latest ? SETTLE.quietLatest : SETTLE.quiet, w.peaks, SETTLE.lastFade), null];
+  return [paceOf(DAY_MS, SETTLE.peaks, w.peaks, SETTLE.peaksFade), paceOf(DAY_MS, SETTLE.overnight, w.overnight, SETTLE.lastFade)];
+}
+
+const quietLine = (f: Facts) => (f.missing ? "No overnight agent work on record." : f.alone ? "Nothing ran overnight without you." : "They never worked alone.");
 const COUNT_MS = 950;
 const TRAVEL_MS = 1100;
 const DAWN = 6;
@@ -46,7 +78,6 @@ export function clock(c: Context, shape: Shape, prior: Prior) {
   const timing: Timing = { overnight: split, nightAt: DAY_MS, duration: split ? 2 * DAY_MS : SINGLE_MS };
   const latestAt = split ? DAY_MS + 870 : facts.latest ? 2290 : 1040;
   const peakAt = split ? DAY_MS + COUNT_MS : facts.latest ? latestAt + 340 : 1320;
-  const noteAt = split ? DAY_MS + COUNT_MS + 600 : 2700;
   const hoursAt: [number, number] = [740, 940];
   const geometry = helix(shape);
   const project = projector();
@@ -80,23 +111,24 @@ export function clock(c: Context, shape: Shape, prior: Prior) {
           ? blendLight(QUIET_LIGHT, light, ramp(t, rise, peakAt - rise, smooth))
           : blendLight(light, SETTLED, ramp(t, peakAt, split ? 1410 : 1190, smooth));
       },
-      text({ ctx, rm, note }, local, fade) {
+      text(env, local, fade) {
+        const { ctx, rm } = env;
         const t = Math.min(start + local, timing.duration);
         const m = moment(t, rm);
         const pose = { ...geometry.pose(t, rm, timing), roll: 0 };
         drawAxis(ctx, shape, geometry, project, pose, fade * reveal(t, 650, 440, rm), m.focus);
         const peaks = split ? 1 - reveal(t, DAY_MS - 440, 440, rm) : 1;
-        drawPeaks(ctx, wide, facts, t, rm, hoursAt, peaks * fade);
-        if (split) drawOvernight(ctx, wide, facts, t - DAY_MS, fade, m.late, rm);
-        else drawQuietNight(ctx, wide, facts, fade * reveal(t, 2350, 440, rm), fade * m.late);
+        drawPeaks(env, wide, facts, t, hoursAt, peaks * fade);
+        if (split) drawOvernight(env, wide, facts, t - DAY_MS, fade, m.late);
+        else drawQuietNight(env, wide, facts, fade * reveal(t, QUIET_AT, 440, rm), fade * m.late);
         drawCoverage(ctx, wide, facts, fade * reveal(t, 820, 440, rm));
-        if (last) drawNote(ctx, wide, split, note, fade * reveal(t, noteAt, 500, rm));
       },
     };
   }
 
-  const plan: PlannedBeat[] = [{ id: "peaks", scene: "clock", ms: split ? DAY_MS : SINGLE_MS, beat: beat(0, !split) }];
-  if (split) plan.push({ id: "overnight", scene: "clock", ms: DAY_MS, beat: beat(DAY_MS, true) });
+  const [peaksPace, nightPace] = clockPace(facts);
+  const plan: PlannedBeat[] = [{ id: "peaks", scene: "clock", ms: peaksPace.ms, beat: held(beat(0, !split), peaksPace), pace: peaksPace }];
+  if (nightPace) plan.push({ id: "overnight", scene: "clock", ms: nightPace.ms, beat: held(beat(DAY_MS, true), nightPace), pace: nightPace });
   return {
     plan,
     probe: {
@@ -138,10 +170,10 @@ export function readClock(d: Data) {
   const at = d.lateIdx < 0 ? undefined : rhythm.latestNight?.at;
   const latestClock = at && F.validDate(at) ? F.validClock(at) : null;
   return {
-    alone, overnight, you, them, youPeak: peak(you), themPeak: alone > 0 ? peak(them) : -1,
+    alone, overnight, recordedOvernight: overnight === agentWork.minutesAloneOvernight, you, them, youPeak: peak(you), themPeak: alone > 0 ? peak(them) : -1,
     missing: d.coverage.none,
-    coverage: d.coverage.partial && !d.coverage.none ? d.coverage.label : "",
-    latest: latestClock ? { hour: latestClock.h + latestClock.m / 60, label: `${F.hhmm(latestClock.h, latestClock.m)} on ${F.longDate(at!)}: your latest night.` } : null,
+    coverage: coverOf(d.coverage),
+    latest: latestClock ? { hour: latestClock.h + latestClock.m / 60, label: `Your latest night: ${F.hhmm(latestClock.h, latestClock.m)} on ${F.longDate(at!)}.` } : null,
   };
 }
 
@@ -467,67 +499,70 @@ function drawAxis(ctx: CanvasRenderingContext2D, shape: Shape, geometry: Helix, 
   }
 }
 
-function drawPeaks(ctx: CanvasRenderingContext2D, wide: boolean, facts: Facts, t: number, rm: boolean, starts: [number, number], alpha: number) {
+function drawPeaks(env: Env, wide: boolean, facts: Facts, t: number, starts: [number, number], alpha: number) {
+  const { ctx, rm, stateFacts } = env;
   if (alpha <= 0.003) return;
+  const shape = wide ? "wide" : "portrait";
   const paired = facts.themPeak >= 0;
   const title = facts.missing ? "When you work." : "When you work, and when they work.";
-  const align = wide ? "left" : "center";
-  const x = wide ? COL.x : 540;
-  line(ctx, title, x, wide ? 133 : 248, wide ? 48 : 58, wide ? COL.w : 940, align, C_INK, alpha * ramp(t, 160, rm ? 0 : 440, smooth));
-  const y = wide ? 292 : 449;
+  const cx = Col.GEO[shape].cx;
+  const y = wide ? Col.GEO.wide.heroBase : 449;
+  Col.label(ctx, shape, title, wide ? y - 214 : 248, alpha * ramp(t, 160, rm ? 0 : 440, smooth));
   function peak(hour: number, label: string, pos: number, color: string, start: number) {
     if (hour < 0) return;
     const fade = alpha * ramp(t, start, rm ? 0 : 400, smooth);
-    T.number(ctx, F.hhmm(hour, 0), pos, y, { size: wide ? 98 : 130, weight: 280, align, color, alpha: fade, rise: 12 });
-    line(ctx, label, pos, y + (wide ? 52 : 61), wide ? 34 : 42, wide ? 290 : 415, align, C_INK, fade * 0.85);
+    T.number(ctx, F.hhmm(hour, 0), pos, y, { size: wide ? 104 : 130, weight: 280, align: "center", color, alpha: fade, rise: 12 });
+    line(ctx, label, pos, y + (wide ? 60 : 64), wide ? 34 : 40, wide ? 280 : 415, "center", C_INK, fade * 0.85);
   }
-  peak(facts.youPeak, "your busiest hour", wide ? x : paired ? 300 : x, C_WARM, starts[0]);
-  peak(facts.themPeak, "theirs, without you", wide ? x + 344 : 780, C_COOL, starts[1]);
+  const dx = wide ? 160 : 240;
+  if (alpha > 0.05 && facts.youPeak >= 0) stateFacts?.("rhythm.busiestPromptHour");
+  peak(facts.youPeak, "your busiest hour", paired ? cx - dx : cx, C_WARM, starts[0]);
+  if (alpha > 0.05 && facts.themPeak >= 0) stateFacts?.("rhythm.busiestAloneHour");
+  peak(facts.themPeak, "theirs, without you", cx + dx, C_COOL, starts[1]);
 }
 
-function drawOvernight(ctx: CanvasRenderingContext2D, wide: boolean, facts: Facts, t: number, fade: number, late: number, rm: boolean) {
+function drawOvernight({ ctx, rm, stateFacts }: Env, wide: boolean, facts: Facts, t: number, fade: number, late: number) {
   if (t < 0) return;
-  const align = wide ? "left" : "center";
-  const x = wide ? COL.x : 540;
-  const y = wide ? 241 : 400;
-  const width = wide ? COL.w : 940;
-  const { v, unit } = hoursOf(facts.overnight);
+  const shape = wide ? "wide" : "portrait";
+  const y = wide ? Col.GEO.wide.heroBase : 350;
+  const { v } = hoursOf(facts.overnight);
+  const { unit } = hoursOf(facts.overnight);
   const target = facts.overnight < 60 ? facts.overnight : Math.round(facts.overnight / 60);
   const progress = ramp(t, 0, rm ? 0 : COUNT_MS, (p) => p);
   const value = progress >= 1 ? v : F.int(Math.floor(target * progress));
-  const max = wide ? 160 : 200;
-  const size = Math.floor(max * Math.min(1, width / T.numberWidth(ctx, v, max, 270)));
   const alpha = fade * ramp(t, 0, rm ? 0 : 370, smooth);
-  T.number(ctx, value, x, y, { size, weight: 270, align, color: C_COOL, alpha, rise: 10 });
-  line(ctx, `${unit} ran overnight, without you.`, x, y + (wide ? 70 : 90), wide ? 43 : 49, width, align, C_INK, alpha);
-  if (facts.latest) line(ctx, facts.latest.label, x, y + (wide ? 138 : 152), wide ? 33 : 39, width, align, C_WARM, fade * late);
+  Col.hero(ctx, shape, value, v, wide ? 180 : 200, C_COOL, alpha, y, 270);
+  if (facts.recordedOvernight) stateFacts?.(facts.overnight < 60 ? "agentWork.minutesAloneOvernight" : "agentWork.hoursAloneOvernight");
+  const last = Col.label(ctx, shape, `${unit} ran overnight, without you.`, Col.labelY(shape, y), alpha);
+  if (facts.latest) {
+    stateFacts?.("rhythm.latestNight.time", "rhythm.latestNight.date");
+    Col.support(ctx, shape, facts.latest.label, last, fade * late, C_WARM);
+  }
 }
 
-function drawQuietNight(ctx: CanvasRenderingContext2D, wide: boolean, facts: Facts, alpha: number, late: number) {
-  const x = wide ? COL.x : 540;
-  const align = wide ? "left" : "center";
-  const y = wide ? 416 : 1784;
-  const width = wide ? COL.w : 940;
-  const label = facts.missing ? "No overnight agent work on record." : facts.alone ? "Nothing ran overnight without you." : "They never worked alone.";
-  line(ctx, label, x, y, wide ? 36 : 44, width, align, C_COOL, alpha);
-  if (facts.latest) line(ctx, facts.latest.label, x, y + (wide ? 50 : 54), wide ? 33 : 37, width, align, C_WARM, late);
+function drawQuietNight({ ctx, stateFacts }: Env, wide: boolean, facts: Facts, alpha: number, late: number) {
+  if (facts.latest) stateFacts?.("rhythm.latestNight.time", "rhythm.latestNight.date");
+  const shape = wide ? "wide" : "portrait";
+  const label = quietLine(facts);
+  if (wide) {
+    const last = Col.label(ctx, shape, label, Col.GEO.wide.heroBase + 60 + 96, alpha, C_COOL);
+    if (facts.latest) Col.support(ctx, shape, facts.latest.label, last, late, C_WARM);
+    return;
+  }
+  // In portrait the helix fills the middle: the latest night sits above it, near its gold star, and the line under
+  // "24:00", clear of the note at the foot.
+  Col.label(ctx, shape, label, 1772, alpha, C_COOL);
+  if (facts.latest) Col.support(ctx, shape, facts.latest.label, 592 - Col.GAP.portrait.labelSupport, late, C_WARM);
 }
 
 function drawCoverage(ctx: CanvasRenderingContext2D, wide: boolean, facts: Facts, fade: number) {
-  line(ctx, facts.coverage, wide ? COL.x : 540, wide ? FRAMES.wide[1] - 42 : 1886, wide ? NOTE.size : 31, wide ? COL.w : 940, wide ? "left" : "center", C_DIM, fade * 0.82);
+  Col.note(ctx, wide ? "wide" : "portrait", null, facts.coverage, fade);
 }
 
 /**
  * The smarter mode's note: warm, in the column under the night's lines on the wide stage; on the portrait stage under
  * the helix when the night tipped forward, else between the peak hours and the helix, where the night's lines take the foot.
  */
-function drawNote(ctx: CanvasRenderingContext2D, wide: boolean, split: boolean, note: string | null | undefined, alpha: number) {
-  if (!note || alpha <= 0.003) return;
-  const f = T.fitWrap(ctx, note, wide ? 30 : 28, 24, 400, wide ? COL.w : 920, wide ? 2 : 1);
-  const y = wide ? 540 : split ? 1800 : 580;
-  f.lines.forEach((l, k) => T.text(ctx, l, wide ? COL.x : 540, y + k * f.size * 1.28, { size: f.size, color: C_WARM, align: wide ? "left" : "center", alpha: alpha * 0.82 }));
-}
-
 function line(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, size: number, width: number, align: CanvasTextAlign, color: string, alpha: number) {
   if (!text || alpha <= 0.003) return;
   T.text(ctx, text, x, y, { size: T.fitSize(ctx, text, size, width), align, color, alpha });

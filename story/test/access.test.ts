@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { edgeRecaps, sampleRecap } from "../../fixtures/gen";
 import type { Shape } from "../src/beats";
-import { canvasName, Narrator, newWords, textOf, type Told } from "../src/access";
+import { canvasName, Narrator, newWords, sayOf, textOf, type Told } from "../src/access";
 import { planStory } from "../src/scenes";
 import { contextOf, tellerOf, textsOf, timelineOf } from "../src/story";
 import { itemsOf, phrases, settledAt, spoken } from "../src/words";
@@ -16,15 +16,14 @@ import { blankContext, said } from "./drawn";
  */
 const cases = [{ name: "sample", recap: sampleRecap() }, ...edgeRecaps(), ...yearRecaps().map(({ name, recap }) => ({ name, recap }))];
 
-const planCache = new WeakMap<object, Partial<Record<Shape, ReturnType<typeof planStory>>>>();
+/**
+ * The last recap's plans, kept while a loop stays on it (its shapes, motion and options) and let go when it moves on:
+ * a test process never holds every fixture's plans at once (scripts/unit-tests.ts holds it under a memory limit).
+ */
+let planned: { recap: unknown; byShape: Partial<Record<Shape, ReturnType<typeof planStory>>> } | null = null;
 function planFor(recap: unknown, shape: Shape) {
-  let byShape = planCache.get(recap as object);
-  if (!byShape) {
-    byShape = {};
-    planCache.set(recap as object, byShape);
-  }
-  if (!byShape[shape]) byShape[shape] = planStory(contextOf(recap as never), shape);
-  return byShape[shape]!;
+  if (planned?.recap !== recap) planned = { recap, byShape: {} };
+  return (planned.byShape[shape] ??= planStory(contextOf(recap as never), shape));
 }
 
 function teller(recap: unknown, shape: Shape, rm: boolean, o: { hide?: boolean; notes?: boolean } = {}) {
@@ -73,15 +72,16 @@ test("live announcements carry final values only, once per beat, and nothing whi
     for (const rm of [false, true]) {
       const { plan, told } = teller(recap, "portrait", rm);
       const said1 = narrate(told);
-      if (said1.map((x) => x.bi).join() !== plan.map((_, bi) => bi).filter((bi) => newWords(told, bi).length).join()) bad.push(`${name}${rm ? " rm" : ""}: beats said ${said1.map((x) => plan[x.bi].id).join(",")}`);
+      if (said1.map((x) => x.bi).join() !== plan.map((_, bi) => bi).filter((bi) => sayOf(told, bi).length).join()) bad.push(`${name}${rm ? " rm" : ""}: beats said ${said1.map((x) => plan[x.bi].id).join(",")}`);
       for (const { bi, t, say } of said1) {
         const p = plan[bi];
-        if (say !== spoken(newWords(told, bi))) bad.push(`${name} ${p.id}: said ${JSON.stringify(say)}`);
+        if (say !== spoken(sayOf(told, bi))) bad.push(`${name} ${p.id}: said ${JSON.stringify(say)}`);
         const now = said(p.beat, t - told.beats[bi].start, rm);
         const final = said(p.beat, settledAt(p.ms), false);
         for (const s of final) if (/\d/.test(s) && !now.includes(s)) bad.push(`${name} ${p.id}${rm ? " rm" : ""}: said at ${t - told.beats[bi].start} ms before ${JSON.stringify(s)} was drawn`);
         for (let k = 0; k < t - told.beats[bi].start; k += 100)
-          for (const s of said(p.beat, k, rm)) if (/\d/.test(s) && !final.some((f) => holds(f, s)) && holds(say, s)) bad.push(`${name} ${p.id}: said a count on its way up, ${JSON.stringify(s)}`);
+          // Only the frame's words count up; the lines said only in the text version (`Told.more`) are never drawn.
+          for (const s of said(p.beat, k, rm)) if (/\d/.test(s) && !final.some((f) => holds(f, s)) && holds(spoken(newWords(told, bi)), s)) bad.push(`${name} ${p.id}: said a count on its way up, ${JSON.stringify(s)}`);
       }
       if (narrate(told, false).length) bad.push(`${name}: spoke while paused`);
     }
@@ -130,18 +130,20 @@ test("hide personal text reaches the words: no project's name, its stand-in inst
   expect(all(true)).toContain("Project A");
 });
 
-test("the smarter mode's notes reach the words of the beats that draw them", () => {
+test("the smarter mode's scene notes reach the text version after their scene, and never a frame's words", () => {
   const recap = sampleRecap();
   const notes = syntheticInsights(recap, "access-test");
   const { told } = teller(recap, "portrait", false, { notes: true });
-  const text = told.beats.flatMap((_, bi) => told.words(bi)).join("\n");
-  const lines = Object.values(notes.scenes).map((x) => (typeof x === "string" ? x : x?.text)).filter((x): x is string => !!x && !x.includes("…"));
+  const words = told.beats.flatMap((_, bi) => told.words(bi)).join("\n");
+  const text = textOf(told).flatMap((s) => [s.title, ...s.beats.flat()]).join("\n");
+  const lines = Object.values(notes.scenes).map((x) => (typeof x === "string" ? x : x?.text)).filter((x): x is string => !!x);
   expect(lines.length).toBeGreaterThan(0);
-  expect(lines.filter((l) => text.includes(l)).length).toBeGreaterThan(0);
+  // A note that only repeats numbers its scene has said stays in the drawer, so the text says each count once.
+  expect(lines.filter((l) => !text.includes(l))).toEqual(["At the peak, 21 agents worked at once.", "You stopped an agent mid-turn 61 times."]);
+  expect(lines.filter((l) => words.includes(l))).toEqual([]);
   const { told: plain } = teller(recap, "portrait", false);
-  expect(lines.filter((l) => plain.beats.some((_, bi) => plain.words(bi).join("\n").includes(l)))).toEqual([]);
+  expect(lines.filter((l) => textOf(plain).flatMap((s) => s.beats.flat()).join("\n").includes(l))).toEqual([]);
 });
-
 test("the text up to a beat is the story's first scenes, and adding beats from there gives the same text", () => {
   const { told } = teller(sampleRecap(), "portrait", false);
   const flat = (x: { title: string; beats: string[][] }[]) => x.flatMap((s) => [s.title, ...s.beats.flat()]).filter(Boolean);
@@ -190,7 +192,7 @@ test("a line said, then made untrue by Hide personal text or notes turned off, i
   const notes = syntheticInsights(recap, "stale-test");
   drawn.notesBy.fill(notes);
   const off = new Narrator(told);
-  expect(sayBeat(off, "ship")).toContain((notes.scenes as any).built.text);
+  expect(sayBeat(off, "trust")).toContain("14–22% of your messages corrected an agent");
   drawn.notesBy.fill(null);
   expect(off.stale()).toBe(true);
 });

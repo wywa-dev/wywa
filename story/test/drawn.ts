@@ -49,3 +49,10 @@ export function drawn(recap: unknown, id: string, t: number, o: { shape?: Shape;
   if (!planned) throw new Error(`The story plays no ${id} beat for this recap.`);
   return drawnBeat(planned.beat, t, o);
 }
+
+/** What one beat of the story says only in Read as text (`Beat.more`), with personal text shown. */
+export function moreOf(recap: unknown, id: string, o: { shape?: Shape; hide?: boolean } = {}): string[] {
+  const planned = planStory(contextOf(recap as never), o.shape ?? "portrait").find((b) => b.id === id);
+  if (!planned) throw new Error(`The story plays no ${id} beat for this recap.`);
+  return planned.beat.more?.({ hide: o.hide ?? false }) ?? [];
+}

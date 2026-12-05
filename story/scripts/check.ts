@@ -5,6 +5,8 @@ import { edgeRecaps, sampleRecap } from "../../fixtures/gen";
 import { buildFigure } from "../src/fleet";
 import { launch, openStory } from "./browser";
 import { blooms } from "./bloom.mjs";
+import { newTools, scriptedFleet } from "./engine-fields";
+import { CONTROL } from "../src/column";
 import { contradictions, saidIn } from "./contradictions.mjs";
 import { agentLinesOf, syntheticInsights } from "./insights-fixture";
 import { yearRecaps } from "./year-fixtures";
@@ -94,6 +96,8 @@ if (real) {
 } else {
   const capped = cappedNoMoons();
   const unlinked = unlinkedAgents();
+  const scripted = scriptedFleet(allEdges.find((c) => c.name === "fleet-500")!.recap);
+  const renamed = newTools(baseSample);
   cases = [
     ...allEdges.map((c) => ({ ...c, query: "paused=1&nosound=1" })),
     ...allYears.map(({ name, recap }) => ({ name, recap, query: "paused=1&nosound=1" })),
@@ -115,6 +119,11 @@ if (real) {
     { name: "four-tools-lost+notes", recap: fourToolsLost(), query: "paused=1&nosound=1", notes: true },
     { name: "unlinked-agents", recap: unlinked, query: "paused=1&nosound=1", variant: true },
     { name: "unlinked-agents+notes", recap: unlinked, query: "paused=1&nosound=1", notes: true },
+    // The engine's coming fields (scripts/engine-fields.ts): scripted runs on the peak day and in the year, and tools with new names.
+    { name: "scripted-fleet", recap: scripted, query: "paused=1&nosound=1", variant: true },
+    { name: "scripted-fleet+notes", recap: scripted, query: "paused=1&nosound=1", notes: true },
+    { name: "new-tools", recap: renamed, query: "paused=1&nosound=1", variant: true },
+    { name: "new-tools+notes", recap: renamed, query: "paused=1&nosound=1", notes: true },
     ...allEdges
       .filter((c) => NOTED.includes(c.name))
       .map((c) => ({ name: `${c.name}+notes`, recap: c.recap, query: "paused=1&nosound=1", notes: true })),
@@ -163,7 +172,7 @@ try {
       if (!page) continue;
       try {
         const res = await page.evaluate(
-          ({ redact, grab }) => {
+          ({ redact, grab, control }) => {
             const s = (window as any).story;
             s.audit.on = true;
             const [FW, FH] = s.frame;
@@ -226,10 +235,13 @@ try {
               s.auditTextAt(settled);
               for (const x of s.audit.draws) {
                 const size = x.y1 - x.y0;
-                const honest = /agent work since|time alone since|interruptions since|^An estimate|^Counted from|^Corrections need the smarter mode|^Corrections: an estimate|records before .* are gone|no longer on disk|still cover/i.test(x.s);
+                const honest = /agent work since|time alone since|interruptions since|^An estimate|^Counted from|^Corrections need the smarter mode|^Corrections: an estimate|^Corrections estimated|sessions shown\.$|records before .* are gone|no longer on disk|still cover/i.test(x.s);
                 const axis = (/^\d{2}:\d{2}$/.test(x.s) && size < 60) || /^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|[JFMASOND]|you|your agents|midnight to 6 a\.m\.)$/.test(x.s);
                 if (honest && (size < 29.5 || x.a < 0.75)) issues.push(`${b.id}@${settled}: faint honesty line ${show(x.s)} ${Math.round(size)} px, alpha ${x.a.toFixed(2)}`);
                 if (axis && (size < 25.5 || x.a < 0.6)) issues.push(`${b.id}@${settled}: faint axis label ${show(x.s)} ${Math.round(size)} px, alpha ${x.a.toFixed(2)}`);
+                // The page's pause control covers this corner on the narrowest phones (src/column.ts, CONTROL).
+                const corner = control[FW > FH ? "wide" : "portrait"];
+                if (x.a > 0.05 && x.x0 < corner.x && x.y1 > corner.y) issues.push(`${b.id}@${settled}: under the pause control on a phone ${show(x.s)} x ${Math.round(x.x0)} y ${Math.round(x.y1)}`);
               }
             }
             const msPerFrame = (performance.now() - t0) / renders;
@@ -247,13 +259,15 @@ try {
               fresh?.getExtension("WEBGL_lose_context")?.loseContext();
               webgl = `WebGL: the story's context is ${lost() ? "lost" : "live"} after the checks; ${events.length ? events.join(", ") : "nothing lost since the page opened"}; renderer ${now}`;
             }
+            /** What the text version says that no frame draws (`Told.more`): held to the recap like every drawn line. */
+            const more: string[] = s.beats.flatMap((_: unknown, bi: number) => s.more(bi));
             const drawer = [...document.querySelectorAll("#notes-list .notes-item")].flatMap((e) => [e.querySelector("h3")?.firstChild?.textContent ?? "", ...[...e.querySelectorAll("p")].map((p) => p.textContent ?? "")]);
-            return { issues: [...new Set(issues)], light, drawer, blank, webgl, texts, frames, msPerFrame, n: s.pointCount, duration: s.durationMs, beats: s.beats.map((b: any) => b.id).join(","), mark: s.markSignature, from: s.markFrom };
+            return { issues: [...new Set(issues)], light, drawer, more, blank, webgl, texts, frames, msPerFrame, n: s.pointCount, duration: s.durationMs, beats: s.beats.map((b: any) => b.id).join(","), mark: s.markSignature, from: s.markFrom };
           },
-          { redact: real, grab: real || shots },
+          { redact: real, grab: real || shots, control: CONTROL },
         );
         const agent = insights ? [...agentLinesOf(insights), ...res.drawer] : [];
-        const said = contradictions([...res.texts.flatMap((f) => saidIn(f.draws, f.wraps)), ...res.drawer], c.recap, { agent }).map((x) => (real ? `contradiction (${x.split(":")[0]})` : `contradiction: ${x}`));
+        const said = contradictions([...res.texts.flatMap((f) => saidIn(f.draws, f.wraps)), ...res.more, ...res.drawer], c.recap, { agent }).map((x) => (real ? `contradiction (${x.split(":")[0]})` : `contradiction: ${x}`));
         const rm = /(^|&)rm=1/.test(c.query);
         for (const sc of res.light) {
           const peaks = blooms(sc.exposures);

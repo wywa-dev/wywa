@@ -1,55 +1,61 @@
 import { beatIncluded, type Beat, type Context, type Shape } from "../beats";
-import { yearOf } from "../../../share-link/shared/year.mjs";
+import { yearOf } from "../year";
 import type { PlannedBeat, Prior, SceneId } from "./plan";
-import { built, projTiming, readBuilt, shipTiming } from "./built";
+import { built, builtPace, readBuilt } from "./built";
 import { CARD_MS, card } from "./card";
-import { DAY_MS, SINGLE_MS, clock, readClock } from "./clock";
-import { JOIN_MS, NAME_MS, constellation, type Constellation } from "./constellation";
-import { LANES_MS, MOONS_MS, fleet } from "./fleet";
-import { RUN_MS, run } from "./out";
+import { clock, clockPace, readClock } from "./clock";
+import { constellation, constellationPace, readFacts, type Constellation } from "./constellation";
+import { fleet, fleetPace, readFleet } from "./fleet";
+import { readRun, run, runPace } from "./out";
 import { sky } from "./sky";
-import { readTrust, timingOf as trustTiming, trust } from "./trust";
-import { timingOf as yearTiming, year } from "./year";
+import { readTrust, trust, trustPace } from "./trust";
+import { year, yearPace } from "./year";
 
 /** What a scene that played returned, by scene: the card reads the constellation it opens on. */
 export type Played = Partial<Record<SceneId, { plan: PlannedBeat[] }>>;
 type Scene = (c: Context, shape: Shape, prior: Prior | null, played: Played) => { plan: PlannedBeat[]; prompt?: number };
 type BeatStub = { id: string; scene: SceneId; ms: number };
 
+/** Every beat a scene will play and how long, from its facts alone: the same lengths its plan gives (`pace.ts`). */
 function scheduleScene(id: SceneId, c: Context): BeatStub[] {
   switch (id) {
     case "clock": {
-      const split = readClock(c.d).overnight > 0;
-      const out: BeatStub[] = [{ id: "peaks", scene: "clock", ms: split ? DAY_MS : SINGLE_MS }];
-      if (split) out.push({ id: "overnight", scene: "clock", ms: DAY_MS });
+      const [peaks, night] = clockPace(readClock(c.d));
+      const out: BeatStub[] = [{ id: "peaks", scene: "clock", ms: peaks.ms }];
+      if (night) out.push({ id: "overnight", scene: "clock", ms: night.ms });
       return out;
     }
     case "out":
-      return beatIncluded("run", c) ? [{ id: "run", scene: "out", ms: RUN_MS }] : [];
+      return beatIncluded("run", c) ? [{ id: "run", scene: "out", ms: runPace(readRun(c.d)).ms }] : [];
     case "fleet": {
       if (!beatIncluded("lanes", c)) return [];
-      const out: BeatStub[] = [{ id: "lanes", scene: "fleet", ms: LANES_MS }];
-      if (beatIncluded("moons", c)) out.push({ id: "moons", scene: "fleet", ms: MOONS_MS });
+      const moons = beatIncluded("moons", c);
+      const p = fleetPace(readFleet(c), moons);
+      const out: BeatStub[] = [{ id: "lanes", scene: "fleet", ms: p.lanes.ms }];
+      if (p.moons) out.push({ id: "moons", scene: "fleet", ms: p.moons.ms });
       return out;
     }
     case "year": {
       const yr = beatIncluded("year", c) ? yearOf(c.d.recap) : null;
-      return yr ? [{ id: "year", scene: "year", ms: yearTiming(yr).ms }] : [];
+      return yr ? [{ id: "year", scene: "year", ms: yearPace(yr).ms }] : [];
     }
     case "trust":
-      return [{ id: "trust", scene: "trust", ms: trustTiming(readTrust(c.d)).ms }];
+      return [{ id: "trust", scene: "trust", ms: trustPace(readTrust(c.d)).ms }];
     case "built": {
       const f = readBuilt(c);
+      const p = builtPace(f);
       const out: BeatStub[] = [];
-      if (f.projects) out.push({ id: "projects", scene: "built", ms: projTiming(f).ms });
-      if (f.ship) out.push({ id: "ship", scene: "built", ms: shipTiming(f.rows).ms });
+      if (f.projects) out.push({ id: "projects", scene: "built", ms: p.projects.ms });
+      if (f.ship) out.push({ id: "ship", scene: "built", ms: p.ship.ms });
       return out;
     }
-    case "constellation":
+    case "constellation": {
+      const p = constellationPace(readFacts(c));
       return [
-        { id: "join", scene: "constellation", ms: JOIN_MS },
-        { id: "name", scene: "constellation", ms: NAME_MS },
+        { id: "join", scene: "constellation", ms: p.join.ms },
+        { id: "name", scene: "constellation", ms: p.name.ms },
       ];
+    }
     case "card":
       return [{ id: "card", scene: "card", ms: CARD_MS }];
     default:
@@ -149,6 +155,9 @@ export function planStoryLazy(c: Context, shape: Shape): { plan: PlannedBeat[]; 
       const lazyBeat: Beat = {
         get textFadeMs() {
           return load().textFadeMs;
+        },
+        more(o) {
+          return load().more?.(o) ?? [];
         },
         fill(t, out, rm) {
           load().fill(t, out, rm);

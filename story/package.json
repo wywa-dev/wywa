@@ -8,7 +8,7 @@
     "build": "vite build",
     "check": "bun scripts/check.ts --headless",
     "quick": "bun scripts/quick-check.ts",
-    "test": "bun test test",
+    "test": "bun scripts/unit-tests.ts",
     "marks": "bun scripts/marks.ts --set",
     "contact": "bun scripts/contact.ts",
     "determinism": "bun scripts/determinism.ts",

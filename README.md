@@ -12,7 +12,7 @@ For a global install, run `npm install --global wywa`, which also provides `wywo
 
 ## What you get
 
-**The story.** A browser tab opens right away with a reading screen while `wywa` scans your history. Once the scan finishes, it plays a story of about a minute: the hours your agents worked without you, when you work and when they do, your longest run, peak concurrency and agent-started sessions, how your year changed month by month, where you stepped in, what your agents built, and a constellation drawn from your busiest day, with a name. Wide windows play in 16:9 at your screen's pixel density, and phones and narrow windows play in portrait. Click or tap the left third to go back a scene, the right third to go forward, and the middle third to pause. Holding pauses while held. On a keyboard, press Space to pause, Left and Right arrows to skip scenes, `m` to mute, `f` for fullscreen, `h` to hide personal text, and `r` to replay.
+**The story.** A browser tab opens right away with a reading screen while `wywa` scans your history. Once the scan finishes, it plays a short story, usually 55–90 seconds long. It shows the hours your agents worked without you, when you work and when they do, your longest run, how many agents ran at once and how many were started by other agents, how your year changed month by month, where you stepped in, what your agents built, and a constellation drawn from the day the most agents ran at once, with a name. Wide windows play in 16:9 at your screen's pixel density, and phones and narrow windows play in portrait. Click or tap the left third of the tab to go back a scene, the right third to go forward, and the middle third to pause. Holding pauses while held. On a keyboard, press Space to pause, Left and Right arrows to skip scenes, `m` to mute, `f` for fullscreen, `h` to hide personal text, and `r` to replay.
 
 **Two clips and three cards.** While the story plays, `wywa` writes share files to `~/Downloads/while-you-were-away-<year>/`, or `~/while-you-were-away-<year>/` when there is no Downloads folder, with your project names hidden. On Linux it uses your XDG downloads folder.
 
@@ -140,21 +140,21 @@ A Rust engine (`engine/`) reads timestamps and session records with fixed rules 
 
 Key definitions, documented in full in [engine/README.md](engine/README.md):
 
-- **Working.** A session counts as working while its records are at most 5 minutes apart, or for up to 60 minutes after a tool call starts.
-- **Hours without you.** Clock hours when at least one agent worked and you had not sent a prompt or stopped an agent in the previous 5 minutes, across any session. Two agents working the same hour count as one clock hour; the story shows summed agent-hours separately.
-- **At once.** The highest number of sessions working at the same instant.
-- **Started by agents.** Decided in order by T3 Code's own record, then structure such as subagent files and matched message tool calls, then fixed rules for machine-written messages. Unsettled messages are marked uncertain and shown as a range.
-- **Where you stepped in.** Interruptions come from session stop records, so they work in any language.
-- **What it built.** Commits, pull requests and test runs come from the shell commands your agents ran, and files edited come from their edit tool calls, not from git history.
-- **Your constellation.** Built deterministically from your busiest day's sessions and parent links, and named from those measurements rather than your prompt text.
+- **Working.** A session is working while its records are at most 5 minutes apart, or for up to 60 minutes after a tool call starts.
+- **Hours without you.** Clock hours when at least one agent was working and you had not sent a prompt or stopped an agent in the last 5 minutes, in any session. Two agents working the same hour count as one hour. Read as text also gives the year's agent hours added up over every session.
+- **At once.** The most sessions working at the same moment.
+- **Started by agents.** T3 Code's own record decides first. Then structure: subagent files, Codex subagent sessions, and a session whose first message matches what another agent sent. Then fixed rules for machine-written messages. When the rules can't tell, the message is marked uncertain, and the story shows a range.
+- **Where you stepped in.** Interruptions come from session records, so they are right in any language.
+- **What it built.** Commits, pull requests and test runs come from the commands your agents ran, and files edited from their edits. They are not read from your git history.
+- **Your constellation.** The mark comes from the sessions of the day the most agents ran at once, and how they started each other. Its name is scored from those measurements, never from your words.
 
 Limits to keep in mind:
 
-- **Presence is an estimate.** `wywa` sees you only when you send a prompt or stop an agent. If you watch an agent for 20 minutes without typing, the last 15 count as without you.
-- **Claude Code deletes transcripts after 30 days by default.** Prompt history lasts longer, so your prompts can cover the year while agent work covers only the last month. Every scene that reads agent work shows its start date when coverage is partial. To keep a full year next time, set `"cleanupPeriodDays": 365` in `~/.claude/settings.json`.
-- **Corrections require the smarter mode.** With it off, the story shows no correction number. With it on, the story shows a range from the sample, such as 14 to 22%, and hides it when the sample is too small or the range too wide. Pasted text counts as yours.
-- **The fleet draws at most 500 sessions** on your busiest day and notes when there were more.
-- **No leaderboards or percentiles.** Nothing is compared against anyone else.
+- **Presence is a guess.** `wywa` sees you only when you send a prompt or stop an agent. If you watch an agent work for 20 minutes without typing, the last 15 count as without you. A wider window gives fewer hours without you; 5 minutes is the one used.
+- **Claude Code keeps 30 days.** It deletes session transcripts after 30 days by default but keeps your prompt history longer, so your prompts can cover the year while your agents' work covers a month. When that happens, every scene that reads agent work says the date it starts from, and the date each tool's own records start. To keep a full year next time, set `"cleanupPeriodDays": 365` in `~/.claude/settings.json`.
+- **Corrections need the smarter mode.** Without it, the story gives no correction number. With it, the number is a range from the sample, such as "14–22%", never an exact count, and none is shown when the sample is too small or the range too wide. Text you pasted counts as yours.
+- **The fleet draws at most 500 sessions** on the day the most agents ran at once, and says so when there were more.
+- **Nothing is compared with anyone.** There are no leaderboards and no percentiles.
 
 ## Building from source and contributing
 

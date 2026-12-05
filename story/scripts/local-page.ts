@@ -1118,7 +1118,7 @@ async function mobileClosedEndLayout() {
     },
     file,
   );
-  const viewports: { width: number; height: number; portrait: boolean; safeBottom?: number }[] = [
+  const viewports: { width: number; height: number; portrait: boolean; safeBottom?: number; safeSide?: number }[] = [
     { width: 320, height: 568, portrait: true },
     { width: 360, height: 640, portrait: true },
     { width: 360, height: 720, portrait: true },
@@ -1132,17 +1132,20 @@ async function mobileClosedEndLayout() {
     { width: 667, height: 375, portrait: false },
     { width: 844, height: 390, portrait: false },
     { width: 844, height: 280, portrait: false, safeBottom: 34 },
+    { width: 844, height: 280, portrait: false, safeBottom: 34, safeSide: 47 },
+    { width: 844, height: 300, portrait: false, safeBottom: 21, safeSide: 47 },
     { width: 580, height: 521, portrait: false },
     { width: 1024, height: 521, portrait: false },
     { width: 1280, height: 560, portrait: false },
     { width: 1440, height: 600, portrait: false },
   ];
-  for (const { width, height, portrait, safeBottom = 0 } of viewports) {
-    const tag = safeBottom ? `${width}x${height}(insetB=${safeBottom})` : `${width}x${height}`;
+  for (const { width, height, portrait, safeBottom = 0, safeSide = 0 } of viewports) {
+    const insets = safeBottom || safeSide ? ` (bottom ${safeBottom}px, each side ${safeSide}px)` : "";
+    const tag = `${width}x${height}${insets}`;
     const page = await browser.newPage({ viewport: { width, height } });
-    if (safeBottom > 0) {
+    if (safeBottom > 0 || safeSide > 0) {
       const cdp = await page.context().newCDPSession(page);
-      await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { bottom: safeBottom } });
+      await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { bottom: safeBottom, left: safeSide, right: safeSide } });
     }
     // Force image clipboard denial AND blocked popup return value to exercise both recovery flows.
     await page.addInitScript(() => {

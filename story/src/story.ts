@@ -10,7 +10,7 @@ import { derive } from "./data";
 import { buildFigure, buildFleet } from "./fleet";
 import { FLOATS_PER_POINT, Renderer } from "./gl";
 import { TextLayer } from "./textlayer";
-import { shown, type AgentInsights, type NoteScene } from "./insights";
+import { shown, NOTE_SCENES, type AgentInsights, type NoteScene } from "./insights";
 import { BG, DUST, LOOK } from "./palette";
 import { FAMILY, audit } from "./type";
 import { clamp, easeInOutSine, ramp, rng } from "./util";
@@ -160,27 +160,33 @@ export function postText(c: Context): string {
 }
 
 /**
- * What each beat's text is drawn with: personal text shown or hidden, reduced motion, and the smarter mode's notes, each
- * scene's note on its last beat only, so it arrives as the scene settles and is read once.
+ * What each beat's text is drawn with: personal text shown or hidden, reduced motion, and what the smarter mode changes
+ * on a frame (the agent's tagline, the sampled Two voices and correction ranges). Its per-scene notes are never drawn:
+ * they are read after each scene and listed in the Agent notes drawer.
  */
 export function textsOf(timeline: TimedBeat[]) {
   const hosts = new Set(timeline.map((b, bi) => (timeline.slice(bi + 1).some((x) => x.scene === b.scene) ? -1 : bi)).filter((bi) => bi >= 0));
   const notesBy: (AgentInsights | null)[] = timeline.map(() => null);
-  const envOf = (bi: number, ctx: CanvasRenderingContext2D, o: Required<StoryOptions>): Env => {
+  /** What the smarter mode gives beat `bi`, and whether personal text is hidden: everything a beat reads but the canvas. */
+  const optionsOf = (bi: number, o: Required<StoryOptions>): Omit<Env, "ctx" | "rm"> => {
     const notes = notesBy[bi];
     const { scene, id } = timeline[bi];
     const hide = o.hidePersonal;
-    const extra = notes
-      ? {
-          note: hosts.has(bi) && scene in notes.scenes ? shown(notes.scenes[scene as NoteScene], hide) : null,
-          tagline: id === "name" ? shown(notes.tagline, hide) : null,
-          voices: scene === "fleet" ? notes.voices : null,
-          corrections: scene === "trust" ? notes.corrections : null,
-        }
-      : {};
-    return { ctx, hide, rm: o.reducedMotion, ...extra };
+    if (!notes) return { hide };
+    return {
+      hide,
+      tagline: id === "name" ? shown(notes.tagline, hide) : null,
+      voices: scene === "fleet" ? notes.voices : null,
+      corrections: scene === "trust" ? notes.corrections : null,
+    };
   };
-  return { notesBy, envOf };
+  const envOf = (bi: number, ctx: CanvasRenderingContext2D, o: Required<StoryOptions>): Env => ({ ctx, rm: o.reducedMotion, ...optionsOf(bi, o) });
+  const noteOf = (bi: number) => {
+    const notes = notesBy[bi];
+    const scene = timeline[bi].scene as NoteScene;
+    return notes && hosts.has(bi) && NOTE_SCENES.includes(scene) ? notes.scenes[scene] : null;
+  };
+  return { notesBy, envOf, noteOf };
 }
 
 export const timelineOf = (plan: PlannedBeat[]): TimedBeat[] => {
@@ -195,13 +201,19 @@ export const timelineOf = (plan: PlannedBeat[]): TimedBeat[] => {
  * where WebGL2 fails.
  */
 export function tellerOf(plan: PlannedBeat[], ctx: CanvasRenderingContext2D, opts: () => Required<StoryOptions>, timeline = timelineOf(plan), drawn = textsOf(timeline)): Told {
-  const { notesBy, envOf } = drawn;
-  type Entry = { hide: boolean; notes: AgentInsights | null; words: string[]; rm: boolean; settle: number };
+  const { notesBy, envOf, noteOf } = drawn;
+  type Entry = { hide: boolean; notes: AgentInsights | null; words: string[]; more: string[]; facts: Set<string>; rm: boolean; settle: number };
   const entries: (Entry | undefined)[] = [];
-  const entry = (bi: number, o: Required<StoryOptions>) => {
+  const entry = (bi: number, o: Required<StoryOptions>): Entry => {
     let e = entries[bi];
     if (!e || e.hide !== o.hidePersonal || e.notes !== notesBy[bi]) {
-      e = { hide: o.hidePersonal, notes: notesBy[bi], words: wordsAt(plan[bi].beat, envOf(bi, ctx, { ...o, reducedMotion: false }), settledAt(plan[bi].ms)), rm: o.reducedMotion, settle: -1 };
+      const facts = new Set<string>();
+      const stateFacts = (...keys: string[]) => keys.forEach((key) => facts.add(key));
+      const env = { ...envOf(bi, ctx, { ...o, reducedMotion: false }), stateFacts };
+      const beat = plan[bi].beat;
+      const words = wordsAt(beat, env, settledAt(plan[bi].ms));
+      const more = beat.more?.(env) ?? [];
+      e = { hide: o.hidePersonal, notes: notesBy[bi], words, more, facts, rm: o.reducedMotion, settle: -1 };
       entries[bi] = e;
     }
     return e;
@@ -217,6 +229,22 @@ export function tellerOf(plan: PlannedBeat[], ctx: CanvasRenderingContext2D, opt
       return bi;
     },
     words: (bi) => entry(bi, opts()).words,
+    more(bi) {
+      const o = opts();
+      const lines = entry(bi, o).more;
+      const note = noteOf(bi);
+      const text = shown(note, o.hidePersonal);
+      if (!text) return lines;
+      const keys = note?.factKeys;
+      if (keys?.length) {
+        const stated = new Set<string>();
+        for (let k = bi; k >= 0 && timeline[k].scene === timeline[bi].scene; k--) {
+          for (const key of entry(k, o).facts) stated.add(key);
+        }
+        if (keys.every((key) => stated.has(key))) return lines;
+      }
+      return [...lines, text];
+    },
     settleMs(bi) {
       const o = opts();
       const e = entry(bi, o);
@@ -513,6 +541,7 @@ export async function createStory(canvas: HTMLCanvasElement, recap: Recap, optio
     post: () => postText(c),
     beatAt: (ms) => beatAt(clamp(Number.isFinite(ms) ? ms : 0, 0, duration)),
     words: told.words,
+    more: told.more,
     settleMs: told.settleMs,
   };
 }

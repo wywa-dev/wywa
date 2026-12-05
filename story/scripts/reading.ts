@@ -19,7 +19,7 @@ import { pathToFileURL } from "node:url";
 import { sampleRecap } from "../../fixtures/gen";
 // @ts-expect-error the command's page writer is plain JavaScript
 import { writePage } from "../../cli/lib/page.js";
-import { DIST } from "./browser";
+import { CHROME_ARGS, DIST } from "./browser";
 
 const useWebkit = process.argv.includes("--webkit");
 const viewport = process.argv.includes("--wide") ? { width: 960, height: 540 } : { width: 540, height: 960 };
@@ -46,7 +46,7 @@ function brightPixels(image: Buffer): number {
 }
 
 async function launch(): Promise<Browser> {
-  if (!useWebkit) return chromium.launch({ channel: "chrome", headless: true, args: ["--enable-gpu", "--ignore-gpu-blocklist", "--enable-unsafe-swiftshader"] });
+  if (!useWebkit) return chromium.launch({ channel: "chrome", headless: true, args: CHROME_ARGS });
   return webkit.launch(process.env.WEBKIT_PATH ? { executablePath: process.env.WEBKIT_PATH } : {});
 }
 

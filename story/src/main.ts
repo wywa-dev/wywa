@@ -5,12 +5,13 @@ import { Sound } from "./audio";
 import { CHIP, FRAMES, type Shape } from "./beats";
 import { composeUrls, POST_UPLOAD_PROMISE } from "../../share-link/shared/post.mjs";
 import { CARD_SHAPES, CARD_SPECS, type CardShape } from "./card";
+import { HINT_MS, HINT_FADE_MS, HINT_REDUCED_FADE_MS } from "./column";
 import { Fullscreen } from "./fullscreen";
 import { drawerOf, notesFor, slotOf, type AgentInsights, type InsightsSlot } from "./insights";
 import { Renderer, WEBGL_FAILED } from "./gl";
 import { PLAY_STILL_MS, PlayScreen } from "./play-screen";
 import { ReadingScreen, type Reading } from "./reading";
-import { createStory, loadFonts, storyWords, type Cue, type Story } from "./story";
+import { SCENE_TITLES, createStory, loadFonts, storyWords, type Cue, type Story } from "./story";
 import { canvasName, Narrator, textOf, Transcript, writeText, type Told } from "./access";
 import { LOOK } from "./palette";
 import { audit, measure } from "./type";
@@ -150,7 +151,7 @@ function holdForPoll(now = performance.now()): boolean {
 let fills: HTMLElement[] = [];
 
 /**
- * The canvas's backing store is the stage's size in device pixels, so points and type are drawn at the screen's real
+ * The canvas's backing store is the stage's safe area in device pixels, so points and type are drawn at the screen's real
  * density, up to twice the frame's own size (a 4K screen's) and the GPU's largest. The device-pixel box a ResizeObserver
  * gives is exact where it agrees with the CSS size times devicePixelRatio; an emulated ratio, as in headless captures,
  * leaves it at the CSS size, so then the product is used. With `?frame=`, it stays at the frame's
@@ -171,8 +172,14 @@ let lastReading: Reading | null = null;
 /** The GPU's largest backing store, asked before the first canvas is sized. */
 const gpuMax = FIXED_FRAME ? 4096 : Renderer.limit();
 
+/** The safe area's box in the stage: the story's canvases fill it, so it is what their backing stores are sized to. */
+const safeBox = document.createElement("div");
+safeBox.className = "safe-box";
+safeBox.setAttribute("aria-hidden", "true");
+stage.prepend(safeBox);
+
 function measureStage() {
-  const r = stage.getBoundingClientRect();
+  const r = safeBox.getBoundingClientRect();
   device = [Math.round(r.width * devicePixelRatio), Math.round(r.height * devicePixelRatio)];
 }
 
@@ -272,9 +279,9 @@ if (!FIXED_FRAME) {
     fit();
   });
   try {
-    observer.observe(stage, { box: "device-pixel-content-box" });
+    observer.observe(safeBox, { box: "device-pixel-content-box" });
   } catch {
-    observer.observe(stage);
+    observer.observe(safeBox);
   }
 }
 
@@ -342,7 +349,7 @@ function takeInsights(slot: InsightsSlot, id: { hash?: string } | null) {
 let notesShown = "";
 function showNotes() {
   const d = drawerOf(story?.notesAt(story.durationMs) ?? null, hideBox.checked);
-  const any = d.insights.length + d.projects.length > 0;
+  const any = d.insights.length + d.scenes.length + d.projects.length > 0;
   notesBtn.hidden = !any;
   if (!any) setNotesOpen(false);
   const key = JSON.stringify(d);
@@ -366,6 +373,7 @@ function showNotes() {
   };
   notesList.replaceChildren(
     ...d.insights.map((x) => item(x.title, x.body, x.personal ? "personal" : "")),
+    ...d.scenes.map((x) => item(SCENE_TITLES[x.scene], x.text, x.personal ? "personal" : "")),
     ...(d.projects.length ? [item("What you built", d.projects.map((p) => `${p.label}: ${p.summary}`).join(" · "), "personal")] : []),
   );
 }
@@ -744,7 +752,6 @@ async function load(recap: Recap, fromSample: boolean, again?: { at: number; can
 }
 
 /** How to steer the story, once, as it starts; it fades after a few seconds, or at the first tap or key. */
-const HINT_MS = 4500;
 let hintShown = false;
 function showHint() {
   if (hintShown) return;
@@ -754,8 +761,10 @@ function showHint() {
 }
 function fadeHint() {
   if (hintEl.hidden || hintEl.classList.contains("gone")) return;
+  const fadeMs = reduced() ? HINT_REDUCED_FADE_MS : HINT_FADE_MS;
+  hintEl.style.setProperty("--hint-fade", `${fadeMs}ms`);
   hintEl.classList.add("gone");
-  window.setTimeout(() => (hintEl.hidden = true), reduced() ? 250 : 850);
+  window.setTimeout(() => (hintEl.hidden = true), fadeMs);
 }
 
 function startSound() {
@@ -958,6 +967,7 @@ function showShare() {
   const missing = lost.length ? `The ${lost.join(" and ")} ${lost.length > 1 || !cards ? "weren’t" : "wasn’t"} made.` : "";
   const what = clip && cards ? "Your clip and cards are" : clip ? "Your clip is" : cards ? "Your cards are" : "";
   folderEl.textContent = share?.dir ? (what ? `${what} in ${share.dir}${missing ? `. ${missing}` : ""}` : missing) : "";
+  folderEl.title = folderEl.textContent;
   const fullLink = share?.linksEnabled && clip && cards;
   const uploading = Boolean(handoffUrl("x"));
   linkNote.hidden = !fullLink && !uploading;
@@ -973,6 +983,7 @@ function showShare() {
     else if (share?.interactive) linkNote.append("If wywa is still open in your terminal, press ", linkKey, " there for a full share link. Otherwise run ", linkCommand, ".");
     else linkNote.append("For a full share link, run ", linkCommand, ".");
   }
+  linkNote.title = linkNote.hidden ? "" : linkNote.textContent ?? "";
 }
 
 function setStatus(...nodes: (string | Node)[]) {

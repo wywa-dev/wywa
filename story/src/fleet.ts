@@ -10,7 +10,9 @@ export interface Session {
   e: number;
   /** Started by an agent, a harness or a script: so every subagent, and every session with a known parent. */
   agent: boolean;
-  /** Neither the person nor an agent is on record as starting it. */
+  /** Started by a script: a batch, cron or eval run (`startedBy: "script"`), never one an agent or the person started. */
+  script: boolean;
+  /** Neither the person, an agent nor a script is on record as starting it. */
   unknown: boolean;
   sub: boolean;
   parent: number;
@@ -58,7 +60,8 @@ export function buildFleet(R: Recap): Fleet {
     if (e <= s) e = s + 1;
     const parent = typeof x.parent === "number" && x.parent >= 0 && x.parent < raw.length && x.parent !== x.id ? x.parent : -1;
     const agent = x.startedBy === "agent" || x.kind === "subagent" || parent >= 0;
-    return { s, e, agent, unknown: !agent && x.startedBy !== "person", sub: x.kind === "subagent", parent, depth: 1 };
+    const script = !agent && (x.startedBy as string) === "script";
+    return { s, e, agent, script, unknown: !agent && !script && x.startedBy !== "person", sub: x.kind === "subagent", parent, depth: 1 };
   });
   const depthOf = (k: number, guard = 0): number => (guard > sessions.length || sessions[k].parent < 0 ? 1 : 1 + depthOf(sessions[k].parent, guard + 1));
   sessions.forEach((x, k) => (x.depth = depthOf(k)));

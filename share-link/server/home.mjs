@@ -30,7 +30,7 @@ const SOURCES = "Claude Code, Codex, T3 Code and Pi";
  */
 export const HERO = {
   h1: ["The world your agents built", LOOK.brand.name],
-  lede: [`One command reads the history ${SOURCES} keep on your machine.`, "It plays your year back as a one-minute story, scored from your own numbers."],
+  lede: [`One command reads the history ${SOURCES} keep on your machine.`, "It plays your year back as a short story, scored from your own numbers."],
 };
 export const DEEP = {
   h2: "We don’t want your prompts.",
@@ -80,7 +80,7 @@ h1{font-family:"Instrument Serif",Georgia,serif;font-size:clamp(50px,7.6vw,118px
 h1 .end{font-style:italic;letter-spacing:-.005em}
 .lede{margin:clamp(26px,3.4vh,38px) 0 0;font-size:clamp(16px,1.25vw,18px);font-weight:430;line-height:1.6;color:var(--dim);max-width:34em;text-wrap:balance}
 @media (min-width:760px){.lede{max-width:none}.lede span{display:block}}
-.lede .nw{display:inline;white-space:nowrap}
+
 .copy{appearance:none;border:0;background:none;margin:clamp(34px,5vh,54px) 0 0;padding:10px 8px;font:inherit;font-weight:300;font-size:clamp(24px,2.5vw,32px);color:var(--warm);cursor:pointer;display:inline-flex;align-items:baseline;gap:.7em;transition:transform .16s var(--out)}
 .copy:active{transform:scale(.97)}
 .copy code{font:inherit;letter-spacing:.03em;font-variant-ligatures:none;font-feature-settings:"liga" 0,"clig" 0,"calt" 0;text-shadow:0 0 .7em rgba(var(--warm-rgb),.4)}
@@ -107,15 +107,12 @@ footer a{padding:8px 2px}
 }
 @media (prefers-reduced-motion:reduce){.sky .name,.sky .name.on{transition:none}}`;
 
-/** Hyphenated words a narrow screen must not break at the hyphen, kept whole in the face's own hyphen. */
-const WHOLE = ["one-minute"];
-const keepWhole = (html) => WHOLE.reduce((h, w) => h.replaceAll(w, `<span class="nw">${w}</span>`), html);
 
 function body() {
   const cmd = LOOK.brand.command;
   const copy = (cls = "") => `<button class="copy${cls}" type="button" data-copy="${esc(cmd)}" aria-label="Copy the command ${esc(cmd)}"><code>${esc(cmd)}</code><span class="hint" aria-live="polite">copy</span></button>`;
   const hero = `<div class="v"><h1><span>${esc(HERO.h1[0])}</span> <span class="end">${esc(HERO.h1[1])}</span></h1>
-<p class="lede">${HERO.lede.map((l) => `<span>${keepWhole(esc(l))}</span>`).join(" ")}</p></div>`;
+<p class="lede">${HERO.lede.map((l) => `<span>${esc(l)}</span>`).join(" ")}</p></div>`;
   const deep = `<div class="w"><h2>${esc(DEEP.h2)}</h2><ul>${DEEP.lines.map((l) => `<li>${esc(l)}</li>`).join("")}</ul><p class="close"><span>${esc(DEEP.close)}</span>${copy(" small")}</p></div>`;
   return `<div class="sky" aria-hidden="true"><canvas></canvas><p class="name"></p></div>
 <header><span class="mark">${esc(LOOK.brand.name)}</span><a class="src" href="${esc(GITHUB_URL)}">Source on GitHub</a></header>

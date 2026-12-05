@@ -96,7 +96,7 @@ test("the headline counts up month by month and settles on the last month shown,
       const y = yearOf(byName(name))!;
       const last = y.months.filter((m) => m.ratio !== null).at(-1)!;
       const said = drawYear(byName(name), shape, SETTLED).draws.map((d) => d.s);
-      expect(said).toContain(`hours in ${monthLabel(y, last)}.`);
+      expect(said.join(" ")).toContain(`agent hours for every hour you were there, in ${monthLabel(y, last)}.`);
       expect(said).toContain(ratioText(last.ratio!));
     }
 });

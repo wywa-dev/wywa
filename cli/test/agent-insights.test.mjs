@@ -67,7 +67,7 @@ test("the facts pack and agent notes never carry the rules' correction count", (
   for (const line of ["You picked the correct agent.", "You stayed on the correct course."]) {
     assert.deepEqual(trust(line), { text: line, personal: false }, `not a correction claim: ${line}`);
   }
-  assert.deepEqual(trust("You stopped them {trust.interruptions}."), { text: `You stopped them ${pack.facts["trust.interruptions"]}.`, personal: false });
+  assert.deepEqual(trust("You stopped them {trust.interruptions}."), { text: `You stopped them ${pack.facts["trust.interruptions"]}.`, personal: false, factKeys: ["trust.interruptions"] });
 });
 
 test("notes are asked only for the scenes the story draws, in its order, and the fleet note can carry Two Voices", () => {
@@ -82,21 +82,27 @@ test("notes are asked only for the scenes the story draws, in its order, and the
     fleet: "Up to {voices.agentShareHighPct}.",
   } }, pack, r);
   assert.deepEqual(Object.keys(result.scenes), order, "a voices note is dropped");
-  assert.deepEqual(result.scenes.fleet, { text: `Up to ${pack.facts["voices.agentShareHighPct"]}.`, personal: false });
+  assert.deepEqual(result.scenes.fleet, { text: `Up to ${pack.facts["voices.agentShareHighPct"]}.`, personal: false, factKeys: ["voices.agentShareHighPct"] });
 });
 
-test("notes cached before the fleet took Two Voices are not read", () => {
+test("notes cached before grounding kept fact keys are refreshed", () => {
   const home = mkdtempSync(join(tmpdir(), "wywo-cache-version-"));
   try {
-    const recap = identifyRecap(sample());
+    const r = sample();
+    const recap = identifyRecap(r);
     const pref = { agent: "claude", agents: ["claude"], tier: 0 };
-    const insights = { schema: 1, tier: 0, recap, tagline: null, scenes: { voices: { text: "Old.", personal: false } }, projectSummaries: [], insights: [], voices: null };
+    const pack = buildFactsPack(r, 0, "claude");
+    const fresh = groundInsights({ scenes: { trust: "You recorded {trust.interruptions}." } }, pack, r, recap);
+    const old = { ...fresh, scenes: { ...fresh.scenes, trust: { text: fresh.scenes.trust.text, personal: false } } };
     const folder = join(home, ".cache", "wywo", "insights");
     mkdirSync(folder, { recursive: true });
-    writeFileSync(join(folder, `${recap.hash}-claude-claude-0-v6.json`), JSON.stringify({ notes: true, insights }));
-    assert.deepEqual(insightsCache(home, recap, pref).read(), {});
-    insightsCache(home, recap, pref).write({ notes: true, insights });
-    assert.equal(insightsCache(home, recap, pref).read().notes, true, "the current version reads back");
+    writeFileSync(join(folder, `${recap.hash}-claude-claude-0-v7.json`), JSON.stringify({ notes: true, insights: old }));
+    const cache = insightsCache(home, recap, pref);
+    assert.deepEqual(cache.read(), {});
+    cache.write({ notes: true, insights: fresh });
+    const saved = JSON.parse(readFileSync(join(folder, `${recap.hash}-claude-claude-0-v8.json`), "utf8"));
+    assert.deepEqual(saved.insights.scenes.trust.factKeys, ["trust.interruptions"]);
+    assert.deepEqual(cache.read(), saved);
   } finally {
     rmSync(home, { force: true, recursive: true });
   }
@@ -123,11 +129,11 @@ test("grounding uses like-unit facts and allows a difference of two real counts"
       { title: "Invented share", body: "Your velocity jumped 73% in March.", personal: false },
     ],
   }, pack, r);
-  assert.deepEqual(result.scenes.sky, { text: "8,115 prompts and 188 hours alone.", personal: false });
-  assert.deepEqual(result.scenes.fleet, { text: "21 agents on your peak day concurrently.", personal: false });
+  assert.deepEqual(result.scenes.sky, { text: "8,115 prompts and 188 hours alone.", personal: false, factKeys: ["totals.prompts", "agentWork.hoursAlone"] });
+  assert.deepEqual(result.scenes.fleet, { text: "21 agents on your peak day concurrently.", personal: false, factKeys: ["fleet.peakParallel"] });
   assert.equal(result.scenes.clock, null);
   assert.equal(result.scenes.out, null);
-  assert.deepEqual(result.scenes.built, { text: `${r.projects[0].label} took the lead.`, personal: true });
+  assert.deepEqual(result.scenes.built, { text: `${r.projects[0].label} took the lead.`, personal: true, factKeys: ["projects.1.label"] });
   assert.deepEqual(result.projectSummaries, [{ label: r.projects[0].label, summary:
     `The record shows 49 more sessions for ${r.projects[0].label} than for ${r.projects[1].label}.` }]);
   assert.equal(result.insights.length, 1);
@@ -148,7 +154,7 @@ test("grounded taglines and scenes keep Tier 1 details with a personal flag", ()
   const allowed = groundInsights(notes, buildFactsPack(r, 1, "claude"), r);
   assert.deepEqual(allowed.tagline, { text: tagline, personal: true });
   assert.deepEqual(allowed.scenes.built, { text: notes.scenes.built, personal: true });
-  assert.deepEqual(allowed.scenes.clock, { text: "The project accounted for 91,621 sessions.", personal: true });
+  assert.deepEqual(allowed.scenes.clock, { text: "The project accounted for 91,621 sessions.", personal: true, factKeys: ["projects.1.sessions"] });
   assert.deepEqual(allowed.scenes.sky, notes.scenes.sky);
   const safe = groundInsights(notes, buildFactsPack(r, 0), r);
   for (const id of ["built", "clock", "sky"]) assert.equal(safe.scenes[id], null);
@@ -317,7 +323,7 @@ test("fact placeholders supply the quantity, unit, date and clock format", () =>
     ["Alone time was {compare.aloneToWorked}.", "Alone time was 0.5× the total agent work."],
     ["You sent {compare.weekdayToWeekendPrompts}.", "You sent 2.5× as many weekday prompts as weekend ones."],
   ]) {
-    assert.deepEqual(groundInsights({ scenes: { clock: template } }, pack, r).scenes.clock, { text, personal: false });
+    assert.deepEqual(groundInsights({ scenes: { clock: template } }, pack, r).scenes.clock, { text, personal: false, factKeys: [...template.matchAll(/\{([^}]+)\}/g)].map(([, key]) => key) });
   }
   assert.equal(groundInsights({ tagline: "{compare.monthly.2026-04.2026-06.prompts}" }, pack, r).tagline, null);
 });
@@ -331,7 +337,7 @@ test("impossible claims fall back independently while prompt counts stay availab
     scenes: { sky: "{totals.prompts} across the year.", out: "Work ran overnight.", fleet: "Your agents worked in parallel." },
   }, buildFactsPack(r, 0), r);
   assert.equal(result.tagline, null);
-  assert.deepEqual(result.scenes.sky, { text: "10 prompts across the year.", personal: false });
+  assert.deepEqual(result.scenes.sky, { text: "10 prompts across the year.", personal: false, factKeys: ["totals.prompts"] });
   assert.equal(result.scenes.out, null);
   assert.equal(result.scenes.fleet, null);
 });
@@ -365,7 +371,7 @@ test("the calling-agent files are safe and grounded notes fill only the private 
     assert.deepEqual(notes.recap, read("wywo-recap"));
     assert.deepEqual(notes.recap, pack.recap);
     assert.equal(notes.scenes.built, null);
-    assert.deepEqual(notes.scenes.sky, { text: "8,115 prompts across the year.", personal: false });
+    assert.deepEqual(notes.scenes.sky, { text: "8,115 prompts across the year.", personal: false, factKeys: ["totals.prompts"] });
     assert.equal(notes.voices, null);
     assert.deepEqual(read("recap"), r);
     const changed = structuredClone(r);
