@@ -116,8 +116,8 @@ export interface AgentInsights {
   /**
    * Null keeps the rules' voices line. A sample range is omitted when no CLI
    * returned a complete set of labels or the range is wider than 15
-   * percentage points. At 300 messages the sampling interval
-   * alone spans up to about 12 points. This cutoff also bounds the effect of
+   * percentage points. At 600 messages the sampling interval
+   * alone spans up to about 8 points. This cutoff also bounds the effect of
    * uncertain labels and the calibration adjustment on a range we show.
    */
   voices: SampledVoices | null;

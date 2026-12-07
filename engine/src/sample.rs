@@ -5,7 +5,7 @@ use serde::Serialize;
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
-const SIZE: usize = 300;
+const SIZE: usize = 600;
 const SNIPPET_BYTES: usize = 1200;
 const SEED: u64 = 0x631ed23f9a6b87db;
 const CONTEXT_HEAD: usize = 200;

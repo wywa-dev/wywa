@@ -36,6 +36,11 @@ export function smarterMode(options, home, onChange, interrupt) {
   let activeRun;
   let settled = false;
   let abandoned = false;
+  // What the terminal's summary line says of this run: who was asked, why no sampled range shows when none does, and
+  // whether the mode already said it was turned off.
+  let asked = [];
+  let noRange = null;
+  let toldOff = false;
   let resolveScan;
   const scanned = new Promise((resolve) => { resolveScan = resolve; });
   const offer = new AbortController();
@@ -97,6 +102,8 @@ export function smarterMode(options, home, onChange, interrupt) {
   async function start() {
     if (abandoned) return;
     // A writer signed out is passed over as a withheld one is: another agent the person allowed writes in its place.
+    asked = [];
+    noRange = null;
     if (!pref.agents.concat(pref.agent).some((name) => agents[name]) || !(data.recap.totals?.prompts > 0 || data.recap.totals?.sessions > 0)) {
       if (!agents[pref.agent]) tellAway(pref.agent, null);
       settled = true;
@@ -116,6 +123,7 @@ export function smarterMode(options, home, onChange, interrupt) {
     activeRun = controller;
     const signal = controller.signal;
     const open = asking.filter((name) => !blocked.includes(name));
+    asked = open;
     // A withheld agent is sent nothing, and a signed-out one can be sent nothing. Another agent the person allowed writes
     // the notes in its place, or the rules' stay.
     const writer = blocked.includes(agent) || !agents[agent] ? open[0] : agent;
@@ -163,11 +171,13 @@ export function smarterMode(options, home, onChange, interrupt) {
     }).catch(() => {});
     const sampling = Object.fromEntries(open.map((name) => [name, scope[name]]));
     const answered = open.length > 0 && open.every((name) => saved.sampledAgents?.includes(name));
+    if (answered) noRange = "too wide to show";
     const judged = answered || !open.length ? null : evidence.then(async ({ sample }) => {
       if (signal.aborted) return;
       const requests = authorshipRequests(sample, sampling);
-      if (!requests.length) return;
+      if (!requests.length) return void (noRange = "not sampled");
       const { voices, corrections, complete } = await refineVoices(requests, sampling, signal);
+      if (complete && isCurrent()) noRange = "too wide to show";
       if (!voices && !corrections && !complete) return;
       update(complete ? { sampledAgents: open } : {}, ({ corrections: kept, ...insights }) => complete
         ? { ...insights, voices, ...(corrections && { corrections }) }
@@ -206,6 +216,27 @@ export function smarterMode(options, home, onChange, interrupt) {
       return paths;
     },
     recapIdentity: () => data?.identity,
+    /**
+     * The terminal's line on the smarter mode, `final` once its agents are done, or null when it was never offered, an
+     * agent runs wywa, or the person just turned it off with `a`. It says what the story shows, from the saved insights.
+     * `quitting` names work the person left before it finished.
+     */
+    summary(quitting = false) {
+      if (caller || !pref || abandoned) return null;
+      if (!enabled()) return toldOff ? null : { final: true, text: "off" };
+      const who = `on with ${(asked.length ? asked : [pref.agent]).join(" and ")}`;
+      const line = (text) => ({ final: settled, text: `${who}: ${text}` });
+      if (!settled) return line(quitting ? "stopped before the notes and ranges were written" : "writing the notes and ranges");
+      if (!asked.length) return line("sent nothing, so the story uses the local numbers");
+      const { voices, corrections, patterns } = saved.insights ?? {};
+      if (!saved.notes && !voices && !corrections && !patterns?.length) return line("failed, so the story uses the local numbers");
+      if (saved.notes && voices && corrections) return line("notes and ranges written");
+      const ranges = voices && corrections ? "ranges written"
+        : voices || corrections ? `${voices ? "voices" : "corrections"} range written`
+          : `ranges ${noRange ?? "failed"}`;
+      const kept = !saved.notes && patterns?.length ? "patterns written" : null;
+      return line([`notes ${saved.notes ? "written" : "failed"}`, ranges, kept].filter(Boolean).join(", "));
+    },
     slot() {
       if (saved.insights) return { state: "ready", data: saved.insights };
       return { state: enabled() && !settled ? "pending" : "none" };
@@ -229,6 +260,7 @@ export function smarterMode(options, home, onChange, interrupt) {
       if (!name || abandoned) return;
       const choice = name === "off" ? { agent: "off", agents: [], tier: 0 } : await askAgent(name, agents, scanned, interrupt, checking.signal, piRoute);
       if (!choice) return;
+      toldOff = !AGENTS.includes(choice.agent);
       choose(choice);
       if (enabled()) start();
       else say("  Smarter mode is off.");

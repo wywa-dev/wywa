@@ -3,6 +3,7 @@ import { AGENTS, MARKER, runAgent } from "./runner.js";
 const LABELS = ["person", "agent", "harness", "uncertain"];
 const VERDICTS = ["correction", "not", "unsure"];
 const BATCH = 150;
+const ATTEMPTS = 3;
 const AGENT_PRECISION = 0.94;
 const AGENT_RECALL = 0.98;
 const MAX_RANGE_WIDTH = 15;
@@ -62,16 +63,37 @@ function accept(answers, requests) {
 const sum = (batches, field) => batches.reduce((total, batch) => total + batch[field], 0);
 const used = (batches) => [...new Set(batches.map(({ cli }) => cli))];
 
+const labelled = (raw, { items }) => partitions(raw, LABELS, items.map(({ id }) => id));
+const judgedAll = (raw, request) => labelled(raw, request) && partitions(raw.corrections, VERDICTS, raw.person);
+
+/**
+ * One batch, asked again when an answer came back that does not put every id in exactly one list: a model sometimes
+ * drops or repeats one id of 150, and one broken batch would cost its agent the whole sample. A call that fails (an
+ * error, a timeout, a withheld agent) is not asked again. The best answer stands: one whose authorship partitions is
+ * never replaced by one whose authorship does not.
+ */
+async function ask(request, cmd, signal) {
+  let best = null;
+  let bestRank = -1;
+  for (let attempt = 0; attempt < ATTEMPTS && !signal?.aborted; attempt++) {
+    const raw = await runAgent(request.agent, cmd, request, signal).catch(() => null);
+    if (!raw) break;
+    const rank = judgedAll(raw, request) ? 2 : labelled(raw, request) ? 1 : 0;
+    if (rank > bestRank) [best, bestRank] = [raw, rank];
+    if (rank === 2) break;
+  }
+  return best;
+}
+
 export async function refineVoices(requests, agents, signal) {
-  const raws = await Promise.all(requests.map((request) =>
-    runAgent(request.agent, agents[request.agent], request, signal).catch(() => null)));
+  const raws = await Promise.all(requests.map((request) => ask(request, agents[request.agent], signal)));
   const authorship = raws.map((raw, index) => {
     const { agent: cli, items } = requests[index];
-    if (!partitions(raw, LABELS, items.map(({ id }) => id))) return null;
+    if (!labelled(raw, requests[index])) return null;
     return { cli, size: items.length, agent: raw.agent.length, uncertain: raw.uncertain.length };
   });
   const judged = raws.map((raw, index) => {
-    if (!authorship[index] || !partitions(raw.corrections, VERDICTS, raw.person)) return null;
+    if (!judgedAll(raw, requests[index])) return null;
     const { correction, unsure } = raw.corrections;
     return { cli: requests[index].agent, size: raw.person.length, correction: correction.length, unsure: unsure.length };
   });

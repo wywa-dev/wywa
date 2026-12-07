@@ -27,7 +27,7 @@ export async function scan(binary, o, { yieldToBrowser = false, sampleAgents = [
   const recap = sample ? document?.recap : document;
   if (recap?.schema !== 1) throw new Error("the scan did not return a schema 1 recap");
   const rows = sample && Array.isArray(document.sample)
-    ? document.sample.slice(0, 300).filter((row) => ["claude", "codex"].includes(row?.agent) && typeof row.text === "string")
+    ? document.sample.slice(0, 600).filter((row) => ["claude", "codex"].includes(row?.agent) && typeof row.text === "string")
       .map(({ agent, text, context }) => ({ agent, text, context: typeof context === "string" ? context : "" })) : [];
   // One dossier for each agent asked for, built by the engine from that agent's own sessions.
   const dossiers = Object.fromEntries((sample && Array.isArray(document.dossiers) ? document.dossiers : [])

@@ -196,8 +196,20 @@ async function main() {
   let template, scanned;
   let evidenceFor;
   let pageReady = false;
+  let summaryShown = false;
+  let smarterSaid = false;
+  /** The smarter mode's one line in the summary: said once its agents are done, or at quit with what they left. */
+  function saySmarter(quitting = false) {
+    const line = summaryShown && !smarterSaid ? agent.summary(quitting) : null;
+    if (!line || (!line.final && !quitting)) return;
+    smarterSaid = true;
+    say(`  ${dim("Smarter mode")}  ${line.text}`);
+  }
   let readingHandoff;
-  const agent = smarterMode(o, HOME, () => { if (pageReady) writeStory(); }, interrupt);
+  const agent = smarterMode(o, HOME, () => {
+    if (pageReady) writeStory();
+    saySmarter();
+  }, interrupt);
   stopAgent = agent.discard;
   function writeStory() {
     writePage(template, { recap, recapIdentity: agent.recapIdentity(), share: shareSlot, reading: readingHandoff, insights: agent.slot() }, pageFile);
@@ -349,6 +361,8 @@ async function main() {
     say(`  ${dim("Agent notes")}  ${tilde(file)}`);
     out(file);
   }
+  summaryShown = true;
+  saySmarter();
   if (f.claudeKeepsDays) {
     const since = f.agentWorkSince ? `Agent work starts ${f.agentWorkSince}: ` : "";
     say(`  ${dim(`${since}Claude Code keeps ${f.claudeKeepsDays} days of it. Set "cleanupPeriodDays": 365 in ~/.claude/settings.json to keep next year whole.`)}`);
@@ -436,6 +450,7 @@ async function main() {
       for (const c of share.cards ?? []) say(`  ${dim("Card")}   ${tilde(c)}`);
     }
     await agent.done();
+    saySmarter();
     return;
   }
 
@@ -448,7 +463,7 @@ async function main() {
   if (heartbeat) renewTerminal();
   if (linksEnabled) say(`  ${dim(POST_UPLOAD_PROMISE)}`);
   try {
-    await terminalLoop({ o, files, share, rendering, post, compose, links, recap, agent, makeStill: (shape) => r.still(recapFile, files, shape) });
+    await terminalLoop({ o, files, share, rendering, post, compose, links, recap, agent, saySmarter, makeStill: (shape) => r.still(recapFile, files, shape) });
   } finally {
     clearInterval(heartbeat);
     postHandoff?.close();
@@ -468,7 +483,7 @@ function sayClipFiles(share, verbose) {
   }
 }
 
-async function terminalLoop({ o, files, share, rendering, post, compose, links, recap, agent, makeStill }) {
+async function terminalLoop({ o, files, share, rendering, post, compose, links, recap, agent, saySmarter, makeStill }) {
   const keyLine = () => {
     const canLink = linksEnabled && (!share.done || Boolean(share.clip));
     const canShowClip = !share.done || share.clips.size > 0;
@@ -478,14 +493,15 @@ async function terminalLoop({ o, files, share, rendering, post, compose, links, 
       `${star("x")} ${dim("post on X")}`,
       `${star("b")} ${dim("Bluesky")}`,
       canLink ? `${star("l")} ${dim("link")}` : null,
-      agent.canChange() ? `${star("a")} ${dim("agent notes")}` : null,
+      agent.canChange() ? `${star("a")} ${dim("smarter mode")}` : null,
       `${star("q")} ${dim("quit")}`,
     ]
       .filter(Boolean)
       .join("  ");
   };
+  const writing = () => share.done && agent.summary()?.final === false;
   const progress = () => {
-    if (share.done) return "";
+    if (share.done) return writing() ? dim("  smarter mode writing") : "";
     if (!share.startedAt) return dim("  waiting for the first frame");
     return dim(`  ${share.cardsOk ? "making share files" : "drawing your cards"} ${secs(Date.now() - share.startedAt)}`);
   };
@@ -494,7 +510,9 @@ async function terminalLoop({ o, files, share, rendering, post, compose, links, 
     const width = process.stdout.columns;
     if (!width || stripVTControlCharacters(line).length < width) return line;
     const compact = share.done ? "q quit  c copy card  f show files" : "q quit  making share files";
-    return compact.slice(0, width - 1);
+    // Narrower, the smarter mode's key and its writing status outlast the post keys, then go too.
+    const smarter = `${compact}${agent.canChange() ? "  a smarter mode" : ""}${writing() ? "  smarter mode writing" : ""}`;
+    return (smarter.length < width ? smarter : compact).slice(0, width - 1);
   };
   status.set(shareStatus);
 
@@ -616,6 +634,7 @@ async function terminalLoop({ o, files, share, rendering, post, compose, links, 
 
   await finished;
   stop();
+  saySmarter(true);
   if (!share.done) {
     status.clear();
     sayClipFiles(share, o.verbose);

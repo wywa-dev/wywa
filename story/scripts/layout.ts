@@ -17,6 +17,7 @@ import { longestNotes } from "./insights-fixture";
  * 2. Across a matrix of viewports (phones in portrait and landscape with safe-area insets of 0, 34 and 47 px on every
  *    side, 1024 × 600 and a desktop), the page's own Paused control and startup hint as the browser places them, in the
  *    frame's units: no word of any frame sits under the Paused control, and none drawn before HINT_UNTIL_MS sits under the hint.
+ *    And the top row of toggles, with and without the sample tag: none over the tag or another toggle, all inside the safe area.
  * Each fixture is tried twice: with the rules' own scene notes, and with the longest note an agent may write on every
  * scene (NOTE_MAX characters), as the smarter mode's notes are drawn.
  * Prints the coverage, where the control and hint reach on each stage (src/column.ts lays the foot out against them),
@@ -98,8 +99,11 @@ const VIEWPORTS: { width: number; height: number; inset: number }[] = [
 ];
 
 type Zone = { x0: number; y0: number; x1: number; y1: number };
-/** The page's Paused control and startup hint, shown as they would be, in the frame's units, and the stage's shape. */
-async function zones(browser: Browser, v: { width: number; height: number; inset: number }): Promise<{ shape: string; pause: Zone; hint: Zone }> {
+/**
+ * The page's Paused control and startup hint, shown as they would be, in the frame's units, and the stage's shape; and
+ * where the top row of toggles breaks its rules: over the sample tag, over each other, or past the safe area.
+ */
+async function zones(browser: Browser, v: { width: number; height: number; inset: number }): Promise<{ shape: string; pause: Zone; hint: Zone; row: string[] }> {
   const page = await browser.newPage({ viewport: { width: v.width, height: v.height }, deviceScaleFactor: 1 });
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("Emulation.setSafeAreaInsetsOverride" as never, { insets: { top: v.inset, left: v.inset, bottom: v.inset, right: v.inset } } as never);
@@ -120,8 +124,36 @@ async function zones(browser: Browser, v: { width: number; height: number; inset
     const map = (r: DOMRect) => ({ x0: ((r.left - cr.left) / cr.width) * FW, y0: ((r.top - cr.top) / cr.height) * FH, x1: ((r.right - cr.left) / cr.width) * FW, y1: ((r.bottom - cr.top) / cr.height) * FH });
     return { shape: (document.getElementById("stage") as HTMLElement).dataset.shape ?? (FW > FH ? "wide" : "portrait"), pause: map(pm.getBoundingClientRect()), hint: map(hint.getBoundingClientRect()) };
   });
+  // The top row's four toggles, with and without the sample tag, with Sound labelled as nosound=1 and a first visit show it.
+  const row = await page.evaluate(() => {
+    const box = (e: Element) => {
+      const r = e.getBoundingClientRect();
+      return { x0: r.left, y0: r.top, x1: r.right, y1: r.bottom };
+    };
+    const tag = document.getElementById("sample")!;
+    const mute = document.getElementById("mute")!;
+    for (const id of ["fullscreen", "notes-btn"]) document.getElementById(id)!.hidden = false;
+    const out = [];
+    for (const label of ["No sound", "Tap for sound"])
+      for (const shown of [true, false]) {
+        mute.lastChild!.textContent = label;
+        tag.hidden = !shown;
+        const items = [...document.querySelectorAll(".chrome > *")].map((e) => ({ s: e.textContent!.trim(), ...box(e) }));
+        out.push({ label, tag: shown ? box(tag) : null, items });
+      }
+    return out;
+  });
   await page.close();
-  return z;
+  const rowViolations: string[] = [];
+  for (const { label, tag, items } of row) {
+    const where = `${label}, ${tag ? "with" : "without"} the sample tag`;
+    items.forEach((a, i) => {
+      if (tag && meets(a, tag)) rowViolations.push(`${where}: ${JSON.stringify(a.s)} over the sample tag`);
+      for (const b of items.slice(i + 1)) if (meets(a, b)) rowViolations.push(`${where}: ${JSON.stringify(a.s)} over ${JSON.stringify(b.s)}`);
+      if (a.x0 < v.inset || a.y0 < v.inset || a.x1 > v.width - v.inset || a.y1 > v.height - v.inset) rowViolations.push(`${where}: ${JSON.stringify(a.s)} off the safe area`);
+    });
+  }
+  return { ...z, row: rowViolations };
 }
 
 const browser = await launch();
@@ -170,6 +202,7 @@ try {
     const z = await zones(browser, v);
     reach[z.shape] = { pause: grow(reach[z.shape]?.pause, z.pause), hint: grow(reach[z.shape]?.hint, z.hint) };
     const size = `${v.width}x${v.height}${v.inset ? ` inset ${v.inset}` : ""}`;
+    for (const r of z.row) violations.push(`${size} top row, ${r}`);
     for (const c of byShape[z.shape] ?? [])
       for (const m of c.moments)
         for (const b of m.boxes) {

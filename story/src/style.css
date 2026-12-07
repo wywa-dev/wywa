@@ -403,10 +403,35 @@ canvas {
   pointer-events: none;
 }
 
+/* While the sample tag shows, the top row starts where the tag does, behind an unseen copy of it in the tag's own type,
+   so the toggles sit beside the tag or wrap below it, never over it. Each rule stands alone: the build's minifier drops
+   a :has() selector from a list it shares with .tag. */
+.stage:has(#sample:not([hidden])) .chrome {
+  left: calc(16px + env(safe-area-inset-left));
+}
+
+.stage:has(#sample:not([hidden])) .chrome::before {
+  content: "sample data";
+  visibility: hidden;
+  margin-right: auto;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
 @container (max-width: 440px) {
   .tag {
     top: calc(29px + env(safe-area-inset-top));
     left: calc(14px + env(safe-area-inset-left));
+    font-size: 9.5px;
+    letter-spacing: 0.06em;
+  }
+
+  .stage:has(#sample:not([hidden])) .chrome {
+    left: calc(14px + env(safe-area-inset-left));
+  }
+
+  .stage:has(#sample:not([hidden])) .chrome::before {
     font-size: 9.5px;
     letter-spacing: 0.06em;
   }

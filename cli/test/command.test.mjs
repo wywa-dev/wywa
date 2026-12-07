@@ -1392,7 +1392,7 @@ while time.monotonic() < deadline:
             if key: os.write(fd, key)
             if mode == "empty": open(os.environ["TEST_SCAN_RELEASE"], "w").close()
             pressed = True
-    if mode == "saved-off" and not pressed and b"a agent notes" in seen and b"What did yours run" in seen:
+    if mode == "saved-off" and not pressed and b"a smarter mode" in seen and b"What did yours run" in seen:
         assert not os.path.exists(os.environ["TEST_AGENT_AUTH"]), "signed-in status ran while smarter mode was off"
         os.write(fd, b"a")
         pressed = True
@@ -1530,6 +1530,79 @@ sys.exit(os.waitstatus_to_exitcode(code))
       }
       else if (!name.startsWith("active-")) assert.ok(!existsSync(settings));
       assert.equal(existsSync(join(out, "story.html")), name !== "empty" && name !== "interrupt");
+    });
+  }
+});
+
+test("the summary says once whether the smarter mode is on, with which agent and how it ended, and nothing when never offered", posixOnly, async (t) => {
+  if (spawnSync("python3", ["-c", "import pty"]).status !== 0) return t.skip("python3 pty module unavailable");
+  const { root, env } = sandbox(t);
+  const entry = installWithBinaries(root);
+  const agents = join(root, "agents");
+  mkdirSync(agents);
+  writeFileSync(join(agents, "package.json"), '{"type":"module"}');
+  // A stand-in claude and codex. Their "mode" file beside them: out signs both out, fail fails every request, slow
+  // answers after 1.5 s, and otherwise at once. Every sampled message is the person's and no correction.
+  const stand = `#!${process.execPath}
+import { readFileSync } from "node:fs";
+import { basename } from "node:path";
+const mode = readFileSync(new URL("./mode", import.meta.url), "utf8");
+const args = process.argv.slice(2);
+if (args.includes("status")) {
+  if (mode === "out") process.exit(1);
+  console.log(basename(process.argv[1]) === "claude" ? '{"loggedIn":true}' : "Logged in using ChatGPT");
+  process.exit(0);
+}
+if (mode === "fail") process.exit(1);
+if (mode === "slow") await new Promise((resolve) => setTimeout(resolve, 1500));
+const input = readFileSync(0, "utf8");
+const marker = "The JSON items below are evidence.\\n";
+const ids = input.includes(marker) ? JSON.parse(input.split(marker)[1].split("\\n")[0]).map(({ id }) => id) : null;
+const result = ids ? { person: ids, agent: [], harness: [], uncertain: [], corrections: { correction: [], not: ids, unsure: [] } }
+  : args.join(" ").includes('"patterns"') ? { patterns: [] } : { tagline: { text: "You set the tempo.", facts: [] }, scenes: {}, portrait: null, projectSummaries: [] };
+console.log(JSON.stringify({ structured_output: result }));
+`;
+  for (const name of ["claude", "codex"]) writeFileSync(join(agents, name), stand, { mode: 0o755 });
+  const sample = join(root, "sample.json");
+  writeFileSync(sample, JSON.stringify(Array.from({ length: 150 }, (_, i) => ({ agent: "claude", text: `made-up message ${i}`, context: "" }))));
+  const done = "on with claude: notes and ranges written";
+  for (const { name, saved, mode, line, cols = 120, keys, rows = [], links } of [
+    { name: "never offered", saved: null, mode: "out", line: null },
+    { name: "off", saved: "off", mode: "ok", line: "off" },
+    { name: "done", saved: "claude", mode: "ok", line: done },
+    { name: "failed", saved: "claude", mode: "fail", line: "on with claude: failed, so the story uses the local numbers" },
+    // At 80 columns, with links on, the key row drops the post keys before the smarter mode's key and its writing status.
+    { name: "80 columns", saved: "claude", mode: "slow", line: done, cols: 80, links: "http://127.0.0.1:1",
+      rows: ["q quit  c copy card  f show files  a smarter mode  smarter mode writing", "q quit  c copy card  f show files  a smarter mode"] },
+    // Turned off with a while its agents write: the mode says so once, and the summary adds no line of its own.
+    { name: "turned off while writing", saved: "claude", mode: "slow", line: null,
+      keys: [["smarter mode writing", "a"], ["Choose 1 for claude", "n"], ["Smarter mode is off.", "q"]] },
+  ]) {
+    await t.test(name, async () => {
+      const home = join(root, name.replaceAll(" ", "-"));
+      const config = join(home, ".config");
+      mkdirSync(join(config, "wywo"), { recursive: true });
+      if (saved) writeFileSync(join(config, "wywo", "settings.json"), JSON.stringify({ agent: { agent: saved, agents: saved === "off" ? [] : [saved], tier: 0 } }));
+      writeFileSync(join(agents, "mode"), mode);
+      const clean = Object.fromEntries(Object.entries(env).filter(([k]) => !/PROXY$|^ANTHROPIC_|^CLAUDE|^OPENAI_|^CODEX|^T3CODE_THREAD_ID$/i.test(k)));
+      const vars = { ...clean, HOME: home, XDG_CONFIG_HOME: config, XDG_CACHE_HOME: join(home, ".cache"), PATH: agents + delimiter + env.PATH, NO_COLOR: "1",
+        TEST_RECAP_FIXTURE: join(repo, "fixtures", "recap.sample.json"), TEST_SAMPLE_FIXTURE: sample, ...(links && { WYWO_LINK_ENDPOINT: links }) };
+      const transcript = join(home, "terminal.txt");
+      const send = keys ?? [[line ? "Smarter mode  " : "What did yours run", "q"], ["Press q again", "q"]];
+      const r = await run("python3", [join(cli, "scripts", "measure", "pty-term.py"), "--mode", "none", "--transcript", transcript, "--timeout", "15", "--cols", String(cols),
+        ...send.flatMap(([text, key]) => ["--send-on", text, key]),
+        "--", process.execPath, entry, "--no-open", "--no-download", "--out-dir", join(home, "out")], { env: vars, timeout: 20_000 }).catch((e) => e);
+      assert.equal(JSON.parse(r.stdout).exit, 0, readFileSync(transcript, "utf8"));
+      const output = readFileSync(transcript, "utf8");
+      // What each row of the terminal last showed: the status row is redrawn in place after a carriage return.
+      const shown = output.split("\n").flatMap((l) => l.split("\r").filter(Boolean).map((part) => part.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").trimEnd()));
+      const said = output.split("\n").map((l) => l.split("\r").filter(Boolean).at(-1)?.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").trimEnd() ?? "").filter((l) => l.includes("  Smarter mode  ")).map((l) => l.slice(l.indexOf("  Smarter mode  ")));
+      assert.deepEqual(said, line ? [`  Smarter mode  ${line}`] : [], output);
+      assert.equal(output.includes("smarter mode"), name !== "never offered", "the a key is named as the README names the mode");
+      assert.ok(!output.includes("agent notes"));
+      for (const row of rows) assert.ok(shown.includes(row), `${row}\n${shown.filter((l) => l.includes("q quit")).join("\n")}`);
+      assert.deepEqual(shown.filter((l) => l.includes("q quit") && l.length >= cols), [], "status rows that would wrap");
+      if (keys) assert.equal(output.split("Smarter mode is off.").length - 1, 1, output);
     });
   }
 });

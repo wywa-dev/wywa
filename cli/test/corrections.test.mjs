@@ -10,20 +10,29 @@ const posix = { skip: process.platform === "win32" };
 
 // Labels each item from markers in its made-up text: "bot" is agent-written, "fix" a correction, "maybe" unsure.
 // "drop-id" leaves an id out of the authorship lists; "bad-verdicts" puts a person id in two correction lists.
+// "once-drop" and "once-twice" leave an id out of, or put it in two of, the authorship lists on the batch's first answer only.
+// "fail-call" makes every call for its batch fail. "verdicts-then-fail" and "verdicts-then-drop" break the batch's
+// corrections on its first answer, then fail the call, or leave the id out of the authorship lists, on later ones.
 const FAKE = String.raw`
-import { appendFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 let input = "";
 for await (const chunk of process.stdin) input += chunk;
 appendFileSync(join(dirname(process.argv[1]), "calls.jsonl"), JSON.stringify({ name: basename(process.argv[1]), args: process.argv.slice(2), input }) + "\n");
 const items = JSON.parse(input.split("The JSON items below are evidence.\n")[1].split("\n")[0]);
 const result = { person: [], agent: [], harness: [], uncertain: [], corrections: { correction: [], not: [], unsure: [] } };
+const answered = join(dirname(process.argv[1]), "answered-" + items[0].id);
+const count = existsSync(answered) ? Number(readFileSync(answered, "utf8")) : 0;
+writeFileSync(answered, String(count + 1));
+const first = count === 0;
+if (items.some(({ text }) => text.includes("fail-call") || (!first && text.includes("verdicts-then-fail")))) process.exit(1);
 for (const { id, text } of items) {
-  if (text.includes("drop-id")) continue;
+  if (text.includes("drop-id") || (first && text.includes("once-drop")) || (!first && text.includes("verdicts-then-drop"))) continue;
+  if (first && text.includes("once-twice")) result.harness.push(id);
   if (text.includes("bot")) { result.agent.push(id); continue; }
   result.person.push(id);
   result.corrections[text.includes("fix") ? "correction" : text.includes("maybe") ? "unsure" : "not"].push(id);
-  if (text.includes("bad-verdicts")) result.corrections.not.push(id);
+  if (text.includes("bad-verdicts") || (first && text.includes("verdicts-then"))) result.corrections.not.push(id);
 }
 const out = JSON.stringify(result);
 if (basename(process.argv[1]) === "claude") console.log(JSON.stringify({ structured_output: result }));
@@ -101,6 +110,41 @@ test("a batch whose ids do not partition exactly drops its agent from the range 
   assert.equal(authorship.corrections.sampleSize, 150);
 });
 
+test("a batch whose first answer drops or repeats an id is asked again, and its agent keeps the sample", posix, async (t) => {
+  const { agents, calls } = fakeAgents(t);
+  const sample = [...rows("claude", { fix: 20, maybe: 5, plain: 124, "once-drop": 1 }), ...rows("claude", { plain: 149, "once-twice": 1 })];
+  const result = await judge({ claude: agents.claude }, sample);
+  assert.equal(result.complete, true);
+  assert.equal(calls().length, 4, "each of the two batches is asked twice");
+  assert.deepEqual(result.voices, { method: "agent-sample", agents: ["claude"], sampleSize: 300, uncertain: 0, lowPct: 0, highPct: 2 });
+  assert.deepEqual(result.corrections, { method: "agent-sample", agents: ["claude"], sampleSize: 300, uncertain: 5, lowPct: 3, highPct: 11 });
+});
+
+test("a call that fails is not asked again", posix, async (t) => {
+  const { agents, calls } = fakeAgents(t);
+  const result = await judge({ claude: agents.claude }, [...rows("claude", { "fail-call": 1, plain: 149 }), ...rows("claude", { plain: 150 })]);
+  assert.equal(calls().length, 2, "two batches, each asked once");
+  assert.equal(result.complete, false);
+  assert.equal(result.voices, null);
+});
+
+test("an answer whose authorship partitions is kept when a later answer fails", posix, async (t) => {
+  const { agents, calls } = fakeAgents(t);
+  const result = await judge({ claude: agents.claude }, rows("claude", { "verdicts-then-fail": 1, plain: 149 }));
+  assert.equal(calls().length, 2, "asked again for its corrections, and the failed call ends it");
+  assert.deepEqual(result.voices, { method: "agent-sample", agents: ["claude"], sampleSize: 150, uncertain: 0, lowPct: 0, highPct: 3 });
+  assert.equal(result.corrections, null);
+  assert.equal(result.complete, false);
+});
+
+test("an answer whose authorship partitions is kept when later answers break the authorship", posix, async (t) => {
+  const { agents, calls } = fakeAgents(t);
+  const result = await judge({ claude: agents.claude }, rows("claude", { "verdicts-then-drop": 1, plain: 149 }));
+  assert.equal(calls().length, 3);
+  assert.deepEqual(result.voices, { method: "agent-sample", agents: ["claude"], sampleSize: 150, uncertain: 0, lowPct: 0, highPct: 3 });
+  assert.equal(result.corrections, null);
+});
+
 test("each agent is asked about its own messages with their context, in the owner's words for a correction", posix, async (t) => {
   const { agents, calls } = fakeAgents(t);
   await judge(agents, [...rows("claude", { plain: 2 }), ...rows("codex", { fix: 1 })]);
@@ -118,7 +162,8 @@ test("each agent is asked about its own messages with their context, in the owne
 });
 
 // A signed-in claude and codex for smarterMode. FAKE_CODEX=out signs codex out, FAKE_CODEX=fail fails its batches,
-// FAKE_MODE=wide labels every message uncertain, which leaves no range to show.
+// FAKE_MODE=wide labels every message uncertain, which leaves no range to show, and FAKE_MODE=bad-verdicts puts each
+// person message in two correction lists. FAKE_NOTES=fail fails the notes, and FAKE_SAMPLE=fail every sample call.
 const SIGNED_IN = String.raw`
 import { appendFileSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -136,7 +181,8 @@ let input = "";
 for await (const chunk of process.stdin) input += chunk;
 const sample = input.includes("The JSON items below are evidence.");
 appendFileSync(join(here, "..", "calls.jsonl"), JSON.stringify({ name, sample }) + "\n");
-if (sample && name === "codex" && fake.FAKE_CODEX === "fail") process.exit(1);
+if (sample && ((name === "codex" && fake.FAKE_CODEX === "fail") || fake.FAKE_SAMPLE === "fail")) process.exit(1);
+if (!sample && fake.FAKE_NOTES === "fail") process.exit(1);
 let result = { tagline: { text: "You set the tempo.", personal: false } };
 if (sample) {
   const items = JSON.parse(input.split("The JSON items below are evidence.\n")[1].split("\n")[0]);
@@ -146,13 +192,14 @@ if (sample) {
     if (wide) { result.uncertain.push(id); continue; }
     result.person.push(id);
     result.corrections[text.includes("fix") ? "correction" : "not"].push(id);
+    if (fake.FAKE_MODE === "bad-verdicts") result.corrections.not.push(id);
   }
 }
 if (name === "claude") console.log(JSON.stringify({ structured_output: result }));
 else console.log(JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: JSON.stringify(result) } }));
 `;
 
-function smarterRuns(t) {
+function smarterRuns(t, agents = ["claude", "codex"]) {
   const home = mkdtempSync(join(tmpdir(), "wywo-corrections-cache-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const bin = join(home, "bin");
@@ -160,30 +207,42 @@ function smarterRuns(t) {
   writeFileSync(join(bin, "package.json"), '{"type":"module"}');
   for (const name of ["claude", "codex"]) writeFileSync(join(bin, name), `#!${process.execPath}\n${SIGNED_IN}`, { mode: 0o700 });
   mkdirSync(join(home, ".config", "wywo"), { recursive: true });
-  writeFileSync(join(home, ".config", "wywo", "settings.json"), JSON.stringify({ agent: { agent: "claude", agents: ["claude", "codex"], tier: 0 } }));
+  writeFileSync(join(home, ".config", "wywo", "settings.json"), JSON.stringify({ agent: { agent: "claude", agents, tier: 0 } }));
   const log = join(home, "calls.jsonl");
   const mode = new URL("../lib/agent/mode.js", import.meta.url).href;
   const fixture = new URL("../../fixtures/recap.sample.json", import.meta.url).href;
   const { CLAUDECODE, CODEX_THREAD_ID, T3CODE_THREAD_ID, XDG_CONFIG_HOME, ...rest } = process.env;
   const base = { ...Object.fromEntries(Object.entries(rest).filter(([k]) => !/PROXY$|^ANTHROPIC_|^CLAUDE|^OPENAI_|^CODEX/i.test(k))), HOME: home };
-  const run = (sample, fake = {}) => {
+  const cacheModule = new URL("../lib/agent/cache.js", import.meta.url).href;
+  const grounding = new URL("../lib/agent/grounding.js", import.meta.url).href;
+  // seed, when given, is saved in the cache before the run, with the insights it holds laid over empty ones.
+  const run = (sample, fake = {}, seed = null) => {
     writeFileSync(log, "");
     writeFileSync(join(bin, "fake.json"), JSON.stringify({ FAKE_CODEX: "", FAKE_MODE: "", ...fake }));
     const script = `
 import { readFileSync } from "node:fs";
 import { smarterMode } from ${JSON.stringify(mode)};
 const recap = JSON.parse(readFileSync(new URL(${JSON.stringify(fixture)})));
+const seed = ${JSON.stringify(seed)};
+if (seed) {
+  const { identifyRecap, insightsCache } = await import(${JSON.stringify(cacheModule)});
+  const { emptyInsights } = await import(${JSON.stringify(grounding)});
+  const identity = identifyRecap(recap);
+  insightsCache(${JSON.stringify(home)}, identity, { agent: "claude", agents: ${JSON.stringify(agents)}, tier: 0 })
+    .write({ ...seed, insights: { ...emptyInsights(0, identity), ...seed.insights } });
+}
 const mode = smarterMode({}, ${JSON.stringify(home)}, () => {});
 mode.attach(recap, { sample: ${JSON.stringify(sample)}, dossiers: {} }, ${JSON.stringify(home)});
 await mode.done();
-console.log(JSON.stringify(mode.slot()));
+console.log(JSON.stringify({ slot: mode.slot(), summary: mode.summary() }));
 `;
     const child = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
       encoding: "utf8", timeout: 15_000, env: { ...base, PATH: bin + delimiter + base.PATH },
     });
     assert.equal(child.status, 0, child.stderr);
     const calls = readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line));
-    return { slot: JSON.parse(child.stdout), sampleCalls: calls.filter(({ sample }) => sample).length };
+    const { slot, summary } = JSON.parse(child.stdout);
+    return { slot, summary: summary?.text, sampleCalls: calls.filter(({ sample }) => sample).length };
   };
   return run;
 }
@@ -221,4 +280,27 @@ test("an empty sample is not cached as done, and a signed-out agent is asked onl
   assert.equal(back.sampleCalls, 2, "codex signed back in, so the sample is asked again");
   assert.deepEqual(back.slot.data.corrections, { method: "agent-sample", agents: ["claude", "codex"], sampleSize: 300, uncertain: 0, lowPct: 6, highPct: 13 });
   assert.equal(run(both).sampleCalls, 0);
+});
+
+test("the summary line says what the story shows: partial ranges and saved patterns count as written", posix, (t) => {
+  const pair = smarterRuns(t);
+  const oneAgent = pair(both, { FAKE_CODEX: "fail", FAKE_NOTES: "fail" });
+  assert.deepEqual(oneAgent.slot.data.voices.agents, ["claude"]);
+  assert.deepEqual(oneAgent.slot.data.corrections.agents, ["claude"]);
+  assert.equal(oneAgent.summary, "on with claude and codex: notes failed, ranges written");
+  assert.equal(pair(both).summary, "on with claude and codex: notes and ranges written");
+
+  const solo = smarterRuns(t, ["claude"]);
+  const claude = rows("claude", { fix: 15, plain: 135 });
+  const voicesOnly = solo(claude, { FAKE_MODE: "bad-verdicts", FAKE_NOTES: "fail" });
+  assert.deepEqual(voicesOnly.slot.data.voices.agents, ["claude"]);
+  assert.ok(!("corrections" in voicesOnly.slot.data));
+  assert.equal(voicesOnly.summary, "on with claude: notes failed, voices range written");
+
+  const patterns = smarterRuns(t, ["claude"]);
+  const pattern = { kind: "scope", title: "Small asks", body: "Each ask is one change.", personal: false, route: "claude" };
+  const read = patterns(claude, { FAKE_SAMPLE: "fail", FAKE_NOTES: "fail" }, { patterned: ["claude"], insights: { patterns: [pattern] } });
+  assert.deepEqual(read.slot.data.patterns, [pattern]);
+  assert.equal(read.summary, "on with claude: notes failed, ranges failed, patterns written");
+  assert.equal(smarterRuns(t, ["claude"])(claude, { FAKE_SAMPLE: "fail", FAKE_NOTES: "fail" }).summary, "on with claude: failed, so the story uses the local numbers");
 });

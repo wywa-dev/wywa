@@ -13,7 +13,7 @@ export function insightsCache(home, recap, { agent, agents, tier, piRoute = "dir
   const folder = join(home, ".cache", "wywo", "insights");
   const scope = tier === 1 ? "1-by-agent" : "0";
   const held = blocked.length ? `-held-${[...blocked].sort().join("+")}` : "";
-  const file = join(folder, `${recap.hash}-${agent}-${[...agents].sort().join("+")}-${scope}-pi-${piRoute}${held}-v9.json`);
+  const file = join(folder, `${recap.hash}-${agent}-${[...agents].sort().join("+")}-${scope}-pi-${piRoute}${held}-v10.json`);
   return {
     read() {
       try {
