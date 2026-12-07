@@ -5,8 +5,9 @@ import { Sound } from "./audio";
 import { CHIP, FRAMES, type Shape } from "./beats";
 import { composeUrls, POST_UPLOAD_PROMISE } from "../../share-link/shared/post.mjs";
 import { CARD_SHAPES, CARD_SPECS, type CardShape } from "./card";
-import { HINT_MS, HINT_FADE_MS, HINT_REDUCED_FADE_MS } from "./column";
+import { FOOT, HINT_MS, HINT_FADE_MS, HINT_REDUCED_FADE_MS, WORDS_TOP } from "./column";
 import { Fullscreen } from "./fullscreen";
+import { FULLSCREEN_LABELS, SOUND_LABELS, type SoundLabel } from "./labels";
 import { detailOf, notesFor, slotOf, type AgentInsights, type InsightsSlot } from "./insights";
 import { Renderer, WEBGL_FAILED } from "./gl";
 import { PLAY_STILL_MS, PlayScreen } from "./play-screen";
@@ -73,6 +74,9 @@ const replayBtn = $<HTMLButtonElement>("replay");
 const dropEl = $<HTMLDivElement>("drop");
 const hintEl = $<HTMLDivElement>("hint");
 const sampleEl = $<HTMLDivElement>("sample");
+const chromeEl = document.querySelector<HTMLElement>(".chrome")!;
+// The top row keeps room for the tag behind an unseen copy of its words (style.css .chrome::before), taken from here.
+chromeEl.dataset.sample = sampleEl.textContent ?? "";
 const endControlsEl = $<HTMLDivElement>("end-controls");
 const shareEl = $<HTMLDivElement>("share");
 const cardPreviewEl = $<HTMLDialogElement>("card-preview");
@@ -111,6 +115,8 @@ stage.dataset.reducedMotion = String(reduced());
 const sound = new Sound();
 const playScreen = new PlayScreen(playScreenEl, playLineEl, playStartBtn);
 const fullscreen = new Fullscreen(stage, fsBtn, () => {
+  // Entering or leaving fullscreen is the one moment the frame may move: the row's Fullscreen toggle changes its words.
+  clearTopRow();
   measureStage();
   fit();
   if (!FIXED_FRAME) void reshape();
@@ -284,6 +290,75 @@ if (!FIXED_FRAME) {
     observer.observe(safeBox);
   }
 }
+
+/**
+ * On a short phone the top row of toggles sits over the frame's highest words: in portrait it wraps onto a second line,
+ * or a third, over the title; turned sideways, where the frame fills the screen's height, even one line covers the
+ * figure's top labels. There the frame and its canvases shrink from the top, just far enough for those words to clear
+ * the row, about the line where the frame's foot begins (column.ts FOOT), so the end screen's actions, the Paused
+ * control and the hint keep their place on the screen (style.css --room-t and --room-b). Wherever the row already
+ * clears the words nothing moves.
+ *
+ * The room is kept for the row at its widest as it can look in the page's fullscreen state: every label Sound can show,
+ * Fullscreen's label for that state, the notes button, and the sample tag as the story will have it. So the frame stays
+ * put while Sound changes its words, and moves only when the stage changes size, the story is built (before the
+ * canvases are measured), or fullscreen starts or ends, even where that leaves the window's size as it was.
+ */
+/** How far the frame's words keep below the row, in CSS pixels. */
+const ROW_GAP = 4;
+let room = { t: 0, b: 0 };
+/** Whether the story being built or shown carries the sample tag: load() sets it before the tag itself shows. */
+let tagged = false;
+/** The row's lowest edge at its widest in this fullscreen state, in CSS pixels: each Sound label set in turn, then put back before the next paint. */
+function widestRowBottom(tag: boolean): number {
+  const mute = muteBtn.lastChild!;
+  const fs = fsBtn.lastChild!;
+  const was = { chrome: chromeEl.hidden, tag: sampleEl.hidden, notes: notesBtn.hidden, mute: mute.textContent, fs: fs.textContent };
+  chromeEl.hidden = false;
+  sampleEl.hidden = !tag;
+  notesBtn.hidden = false;
+  // The label Fullscreen shows in this state (fullscreen.ts sync), whether the browser entered, refused or left it.
+  if (fullscreen.available) fs.textContent = fullscreen.active ? FULLSCREEN_LABELS.on : FULLSCREEN_LABELS.off;
+  let bottom = 0;
+  for (const s of SOUND_LABELS) {
+    mute.textContent = s;
+    bottom = Math.max(bottom, chromeEl.getBoundingClientRect().bottom);
+  }
+  chromeEl.hidden = was.chrome;
+  sampleEl.hidden = was.tag;
+  notesBtn.hidden = was.notes;
+  mute.textContent = was.mute;
+  fs.textContent = was.fs;
+  return bottom;
+}
+/** Works out the room for the stage's shape and size and the story's tag; true when it changed. */
+function clearTopRow(): boolean {
+  let next = { t: 0, b: 0 };
+  if (!FIXED_FRAME) {
+    const safe = safeBox.getBoundingClientRect();
+    const shape = stage.dataset.shape === "wide" ? "wide" : "portrait";
+    const [FW, FH] = FRAMES[shape];
+    const [reach, foot] = [WORDS_TOP[shape], FOOT[shape]];
+    const top = safe.top - room.t;
+    const h = safe.height + room.t + room.b;
+    const k0 = Math.min(safe.width / FW, h / FH);
+    const top0 = top + (h - FH * k0) / 2;
+    const need = widestRowBottom(tagged) + ROW_GAP;
+    const k = (top0 + foot * k0 - need) / (foot - reach);
+    // A window so short the row reaches the foot's line leaves no frame to shrink into: it keeps its place.
+    if (top0 + reach * k0 < need && k > 0) {
+      const t = need - reach * k;
+      next = { t: t - top, b: top + h - (t + FH * k) };
+    }
+  }
+  if (Math.abs(next.t - room.t) < 0.5 && Math.abs(next.b - room.b) < 0.5) return false;
+  room = next;
+  stage.style.setProperty("--room-t", `${room.t}px`);
+  stage.style.setProperty("--room-b", `${room.b}px`);
+  return true;
+}
+// An open notes sheet was placed on the frame as it stood; when the room moves the frame, place it again.
+if (!FIXED_FRAME) new ResizeObserver(() => { if (clearTopRow() && notesOpen()) placeNotes(); }).observe(stage);
 
 function readSlot<T>(id: string): T | null {
   const text = document.getElementById(id)?.textContent?.trim();
@@ -674,7 +749,10 @@ async function load(recap: Recap, fromSample: boolean, again?: { at: number; can
   const t0 = performance.now();
   const generation = loadGeneration;
   const drop = again?.drop;
-  if (!device[0]) measureStage();
+  // The row is measured in the page's own type, which the story waits for anyway: in a fallback font it wraps otherwise.
+  await loadFonts();
+  tagged = fromSample;
+  if (clearTopRow() || !device[0]) measureStage();
   const built = await createStory(again?.canvas ?? story?.canvas ?? canvas, recap, { hidePersonal: hideBox.checked, reducedMotion: reduced(), shape, backing: backingFor(FRAMES[shape]) });
   if (drop === undefined ? generation !== loadGeneration : drop !== dropRequest) {
     built.dispose();
@@ -799,7 +877,7 @@ function setMuted(m: boolean) {
  */
 let soundShown = "";
 function showSound() {
-  let key: string;
+  let key: SoundLabel;
   if (sound.state === "failed" || (sound.state === "idle" && q.has("nosound"))) key = "No sound";
   else if (playScreen.active && !sound.unlocked) key = sound.muted ? "Sound off" : "Sound on";
   else if (!sound.unlocked) key = "Tap for sound";
@@ -1594,7 +1672,7 @@ async function read(reading: Reading) {
     const active = screen().status() === "reading";
     if (!active) {
       if (!QUIET) liveEl.textContent = screen().words().slice(1).join(" ");
-      document.querySelector<HTMLElement>(".chrome")!.hidden = true;
+      chromeEl.hidden = true;
     }
     return active;
   };

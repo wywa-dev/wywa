@@ -39,7 +39,7 @@ export function smarterMode(options, home, onChange, interrupt) {
   // What the terminal's summary line says of this run: who was asked, why no sampled range shows when none does, and
   // whether the mode already said it was turned off.
   let asked = [];
-  let noRange = null;
+  let rangeStatus = null;
   let toldOff = false;
   let resolveScan;
   const scanned = new Promise((resolve) => { resolveScan = resolve; });
@@ -103,7 +103,7 @@ export function smarterMode(options, home, onChange, interrupt) {
     if (abandoned) return;
     // A writer signed out is passed over as a withheld one is: another agent the person allowed writes in its place.
     asked = [];
-    noRange = null;
+    rangeStatus = null;
     if (!pref.agents.concat(pref.agent).some((name) => agents[name]) || !(data.recap.totals?.prompts > 0 || data.recap.totals?.sessions > 0)) {
       if (!agents[pref.agent]) tellAway(pref.agent, null);
       settled = true;
@@ -157,32 +157,40 @@ export function smarterMode(options, home, onChange, interrupt) {
         return found;
       }).catch(() => null)]));
 
-    // Stage 2, for the agent that writes the notes: the year's facts, the thread, and its own patterns.
-    const notes = saved.notes || !writer ? null : Promise.resolve(read[writer] ?? []).then(async (own) => {
-      if (signal.aborted) return;
+    // Stage 2, for the agent that writes the notes: the year's facts, the thread, and its own patterns. Its request is
+    // queued before any voice batch, so sampling never holds the notes back.
+    const notesQueued = saved.notes || !writer ? null : Promise.all([read[writer], evidence]).then(([own, { dossiers }]) => {
+      if (signal.aborted) return null;
       const patterns = (own ?? []).map(({ kind, title, body }) => ({ kind, title, body }));
-      const dossier = (await evidence).dossiers?.[writer] ?? null;
+      const dossier = dossiers?.[writer] ?? null;
       const pack = buildFactsPack(recap, tier, writer, dossier);
-      const response = await runAgent(writer, agents[writer], notesRequest(pack, patterns), signal);
-      if (!response || signal.aborted) return;
+      return { pack, dossier, response: runAgent(writer, agents[writer], notesRequest(pack, patterns), signal) };
+    }).catch(() => null);
+    const notes = notesQueued?.then(async (queued) => {
+      if (!queued) return;
+      const { pack, dossier, response } = queued;
+      const raw = await response;
+      if (!raw || signal.aborted) return;
       const shown = dossierTexts(dossier);
-      const clean = groundInsights(response, pack, recap, identity, { echo: shown });
+      const clean = groundInsights(raw, pack, recap, identity, { echo: shown });
       update({ notes: true }, ({ voices, corrections, patterns: kept }) => ({ ...clean, patterns: kept ?? [], voices, ...(corrections && { corrections }) }));
     }).catch(() => {});
     const sampling = Object.fromEntries(open.map((name) => [name, scope[name]]));
     const answered = open.length > 0 && open.every((name) => saved.sampledAgents?.includes(name));
-    if (answered) noRange = "too wide to show";
-    const judged = answered || !open.length ? null : evidence.then(async ({ sample }) => {
+    if (answered) rangeStatus = "too wide to show";
+    const judged = answered || !open.length ? null : Promise.all([evidence, notesQueued]).then(async ([{ sample }]) => {
       if (signal.aborted) return;
       const requests = authorshipRequests(sample, sampling);
-      if (!requests.length) return void (noRange = "not sampled");
+      if (!requests.length) return void (rangeStatus = "not sampled");
       const { voices, corrections, complete } = await refineVoices(requests, sampling, signal);
-      if (complete && isCurrent()) noRange = "too wide to show";
+      if (complete && isCurrent()) rangeStatus = "too wide to show";
       if (!voices && !corrections && !complete) return;
       update(complete ? { sampledAgents: open } : {}, ({ corrections: kept, ...insights }) => complete
         ? { ...insights, voices, ...(corrections && { corrections }) }
         : { ...insights, voices: voices ?? insights.voices, ...((corrections ?? kept) && { corrections: corrections ?? kept }) });
-    }).catch(() => {});
+    }).catch(() => {}).finally(() => {
+      if (isCurrent() && signal.aborted && !rangeStatus) rangeStatus = "timed out";
+    });
     work = Promise.all([notes, judged, ...Object.values(read)]).then(() => {
       clearTimeout(deadline);
       if (!isCurrent()) return;
@@ -229,13 +237,15 @@ export function smarterMode(options, home, onChange, interrupt) {
       if (!settled) return line(quitting ? "stopped before the notes and ranges were written" : "writing the notes and ranges");
       if (!asked.length) return line("sent nothing, so the story uses the local numbers");
       const { voices, corrections, patterns } = saved.insights ?? {};
-      if (!saved.notes && !voices && !corrections && !patterns?.length) return line("failed, so the story uses the local numbers");
-      if (saved.notes && voices && corrections) return line("notes and ranges written");
+      const timedOut = rangeStatus === "timed out";
+      if (!saved.notes && !voices && !corrections && !patterns?.length && !timedOut) return line("failed, so the story uses the local numbers");
+      if (saved.notes && voices && corrections && !timedOut) return line("notes and ranges written");
       const ranges = voices && corrections ? "ranges written"
         : voices || corrections ? `${voices ? "voices" : "corrections"} range written`
-          : `ranges ${noRange ?? "failed"}`;
+          : `ranges ${rangeStatus ?? "failed"}`;
+      const timeout = timedOut && (voices || corrections) ? "sampling timed out" : null;
       const kept = !saved.notes && patterns?.length ? "patterns written" : null;
-      return line([`notes ${saved.notes ? "written" : "failed"}`, ranges, kept].filter(Boolean).join(", "));
+      return line([`notes ${saved.notes ? "written" : "failed"}`, ranges, timeout, kept].filter(Boolean).join(", "));
     },
     slot() {
       if (saved.insights) return { state: "ready", data: saved.insights };

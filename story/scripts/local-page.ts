@@ -1287,7 +1287,10 @@ async function mobileClosedEndLayout() {
         },
         [shotWith.toString("base64"), shotClear.toString("base64")] as const,
       );
-      assert.ok(dims.bright > 20 && dims.dimmed === 0, `${tag}: dial rim obscured (${dims.dimmed} of ${dims.bright} bright rim pixels dimmed)`);
+      // The rim is drawn as sparse points, so how many of its pixels clear the cutoff moves with the frame's size and
+      // where it falls between pixels: from 11 where a landscape phone's frame starts below the top row, to 50 on a
+      // desktop. Ten is enough to show the sample found the rim; none of them may be dimmed.
+      assert.ok(dims.bright >= 10 && dims.dimmed === 0, `${tag}: dial rim obscured (${dims.dimmed} of ${dims.bright} bright rim pixels dimmed)`);
     }
 
     // Trigger denied-copy status while closed and verify full status + every control stay visible & hittable without scrolling.

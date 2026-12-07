@@ -136,6 +136,35 @@ try {
     await dc.close();
   }
 
+  // The top row's box spans the gap beside the sample tag and between its toggles; only the toggles take a tap there.
+  for (const vp of [{ width: 844, height: 390 }, { width: 1200, height: 900 }]) {
+    const gp = await browser.newPage({ viewport: vp });
+    await gp.goto(`file://${DIST}?paused=1&nosound=1`);
+    await gp.waitForFunction(() => !!(window as any).story);
+    const spots = await gp.evaluate(() => {
+      const tag = document.getElementById("sample")!.getBoundingClientRect();
+      const items = [...document.querySelectorAll(".chrome > *")].filter((e) => !(e as HTMLElement).hidden).map((e) => e.getBoundingClientRect());
+      const frame = document.getElementById("frame")!.getBoundingClientRect();
+      // In the gap, inside the frame's middle third, so a tap there pauses or resumes rather than skipping.
+      const x = (Math.max(tag.right, frame.left + frame.width / 3) + Math.min(items[0].left, frame.left + (frame.width * 2) / 3)) / 2;
+      const y = items[0].top + items[0].height / 2;
+      return { gap: { x, y }, open: x > tag.right && x < items[0].left, tagShown: tag.width > 0 };
+    });
+    const g0 = await state(gp);
+    await gp.mouse.click(spots.gap.x, spots.gap.y);
+    await gp.waitForTimeout(150);
+    const g1 = await state(gp);
+    const size = `${vp.width} × ${vp.height}`;
+    check(`${size}: a tap in the top row's gap beside the sample tag pauses or resumes the story`, spots.tagShown && spots.open && g1.playing !== g0.playing, `${JSON.stringify(spots)}; playing ${g0.playing} -> ${g1.playing}`);
+    const hideBox = gp.locator("#hide");
+    const hidden0 = await hideBox.isChecked();
+    await gp.click(".chrome .switch");
+    await gp.waitForTimeout(150);
+    const g2 = await state(gp);
+    check(`${size}: a tap on a toggle of the top row works the toggle and leaves the story as it was`, (await hideBox.isChecked()) !== hidden0 && g2.playing === g1.playing && Math.abs(g2.pos - g1.pos) < 400 + (g1.playing ? 300 : 0), `hide ${hidden0} -> ${!hidden0}; playing ${g1.playing} -> ${g2.playing}, ${g1.pos} -> ${g2.pos} ms`);
+    await gp.close();
+  }
+
   const compact = await ctx.newPage();
   await compact.addInitScript((notes) => {
     window.__insights = { state: "ready", data: notes };

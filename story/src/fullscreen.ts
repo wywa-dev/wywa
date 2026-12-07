@@ -1,3 +1,5 @@
+import { FULLSCREEN_LABELS } from "./labels";
+
 export interface FullscreenTarget {
   dataset: DOMStringMap;
   requestFullscreen?: () => Promise<void> | void;
@@ -86,7 +88,7 @@ export class Fullscreen {
     this.button.disabled = false;
     this.button.setAttribute("aria-pressed", String(active));
     this.button.title = active ? "Exit fullscreen (F or Esc)" : "Fullscreen (F)";
-    if (this.button.lastChild) this.button.lastChild.textContent = active ? "Exit fullscreen" : "Fullscreen";
+    if (this.button.lastChild) this.button.lastChild.textContent = active ? FULLSCREEN_LABELS.on : FULLSCREEN_LABELS.off;
   }
 
   async enter(): Promise<boolean> {

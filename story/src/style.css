@@ -71,6 +71,8 @@ body {
 }
 
 .stage {
+  /* The box the frame is fitted in: the safe area, less the room main.ts clearTopRow keeps above and below it. */
+  --box-h: calc(var(--safe-h) - var(--room-t, 0px) - var(--room-b, 0px));
   container-type: inline-size;
   position: relative;
   width: 100%;
@@ -100,21 +102,23 @@ body {
   width: min(100vw, calc(100dvh * 16 / 9));
 }
 
+/* --room-t and --room-b, 0 but on a short phone whose top row of toggles would sit over the frame's highest words, start
+   the frame below the row, scaled about the line where its foot begins (main.ts clearTopRow). */
 .frame {
   position: absolute;
-  inset: var(--sa-t) var(--sa-r) var(--sa-b) var(--sa-l);
+  inset: calc(var(--sa-t) + var(--room-t, 0px)) var(--sa-r) calc(var(--sa-b) + var(--room-b, 0px)) var(--sa-l);
   z-index: 3;
   margin: auto;
   pointer-events: none;
   container-type: inline-size;
   aspect-ratio: 9 / 16;
-  height: min(var(--safe-h), calc(var(--safe-w) * 16 / 9));
+  height: min(var(--box-h), calc(var(--safe-w) * 16 / 9));
   width: auto;
 }
 
 .stage[data-shape="wide"] .frame {
   aspect-ratio: 16 / 9;
-  width: min(var(--safe-w), calc(var(--safe-h) * 16 / 9));
+  width: min(var(--safe-w), calc(var(--box-h) * 16 / 9));
   height: auto;
 }
 
@@ -139,10 +143,10 @@ canvas {
 .reading,
 .safe-box {
   position: absolute;
-  top: var(--sa-t);
+  top: calc(var(--sa-t) + var(--room-t, 0px));
   left: var(--sa-l);
   width: calc(100% - var(--sa-l) - var(--sa-r));
-  height: calc(100% - var(--sa-t) - var(--sa-b));
+  height: calc(100% - var(--sa-t) - var(--sa-b) - var(--room-t, 0px) - var(--room-b, 0px));
 }
 
 .reading {
@@ -200,6 +204,8 @@ canvas {
   position: absolute;
   top: calc(24px + env(safe-area-inset-top));
   right: calc(14px + env(safe-area-inset-right));
+  /* Bounded on the left too, so a row too wide for the safe area wraps inside it. */
+  left: calc(14px + env(safe-area-inset-left));
   z-index: 3;
   display: flex;
   flex-wrap: wrap;
@@ -208,6 +214,12 @@ canvas {
   gap: 4px 10px;
   opacity: 0.55;
   transition: opacity 200ms ease;
+  /* The row's box spans the gaps between its toggles, and beside the sample tag: a tap there pauses or skips. */
+  pointer-events: none;
+}
+
+.chrome > * {
+  pointer-events: auto;
 }
 
 .chrome .icon,
@@ -403,16 +415,18 @@ canvas {
   pointer-events: none;
 }
 
-/* While the sample tag shows, the top row starts where the tag does, behind an unseen copy of it in the tag's own type,
-   so the toggles sit beside the tag or wrap below it, never over it. Each rule stands alone: the build's minifier drops
-   a :has() selector from a list it shares with .tag. */
+/* While the sample tag shows, the top row starts where the tag does, behind an unseen copy of it in the tag's own type
+   (its words copied from #sample by main.ts), so the toggles sit beside the tag or wrap below it, never over it. Each
+   rule stands alone: the build's minifier drops a :has() selector from a list it shares with .tag. */
 .stage:has(#sample:not([hidden])) .chrome {
   left: calc(16px + env(safe-area-inset-left));
 }
 
 .stage:has(#sample:not([hidden])) .chrome::before {
-  content: "sample data";
+  content: attr(data-sample);
   visibility: hidden;
+  flex: none;
+  white-space: nowrap;
   margin-right: auto;
   font-size: 11px;
   letter-spacing: 0.08em;
@@ -437,10 +451,11 @@ canvas {
   }
 }
 
+/* The Play screen's frame lies exactly over the story's, room for the top row included, so its star sits on the spark. */
 .play-screen {
   position: absolute;
   inset: 0;
-  padding: var(--sa-t) var(--sa-r) var(--sa-b) var(--sa-l);
+  padding: calc(var(--sa-t) + var(--room-t, 0px)) var(--sa-r) calc(var(--sa-b) + var(--room-b, 0px)) var(--sa-l);
   z-index: 2;
   display: grid;
   place-items: center;
@@ -458,13 +473,13 @@ canvas {
   position: relative;
   container-type: inline-size;
   aspect-ratio: 9 / 16;
-  height: min(var(--safe-h), calc(var(--safe-w) * 16 / 9));
+  height: min(var(--box-h), calc(var(--safe-w) * 16 / 9));
   width: auto;
 }
 
 .stage[data-shape="wide"] .play-frame {
   aspect-ratio: 16 / 9;
-  width: min(var(--safe-w), calc(var(--safe-h) * 16 / 9));
+  width: min(var(--safe-w), calc(var(--box-h) * 16 / 9));
   height: auto;
 }
 
@@ -603,12 +618,20 @@ canvas {
   opacity: 0;
 }
 
-/* On a narrow stage, whatever the window, the hint sits above the pause mark. */
-@container (max-width: 420px) {
+/* Up to 600 px the hint takes the smaller type, so on a short phone turned sideways (568 px), where it stays at the foot,
+   it clears the Paused label with the safe area's insets at their widest. */
+@container (max-width: 600px) {
   .hint {
-    bottom: calc(46px + env(safe-area-inset-bottom));
     font-size: 11px;
     letter-spacing: 0.02em;
+  }
+}
+
+/* On a narrow stage, whatever the window, the hint sits above the pause mark: up to 560 px the 300 px hint, centred,
+   would reach the Paused label (76 px in from the safe area's left) with the safe area's insets at their widest. */
+@container (max-width: 560px) {
+  .hint {
+    bottom: calc(46px + env(safe-area-inset-bottom));
   }
 }
 
@@ -810,7 +833,7 @@ canvas {
 }
 
 .stage:not([data-fixed="true"])[data-shape="wide"] .frame > .end-controls > .share {
-  bottom: calc((min(var(--safe-h), calc(var(--safe-w) * 9 / 16)) - var(--safe-h)) / 2 + 4px);
+  bottom: calc((min(var(--box-h), calc(var(--safe-w) * 9 / 16)) - var(--box-h)) / 2 - var(--room-b, 0px) + 4px);
 }
 
 .stage[data-shape="wide"] .frame > .end-controls > .replay {
@@ -977,7 +1000,7 @@ canvas {
   transform: translateX(-50%);
   width: min(calc(var(--safe-w) - 20px), 440px);
   top: 78.4%;
-  bottom: calc((min(var(--safe-h), calc(var(--safe-w) * 16 / 9)) - var(--safe-h)) / 2 + 4px);
+  bottom: calc((min(var(--box-h), calc(var(--safe-w) * 16 / 9)) - var(--box-h)) / 2 - var(--room-b, 0px) + 4px);
 }
 
 /* Compact spacing on short viewports so portrait and landscape phones keep every row crisp and comfortably inside the stage. */
@@ -1114,7 +1137,7 @@ canvas {
     gap: 1px;
   }
   .stage:not([data-fixed="true"])[data-shape="wide"] .frame > .end-controls > .share {
-    bottom: calc((min(var(--safe-h), calc(var(--safe-w) * 9 / 16)) - var(--safe-h)) / 2 + 2px);
+    bottom: calc((min(var(--box-h), calc(var(--safe-w) * 9 / 16)) - var(--box-h)) / 2 - var(--room-b, 0px) + 2px);
   }
   .stage[data-shape="wide"] .frame > .end-controls > .replay {
     left: 7.3%;
@@ -1188,8 +1211,8 @@ canvas {
     pointer-events: auto;
   }
   .stage:not([data-fixed="true"])[data-shape="wide"] .frame > .end-controls {
-    right: calc((min(var(--safe-w), calc(var(--safe-h) * 16 / 9)) - var(--safe-w)) / 2 + 8px);
-    bottom: calc((min(var(--safe-h), calc(var(--safe-w) * 9 / 16)) - var(--safe-h)) / 2 + 2px);
+    right: calc((min(var(--safe-w), calc(var(--box-h) * 16 / 9)) - var(--safe-w)) / 2 + 8px);
+    bottom: calc((min(var(--box-h), calc(var(--safe-w) * 9 / 16)) - var(--box-h)) / 2 - var(--room-b, 0px) + 2px);
   }
   .stage[data-shape="wide"] .frame > .end-controls > .share {
     position: static;
@@ -1201,8 +1224,9 @@ canvas {
       "actions actions" minmax(0, 1fr)
       "notes status" auto
       / minmax(24px, 1fr) auto;
-    /* The wide dial's outer rim ends at 74.3% of the frame. Reserve the bottom quarter for the dock, including its padding. */
-    max-height: max(22px, calc(min(var(--safe-h), var(--safe-w) * 9 / 16) * 0.25 - 8px));
+    /* The wide dial's outer rim ends at 74.3% of the frame. Reserve the bottom quarter for the dock, including its padding,
+       and the room kept under a frame that starts below the top row. */
+    max-height: max(22px, calc(min(var(--box-h), var(--safe-w) * 9 / 16) * 0.25 - 8px + var(--room-b, 0px)));
     gap: 1px;
   }
   .stage[data-shape="wide"] .frame > .end-controls > .replay {

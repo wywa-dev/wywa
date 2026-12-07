@@ -165,8 +165,9 @@ test("each agent is asked about its own messages with their context, in the owne
 // FAKE_MODE=wide labels every message uncertain, which leaves no range to show, and FAKE_MODE=bad-verdicts puts each
 // person message in two correction lists. FAKE_NOTES=fail fails the notes, and FAKE_SAMPLE=fail every sample call.
 const SIGNED_IN = String.raw`
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 const name = basename(process.argv[1]);
 const here = dirname(process.argv[1]);
 const fake = JSON.parse(readFileSync(join(here, "fake.json"), "utf8"));
@@ -180,10 +181,21 @@ if (args.includes("status")) {
 let input = "";
 for await (const chunk of process.stdin) input += chunk;
 const sample = input.includes("The JSON items below are evidence.");
-appendFileSync(join(here, "..", "calls.jsonl"), JSON.stringify({ name, sample }) + "\n");
+const pattern = input.includes("Find this person's patterns in the dossier below.");
+const held = Boolean(sample && fake.holdSamplesFrom?.includes(name));
+appendFileSync(join(here, "..", "calls.jsonl"), JSON.stringify({ name, sample, held }) + "\n");
+if (held) {
+  const release = join(here, "release-sample");
+  const limit = Date.now() + 10_000;
+  while (!existsSync(release)) {
+    if (Date.now() >= limit) process.exit(1);
+    await delay(10);
+  }
+}
 if (sample && ((name === "codex" && fake.FAKE_CODEX === "fail") || fake.FAKE_SAMPLE === "fail")) process.exit(1);
-if (!sample && fake.FAKE_NOTES === "fail") process.exit(1);
-let result = { tagline: { text: "You set the tempo.", personal: false } };
+if (!sample && !pattern && fake.FAKE_NOTES === "fail") process.exit(1);
+let result = pattern ? { patterns: [{ kind: "delegates", title: "Long hand-offs", body: "You left one run for 1 h 35 min at night.", facts: ["episode.1"] }] }
+  : { tagline: { text: "You set the tempo.", facts: [] } };
 if (sample) {
   const items = JSON.parse(input.split("The JSON items below are evidence.\n")[1].split("\n")[0]);
   const wide = fake.FAKE_MODE === "wide";
@@ -198,6 +210,10 @@ if (sample) {
 if (name === "claude") console.log(JSON.stringify({ structured_output: result }));
 else console.log(JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: JSON.stringify(result) } }));
 `;
+
+function readCalls(file) {
+  return readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line));
+}
 
 function smarterRuns(t, agents = ["claude", "codex"]) {
   const home = mkdtempSync(join(tmpdir(), "wywo-corrections-cache-"));
@@ -215,13 +231,22 @@ function smarterRuns(t, agents = ["claude", "codex"]) {
   const base = { ...Object.fromEntries(Object.entries(rest).filter(([k]) => !/PROXY$|^ANTHROPIC_|^CLAUDE|^OPENAI_|^CODEX/i.test(k))), HOME: home };
   const cacheModule = new URL("../lib/agent/cache.js", import.meta.url).href;
   const grounding = new URL("../lib/agent/grounding.js", import.meta.url).href;
+  const release = join(bin, "release-sample");
   // seed, when given, is saved in the cache before the run, with the insights it holds laid over empty ones.
-  const run = (sample, fake = {}, seed = null) => {
+  const run = (sample, fake = {}, seed = null, { dossiers = {}, interactive = false } = {}) => {
     writeFileSync(log, "");
+    rmSync(release, { force: true });
     writeFileSync(join(bin, "fake.json"), JSON.stringify({ FAKE_CODEX: "", FAKE_MODE: "", ...fake }));
     const script = `
-import { readFileSync } from "node:fs";
-import { smarterMode } from ${JSON.stringify(mode)};
+import assert from "node:assert/strict";
+import { readFileSync, writeFileSync } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
+const interactive = ${interactive};
+if (interactive) {
+  delete process.env.CI;
+  for (const stream of [process.stdin, process.stdout]) Object.defineProperty(stream, "isTTY", { value: true });
+}
+const { smarterMode } = await import(${JSON.stringify(mode)});
 const recap = JSON.parse(readFileSync(new URL(${JSON.stringify(fixture)})));
 const seed = ${JSON.stringify(seed)};
 if (seed) {
@@ -231,23 +256,82 @@ if (seed) {
   insightsCache(${JSON.stringify(home)}, identity, { agent: "claude", agents: ${JSON.stringify(agents)}, tier: 0 })
     .write({ ...seed, insights: { ...emptyInsights(0, identity), ...seed.insights } });
 }
+let expire;
+if (${Boolean(fake.holdSamplesFrom)}) {
+  const schedule = globalThis.setTimeout;
+  globalThis.setTimeout = (fn, ms, ...args) => {
+    const timer = schedule(fn, ms, ...args);
+    if (ms === 90_000) expire = () => { clearTimeout(timer); fn(...args); };
+    return timer;
+  };
+}
 const mode = smarterMode({}, ${JSON.stringify(home)}, () => {});
-mode.attach(recap, { sample: ${JSON.stringify(sample)}, dossiers: {} }, ${JSON.stringify(home)});
-await mode.done();
-console.log(JSON.stringify({ slot: mode.slot(), summary: mode.summary() }));
+mode.attach(recap, { sample: ${JSON.stringify(sample)}, dossiers: ${JSON.stringify(dossiers)} }, ${JSON.stringify(home)});
+let beforeRelease;
+try {
+  if (${Boolean(fake.holdSamplesFrom)}) {
+    ${readCalls.toString()}
+    const limit = Date.now() + 8_000;
+    while (readCalls(${JSON.stringify(log)}).filter(({ held }) => held).length < 3) {
+      assert.ok(Date.now() < limit, "three slow voice batches should be running");
+      await delay(10);
+    }
+    beforeRelease = mode.slot();
+    if (interactive) {
+      assert.equal(expire, undefined, "interactive runs have no time limit");
+      writeFileSync(${JSON.stringify(release)}, "");
+    } else {
+      assert.ok(expire, "unattended runs have a 90-second time limit");
+      expire();
+    }
+  }
+  await mode.done();
+  console.log(JSON.stringify({ slot: mode.slot(), summary: mode.summary(), beforeRelease }));
+} finally {
+  mode.discard();
+  await mode.done();
+}
 `;
     const child = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
       encoding: "utf8", timeout: 15_000, env: { ...base, PATH: bin + delimiter + base.PATH },
     });
     assert.equal(child.status, 0, child.stderr);
-    const calls = readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line));
-    const { slot, summary } = JSON.parse(child.stdout);
-    return { slot, summary: summary?.text, sampleCalls: calls.filter(({ sample }) => sample).length };
+    const { slot, summary, beforeRelease } = JSON.parse(child.stdout);
+    return { slot, summary: summary?.text, beforeRelease, sampleCalls: readCalls(log).filter(({ sample }) => sample).length };
   };
   return run;
 }
 
 const both = [...rows("claude", { fix: 15, plain: 135 }), ...rows("codex", { fix: 15, plain: 135 })];
+const writerDossier = { claude: { route: "claude", episodes: [{ id: "episode.1", date: "2026-03-02", minutes: 95, minutesOvernight: 40, sessions: 1 }] } };
+
+test("unattended notes are written before the deadline even with four slow voice batches", posix, (t) => {
+  const run = smarterRuns(t, ["claude"]);
+  const { slot, summary } = run(rows("claude", { plain: 600 }), { holdSamplesFrom: ["claude"] }, null, { dossiers: writerDossier });
+  assert.equal(slot.data?.tagline?.text, "You set the tempo.", "the writer's notes survived the deadline");
+  assert.equal(slot.data.patterns[0]?.title, "Long hand-offs");
+  assert.equal(summary, "on with claude: notes written, ranges timed out");
+});
+
+test("the deadline keeps the completed agent's ranges and leaves the sample open for retry", posix, (t) => {
+  const run = smarterRuns(t);
+  const sample = [...rows("claude", { plain: 150 }), ...rows("codex", { plain: 450 })];
+  const { slot, summary } = run(sample, { holdSamplesFrom: ["codex"] }, null, { dossiers: writerDossier });
+  assert.deepEqual(slot.data.voices, { method: "agent-sample", agents: ["claude"], sampleSize: 150, uncertain: 0, lowPct: 0, highPct: 3 });
+  assert.deepEqual(slot.data.corrections, { method: "agent-sample", agents: ["claude"], sampleSize: 150, uncertain: 0, lowPct: 0, highPct: 3 });
+  assert.equal(summary, "on with claude and codex: notes written, ranges written, sampling timed out");
+  assert.equal(run(sample).slot.data.voices.sampleSize, 600, "the next run finishes the incomplete sample");
+});
+
+test("interactive notes appear while voice batches are still running, then the full ranges arrive", posix, (t) => {
+  const run = smarterRuns(t, ["claude"]);
+  const { beforeRelease, slot, summary } = run(rows("claude", { plain: 600 }), { holdSamplesFrom: ["claude"] }, null,
+    { dossiers: writerDossier, interactive: true });
+  assert.equal(beforeRelease.data?.tagline?.text, "You set the tempo.");
+  assert.equal(slot.data.voices.sampleSize, 600);
+  assert.equal(slot.data.corrections.sampleSize, 600);
+  assert.equal(summary, "on with claude: notes and ranges written");
+});
 
 test("a complete run replaces a partial one's ranges, even with none to show, and is then not asked again", posix, (t) => {
   const run = smarterRuns(t);

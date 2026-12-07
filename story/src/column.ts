@@ -125,6 +125,22 @@ export function stack(ctx: CanvasRenderingContext2D, shape: Shape, label_: { s: 
 export const CONTROL: Record<Shape, { x: number; y: number }> = { portrait: { x: 290, y: 1785 }, wide: { x: 264, y: 884 } };
 
 /**
+ * How high the frame's words reach, in its units, as scripts/layout.ts measures them on every beat: in portrait the top
+ * of the title (scenes/sky.ts), on the wide stage the clock's top hour over the figure. Where the page's top row of
+ * toggles would reach them, on a short phone or one turned sideways, the page starts the frame below the row (main.ts
+ * `clearTopRow`).
+ */
+export const WORDS_TOP: Record<Shape, number> = { portrait: 168, wide: 84 };
+
+/**
+ * Where the frame's foot begins, in its units: below it the page's own controls sit in CSS pixels, the end screen's
+ * actions (style.css .end-controls, from 78.4% down in portrait, under the card dial's rim on the wide stage), the
+ * Paused control and the hint. Where the page starts the frame below the top row, the frame shrinks about this line, so
+ * all of that keeps its place on the screen and moves no higher on the frame.
+ */
+export const FOOT: Record<Shape, number> = { portrait: 1505, wide: 802 };
+
+/**
  * Where the page's startup hint sits, in the frame's units, at its largest, while it shows (its first 4.5 s and its
  * fade, style.css `.hint`), measured the same way: bottom-centre on the safe area, across the frame's width on the
  * narrowest stages. The story's opening beats keep their words out of it, and hold their notes until it has gone.

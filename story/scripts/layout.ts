@@ -5,6 +5,7 @@ import { GEO, HINT_UNTIL_MS } from "../src/column";
 import { DIST, launch } from "./browser";
 import { layoutFixtures } from "./layout-fixtures";
 import { longestNotes } from "./insights-fixture";
+import { FULLSCREEN_LABELS, SOUND_LABELS } from "../src/labels";
 
 /**
  * The layout's invariants, on every frame the story can show (make check-story): `bun scripts/layout.ts [--dist=page]
@@ -14,10 +15,15 @@ import { longestNotes } from "./insights-fixture";
  *    settled frame and its last) and every quarter second of the page's startup hint: every drawn word stays inside the
  *    frame and clear of every other, the figure's own labels, keys and legend included; and each scene's note stands
  *    centred on its column, within 3 px, and on portrait at least 48 px in from the frame's sides.
- * 2. Across a matrix of viewports (phones in portrait and landscape with safe-area insets of 0, 34 and 47 px on every
- *    side, 1024 × 600 and a desktop), the page's own Paused control and startup hint as the browser places them, in the
- *    frame's units: no word of any frame sits under the Paused control, and none drawn before HINT_UNTIL_MS sits under the hint.
- *    And the top row of toggles, with and without the sample tag: none over the tag or another toggle, all inside the safe area.
+ * 2. Across a matrix of viewports (phones in portrait and landscape, and windows 441 to 560 px wide, with safe-area
+ *    insets of 0, 34 and 47 px on every side, 1024 × 600 and a desktop), on the bundled sample (with its tag) and on a
+ *    recap of one's own, with every label each toggle can show, the page's own controls as the browser places them, in
+ *    the frame's units: no word of any frame sits under the Paused control or a toggle of the top row, and none drawn
+ *    before HINT_UNTIL_MS sits under the hint. And no toggle over the sample tag or another toggle, all inside the safe
+ *    area; the pause mark, playing or paused, clear of the startup hint; the frame in one place whatever Sound says,
+ *    outside fullscreen and in it, moving only as fullscreen starts or ends and back in place once it ends; Fullscreen's
+ *    label matching the state; and the Play screen's frame, whose star stands on the story's first spark, lying on the
+ *    story's.
  * Each fixture is tried twice: with the rules' own scene notes, and with the longest note an agent may write on every
  * scene (NOTE_MAX characters), as the smarter mode's notes are drawn.
  * Prints the coverage, where the control and hint reach on each stage (src/column.ts lays the foot out against them),
@@ -92,68 +98,136 @@ const PHONES: [number, number][] = [
   [390, 844],
   [430, 932],
 ];
+/** Windows from 441 to 560 px wide, where the startup hint must still clear the Paused control. */
+const BETWEEN: [number, number][] = [
+  [450, 700],
+  [500, 700],
+  [540, 430],
+];
 const VIEWPORTS: { width: number; height: number; inset: number }[] = [
   ...PHONES.flatMap(([w, h]) => [0, 34, 47].flatMap((inset) => [{ width: w, height: h, inset }, { width: h, height: w, inset }])),
+  ...BETWEEN.flatMap(([width, height]) => [0, 34, 47].map((inset) => ({ width, height, inset }))),
   { width: 1024, height: 600, inset: 0 },
   { width: 1440, height: 900, inset: 0 },
 ];
 
 type Zone = { x0: number; y0: number; x1: number; y1: number };
 /**
- * The page's Paused control and startup hint, shown as they would be, in the frame's units, and the stage's shape; and
- * where the top row of toggles breaks its rules: over the sample tag, over each other, or past the safe area.
+ * The page's Paused control, startup hint and top row of toggles, shown as they would be, in the frame's units, as the
+ * frame is placed for each way the row can look, outside fullscreen and in it, and the stage's shape; and where the
+ * page's own controls break their rules, on the bundled sample (`sample`, with its tag) or on a recap of one's own: a
+ * toggle of the top row over the sample tag or another toggle, or past the safe area, with every label Sound can show;
+ * the frame moving within a fullscreen state, or not coming back when fullscreen ends without the window changing
+ * size; Fullscreen's label disagreeing with the state; the Play screen's frame off the story's; and the pause mark,
+ * playing or paused, under the startup hint.
  */
-async function zones(browser: Browser, v: { width: number; height: number; inset: number }): Promise<{ shape: string; pause: Zone; hint: Zone; row: string[] }> {
+async function zones(browser: Browser, v: { width: number; height: number; inset: number }, sample: boolean): Promise<{ shape: string; zones: { pause: Zone; hint: Zone; toggles: (Zone & { s: string })[] }[]; row: string[] }> {
   const page = await browser.newPage({ viewport: { width: v.width, height: v.height }, deviceScaleFactor: 1 });
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("Emulation.setSafeAreaInsetsOverride" as never, { insets: { top: v.inset, left: v.inset, bottom: v.inset, right: v.inset } } as never);
-  await page.addInitScript((r) => ((window as any).__recap = r), sampleRecap());
+  if (!sample) await page.addInitScript((r) => ((window as any).__recap = r), sampleRecap());
   await page.goto(`file://${dist}?nosound=1`);
   await page.waitForFunction(() => typeof (window as any).story?.auditTextAt === "function", null, { timeout: 30000 });
-  const z = await page.evaluate(() => {
-    const s = (window as any).story;
+  await page.evaluate(() => {
     const pm = document.getElementById("playmark")!;
     pm.hidden = false;
     pm.dataset.state = "paused";
     const hint = document.getElementById("hint")!;
     hint.hidden = false;
     hint.classList.remove("gone");
-    // The frame is drawn centred in the canvas at the largest size that fits, as the page's .frame box is placed.
-    const cr = document.getElementById("frame")!.getBoundingClientRect();
-    const [FW, FH] = s.frame;
-    const map = (r: DOMRect) => ({ x0: ((r.left - cr.left) / cr.width) * FW, y0: ((r.top - cr.top) / cr.height) * FH, x1: ((r.right - cr.left) / cr.width) * FW, y1: ((r.bottom - cr.top) / cr.height) * FH });
-    return { shape: (document.getElementById("stage") as HTMLElement).dataset.shape ?? (FW > FH ? "wide" : "portrait"), pause: map(pm.getBoundingClientRect()), hint: map(hint.getBoundingClientRect()) };
+    document.getElementById("notes-btn")!.hidden = false;
   });
-  // The top row's four toggles, with and without the sample tag, with Sound labelled as nosound=1 and a first visit show it.
-  const row = await page.evaluate(() => {
+  // Every Sound label in turn, in the page's fullscreen state as it stands; each measure waits for the frame after next.
+  const measure = (state: "off" | "on") =>
+    page.evaluate(
+      async ({ sounds, state }) => {
+        const s = (window as any).story;
+        const box = (e: Element) => {
+          const r = e.getBoundingClientRect();
+          return { x0: r.left, y0: r.top, x1: r.right, y1: r.bottom };
+        };
+        const settle = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const [FW, FH] = s.frame;
+        const pm = document.getElementById("playmark")!;
+        const hint = document.getElementById("hint")!;
+        const inFrame = (e: Element) => {
+          const cr = document.getElementById("frame")!.getBoundingClientRect();
+          const r = e.getBoundingClientRect();
+          return { x0: ((r.left - cr.left) / cr.width) * FW, y0: ((r.top - cr.top) / cr.height) * FH, x1: ((r.right - cr.left) / cr.width) * FW, y1: ((r.bottom - cr.top) / cr.height) * FH };
+        };
+        const mute = document.getElementById("mute")!;
+        await settle();
+        const fsLabel = document.getElementById("fullscreen")!.textContent!.trim();
+        const rows = [];
+        for (const sound of sounds) {
+          mute.lastChild!.textContent = sound;
+          await settle();
+          const els = [...document.querySelectorAll(".chrome > *")].filter((e) => !(e as HTMLElement).hidden);
+          const items = els.map((e) => ({ s: e.textContent!.trim(), ...box(e) }));
+          const toggles = els.map((e) => ({ s: e.textContent!.trim(), ...inFrame(e) }));
+          rows.push({ state, label: `${sound}, ${fsLabel}`, items, pause: inFrame(pm), hint: inFrame(hint), toggles, frame: box(document.getElementById("frame")!), play: box(document.querySelector(".play-frame")!) });
+        }
+        return { fsLabel, inFullscreen: !!document.fullscreenElement, rows };
+      },
+      { sounds: [...SOUND_LABELS], state },
+    );
+  const off = await measure("off");
+  // Into fullscreen as a person would, by the toggle; out again as Esc does, with the window's size as it was. Each
+  // waits for the browser's fullscreenchange, which the page answers, before measuring.
+  await page.evaluate(() => {
+    (window as any).__fsChanges = 0;
+    document.addEventListener("fullscreenchange", () => (window as any).__fsChanges++);
+  });
+  const changes = (n: number) => page.waitForFunction((n) => (window as any).__fsChanges >= n, n, { timeout: 5000 }).catch(() => undefined);
+  await page.click("#fullscreen");
+  await changes(1);
+  const on = await measure("on");
+  await page.evaluate(() => document.exitFullscreen());
+  await changes(2);
+  const back = await measure("off");
+  const seen = await page.evaluate(() => {
     const box = (e: Element) => {
       const r = e.getBoundingClientRect();
       return { x0: r.left, y0: r.top, x1: r.right, y1: r.bottom };
     };
+    const pm = document.getElementById("playmark")!;
+    const hint = document.getElementById("hint")!;
     const tag = document.getElementById("sample")!;
-    const mute = document.getElementById("mute")!;
-    for (const id of ["fullscreen", "notes-btn"]) document.getElementById(id)!.hidden = false;
-    const out = [];
-    for (const label of ["No sound", "Tap for sound"])
-      for (const shown of [true, false]) {
-        mute.lastChild!.textContent = label;
-        tag.hidden = !shown;
-        const items = [...document.querySelectorAll(".chrome > *")].map((e) => ({ s: e.textContent!.trim(), ...box(e) }));
-        out.push({ label, tag: shown ? box(tag) : null, items });
-      }
-    return out;
+    const marks = ["playing", "paused"].map((state) => {
+      pm.dataset.state = state;
+      return { state, pm: box(pm), hint: box(hint) };
+    });
+    const [FW, FH] = (window as any).story.frame;
+    const shape = (document.getElementById("stage") as HTMLElement).dataset.shape ?? (FW > FH ? "wide" : "portrait");
+    return { shape, tag: tag.hidden ? null : box(tag), marks };
   });
   await page.close();
   const rowViolations: string[] = [];
-  for (const { label, tag, items } of row) {
-    const where = `${label}, ${tag ? "with" : "without"} the sample tag`;
+  const data = sample ? "sample" : "own recap";
+  if (sample !== !!seen.tag) rowViolations.push(`${data}: the sample tag ${seen.tag ? "shows" : "is hidden"}`);
+  for (const [m, want, inFs] of [[off, FULLSCREEN_LABELS.off, false], [on, FULLSCREEN_LABELS.on, true], [back, FULLSCREEN_LABELS.off, false]] as const)
+    if (m.inFullscreen !== inFs || m.fsLabel !== want) rowViolations.push(`${data}: ${inFs ? "in" : "out of"} fullscreen the page ${m.inFullscreen ? "is" : "is not"} fullscreen and Fullscreen says ${JSON.stringify(m.fsLabel)}`);
+  const rows = [...off.rows, ...on.rows];
+  for (const { label, items } of rows) {
+    const where = `${data}, ${label}`;
     items.forEach((a, i) => {
-      if (tag && meets(a, tag)) rowViolations.push(`${where}: ${JSON.stringify(a.s)} over the sample tag`);
+      if (seen.tag && meets(a, seen.tag)) rowViolations.push(`${where}: ${JSON.stringify(a.s)} over the sample tag`);
       for (const b of items.slice(i + 1)) if (meets(a, b)) rowViolations.push(`${where}: ${JSON.stringify(a.s)} over ${JSON.stringify(b.s)}`);
       if (a.x0 < v.inset || a.y0 < v.inset || a.x1 > v.width - v.inset || a.y1 > v.height - v.inset) rowViolations.push(`${where}: ${JSON.stringify(a.s)} off the safe area`);
     });
   }
-  return { ...z, row: rowViolations };
+  // Within a fullscreen state the frame keeps one place whatever Sound says; leaving fullscreen puts it back; and the
+  // Play screen's frame lies on the story's in both.
+  const gap = (p: Zone, q: Zone) => Math.max(Math.abs(p.x0 - q.x0), Math.abs(p.y0 - q.y0), Math.abs(p.x1 - q.x1), Math.abs(p.y1 - q.y1));
+  for (const m of [off, on, back])
+    for (const r of m.rows) {
+      if (gap(r.frame, m.rows[0].frame) > 0.5) rowViolations.push(`${data}: the frame moves ${gap(r.frame, m.rows[0].frame).toFixed(1)} px when the row shows ${r.label} instead of ${m.rows[0].label}`);
+      if (r.play.x1 - r.play.x0 <= 0) rowViolations.push(`${data}, ${r.label}: the Play screen does not show`);
+      else if (gap(r.play, r.frame) > 0.5) rowViolations.push(`${data}, ${r.label}: the Play screen's frame lies ${gap(r.play, r.frame).toFixed(1)} px off the story's`);
+    }
+  if (gap(back.rows[0].frame, off.rows[0].frame) > 0.5) rowViolations.push(`${data}: after fullscreen the frame stays ${gap(back.rows[0].frame, off.rows[0].frame).toFixed(1)} px from where it was`);
+  for (const m of seen.marks) if (meets(m.pm, m.hint)) rowViolations.push(`${data}: the pause mark, ${m.state}, under the startup hint`);
+  return { shape: seen.shape, zones: rows.map((r) => ({ pause: r.pause, hint: r.hint, toggles: r.toggles })), row: rowViolations };
 }
 
 const browser = await launch();
@@ -199,17 +273,20 @@ try {
   const reach: Record<string, { pause: Zone; hint: Zone }> = {};
   const grow = (a: Zone | undefined, b: Zone): Zone => (a ? { x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1) } : b);
   for (const v of VIEWPORTS) {
-    const z = await zones(browser, v);
-    reach[z.shape] = { pause: grow(reach[z.shape]?.pause, z.pause), hint: grow(reach[z.shape]?.hint, z.hint) };
+    const [own, onSample] = [await zones(browser, v, false), await zones(browser, v, true)];
+    const placed = [...own.zones, ...onSample.zones];
+    for (const z of placed) reach[own.shape] = { pause: grow(reach[own.shape]?.pause, z.pause), hint: grow(reach[own.shape]?.hint, z.hint) };
     const size = `${v.width}x${v.height}${v.inset ? ` inset ${v.inset}` : ""}`;
-    for (const r of z.row) violations.push(`${size} top row, ${r}`);
-    for (const c of byShape[z.shape] ?? [])
+    for (const r of [...own.row, ...onSample.row]) violations.push(`${size} controls, ${r}`);
+    for (const c of byShape[own.shape] ?? [])
       for (const m of c.moments)
-        for (const b of m.boxes) {
-          zoneChecks++;
-          if (meets(b, z.pause)) violations.push(`${size} ${c.name} ${m.beat}@${m.ms}: ${JSON.stringify(b.s)} under the Paused control`);
-          if (m.ms < HINT_UNTIL_MS && meets(b, z.hint)) violations.push(`${size} ${c.name} ${m.beat}@${m.ms}: ${JSON.stringify(b.s)} under the startup hint`);
-        }
+        for (const b of m.boxes)
+          for (const z of placed) {
+            zoneChecks++;
+            if (meets(b, z.pause)) violations.push(`${size} ${c.name} ${m.beat}@${m.ms}: ${JSON.stringify(b.s)} under the Paused control`);
+            if (m.ms < HINT_UNTIL_MS && meets(b, z.hint)) violations.push(`${size} ${c.name} ${m.beat}@${m.ms}: ${JSON.stringify(b.s)} under the startup hint`);
+            for (const t of z.toggles) if (meets(b, t)) violations.push(`${size} ${c.name} ${m.beat}@${m.ms}: ${JSON.stringify(b.s)} under the ${JSON.stringify(t.s)} toggle`);
+          }
   }
   const r = (z: Zone) => `x ${Math.round(z.x0)}–${Math.round(z.x1)}, y ${Math.round(z.y0)}–${Math.round(z.y1)}`;
   for (const [shape, z] of Object.entries(reach)) console.log(`layout: on the ${shape} stage the Paused control reaches ${r(z.pause)} and the hint ${r(z.hint)}`);
@@ -217,7 +294,7 @@ try {
   const shown = args.includes("--all") ? unique.length : 200;
   for (const v of unique.slice(0, shown)) console.log(`VIOLATION ${v}`);
   if (unique.length > shown) console.log(`… and ${unique.length - shown} more`);
-  console.log(`layout: ${cases.length / 2} fixtures, with the rules' notes and the longest, × 2 shapes, ${checkedMoments} moments, ${checkedBoxes} word boxes; ${VIEWPORTS.length} viewports, ${zoneChecks} box checks against the Paused control and hint; ${unique.length} violations`);
+  console.log(`layout: ${cases.length / 2} fixtures, with the rules' notes and the longest, × 2 shapes, ${checkedMoments} moments, ${checkedBoxes} word boxes; ${VIEWPORTS.length} viewports, ${zoneChecks} box checks against the Paused control, hint and toggles; ${unique.length} violations`);
   process.exitCode = unique.length ? 1 : 0;
 } finally {
   await browser.close();
