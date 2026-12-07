@@ -10,7 +10,8 @@ import { derive } from "./data";
 import { buildFigure, buildFleet } from "./fleet";
 import { FLOATS_PER_POINT, Renderer } from "./gl";
 import { TextLayer } from "./textlayer";
-import { shown, NOTE_SCENES, type AgentInsights, type NoteScene } from "./insights";
+import { drawnNote, shown, NOTE_SCENES, type AgentInsights, type NoteScene } from "./insights";
+import { synthesize, type Synthesis } from "../../share-link/shared/synthesis.mjs";
 import { BG, DUST, LOOK } from "./palette";
 import { FAMILY, audit } from "./type";
 import { clamp, easeInOutSine, ramp, rng } from "./util";
@@ -74,6 +75,14 @@ export interface Story extends Told {
    * already entered keeps what it had, so no text appears in a beat as it plays. -1 sets every beat.
    */
   setNotes(notes: AgentInsights | null, afterMs: number): void;
+  /** The year's thread and the rules' own notes, portrait and habits: there from the first frame, whatever arrives later. */
+  readonly synthesis: Synthesis;
+  /**
+   * The smarter mode's scene notes for this play-through, or null for the rules' own. Set whole, at the first frame, on a
+   * replay or when the smarter mode is turned off: a note that arrives while the film plays waits for the next one.
+   */
+  setFilm(notes: AgentInsights | null): void;
+  film(): AgentInsights | null;
   /** The notes the beat at `ms` draws with. */
   notesAt(ms: number): AgentInsights | null;
   readPixels(): Uint8Array;
@@ -137,7 +146,7 @@ export function contextOf(recap: Recap): Context {
   const d = derive(recap);
   const fleet = buildFleet(recap);
   const fig = buildFigure(recap);
-  return { d, fleet, fig };
+  return { d, fleet, fig, syn: synthesize(recap) };
 }
 
 /**
@@ -160,33 +169,37 @@ export function postText(c: Context): string {
 }
 
 /**
- * What each beat's text is drawn with: personal text shown or hidden, reduced motion, and what the smarter mode changes
- * on a frame (the agent's tagline, the sampled Two voices and correction ranges). Its per-scene notes are never drawn:
- * they are read after each scene and listed in the Agent notes drawer.
+ * What each beat's text is drawn with: personal text shown or hidden, reduced motion, what the smarter mode changes on
+ * a frame (the agent's tagline, the sampled Two voices and correction ranges) and each scene's note, drawn on the
+ * scene's last beat (owner, 6 December): the film's agent note where it follows the rules' own thread, the rules' own
+ * otherwise. The film's notes are set whole for a play-through; the sampled ranges reach beats not yet entered.
  */
-export function textsOf(timeline: TimedBeat[]) {
+export function textsOf(timeline: TimedBeat[], base: Synthesis) {
   const hosts = new Set(timeline.map((b, bi) => (timeline.slice(bi + 1).some((x) => x.scene === b.scene) ? -1 : bi)).filter((bi) => bi >= 0));
   const notesBy: (AgentInsights | null)[] = timeline.map(() => null);
+  const layer: { film: AgentInsights | null } = { film: null };
   /** What the smarter mode gives beat `bi`, and whether personal text is hidden: everything a beat reads but the canvas. */
   const optionsOf = (bi: number, o: Required<StoryOptions>): Omit<Env, "ctx" | "rm"> => {
     const notes = notesBy[bi];
     const { scene, id } = timeline[bi];
     const hide = o.hidePersonal;
-    if (!notes) return { hide };
+    const note = hosts.has(bi) && (NOTE_SCENES as readonly string[]).includes(scene) ? drawnNote(base, layer.film, scene as NoteScene, hide) : null;
+    if (!notes) return { hide, note };
     return {
       hide,
+      note,
       tagline: id === "name" ? shown(notes.tagline, hide) : null,
       voices: scene === "fleet" ? notes.voices : null,
       corrections: scene === "trust" ? notes.corrections : null,
     };
   };
   const envOf = (bi: number, ctx: CanvasRenderingContext2D, o: Required<StoryOptions>): Env => ({ ctx, rm: o.reducedMotion, ...optionsOf(bi, o) });
-  const noteOf = (bi: number) => {
-    const notes = notesBy[bi];
-    const scene = timeline[bi].scene as NoteScene;
-    return notes && hosts.has(bi) && NOTE_SCENES.includes(scene) ? notes.scenes[scene] : null;
+  /** Notes there from the first frame: every beat's, and the film's. */
+  const fromStart = (n: AgentInsights | null) => {
+    notesBy.fill(n);
+    layer.film = n;
   };
-  return { notesBy, envOf, noteOf };
+  return { notesBy, layer, envOf, fromStart };
 }
 
 export const timelineOf = (plan: PlannedBeat[]): TimedBeat[] => {
@@ -200,20 +213,20 @@ export const timelineOf = (plan: PlannedBeat[]): TimedBeat[] => {
  * beat's notes change; when they land, until reduced motion changes too. Needs no GPU, so the text version reads it
  * where WebGL2 fails.
  */
-export function tellerOf(plan: PlannedBeat[], ctx: CanvasRenderingContext2D, opts: () => Required<StoryOptions>, timeline = timelineOf(plan), drawn = textsOf(timeline)): Told {
-  const { notesBy, envOf, noteOf } = drawn;
-  type Entry = { hide: boolean; notes: AgentInsights | null; words: string[]; more: string[]; facts: Set<string>; rm: boolean; settle: number };
+export function tellerOf(plan: PlannedBeat[], ctx: CanvasRenderingContext2D, opts: () => Required<StoryOptions>, timeline: TimedBeat[], drawn: ReturnType<typeof textsOf>): Told {
+  const { notesBy, layer, envOf } = drawn;
+  type Entry = { hide: boolean; notes: AgentInsights | null; film: AgentInsights | null; words: string[]; more: string[]; facts: Set<string>; rm: boolean; settle: number };
   const entries: (Entry | undefined)[] = [];
   const entry = (bi: number, o: Required<StoryOptions>): Entry => {
     let e = entries[bi];
-    if (!e || e.hide !== o.hidePersonal || e.notes !== notesBy[bi]) {
+    if (!e || e.hide !== o.hidePersonal || e.notes !== notesBy[bi] || e.film !== layer.film) {
       const facts = new Set<string>();
       const stateFacts = (...keys: string[]) => keys.forEach((key) => facts.add(key));
       const env = { ...envOf(bi, ctx, { ...o, reducedMotion: false }), stateFacts };
       const beat = plan[bi].beat;
       const words = wordsAt(beat, env, settledAt(plan[bi].ms));
       const more = beat.more?.(env) ?? [];
-      e = { hide: o.hidePersonal, notes: notesBy[bi], words, more, facts, rm: o.reducedMotion, settle: -1 };
+      e = { hide: o.hidePersonal, notes: notesBy[bi], film: layer.film, words, more, facts, rm: o.reducedMotion, settle: -1 };
       entries[bi] = e;
     }
     return e;
@@ -229,22 +242,7 @@ export function tellerOf(plan: PlannedBeat[], ctx: CanvasRenderingContext2D, opt
       return bi;
     },
     words: (bi) => entry(bi, opts()).words,
-    more(bi) {
-      const o = opts();
-      const lines = entry(bi, o).more;
-      const note = noteOf(bi);
-      const text = shown(note, o.hidePersonal);
-      if (!text) return lines;
-      const keys = note?.factKeys;
-      if (keys?.length) {
-        const stated = new Set<string>();
-        for (let k = bi; k >= 0 && timeline[k].scene === timeline[bi].scene; k--) {
-          for (const key of entry(k, o).facts) stated.add(key);
-        }
-        if (keys.every((key) => stated.has(key))) return lines;
-      }
-      return [...lines, text];
-    },
+    more: (bi) => entry(bi, opts()).more,
     settleMs(bi) {
       const o = opts();
       const e = entry(bi, o);
@@ -261,12 +259,13 @@ export function tellerOf(plan: PlannedBeat[], ctx: CanvasRenderingContext2D, opt
  * The story's words beat by beat, built without WebGL: the text version where the story cannot be drawn. It follows
  * `opts` as they change, and `setNotes` as notes arrive.
  */
-export async function storyWords(recap: Recap, shape: Shape, opts: () => Required<StoryOptions>): Promise<Told & { setNotes(notes: AgentInsights | null): void }> {
+export async function storyWords(recap: Recap, shape: Shape, opts: () => Required<StoryOptions>): Promise<Told & { synthesis: Synthesis; setNotes(notes: AgentInsights | null): void }> {
   await loadFonts();
-  const plan = planStory(contextOf(recap), shape);
+  const c = contextOf(recap);
+  const plan = planStory(c, shape);
   const timeline = timelineOf(plan);
-  const drawn = textsOf(timeline);
-  return { ...tellerOf(plan, document.createElement("canvas").getContext("2d")!, opts, timeline, drawn), setNotes: (n) => drawn.notesBy.fill(n) };
+  const drawn = textsOf(timeline, c.syn);
+  return { ...tellerOf(plan, document.createElement("canvas").getContext("2d")!, opts, timeline, drawn), synthesis: c.syn, setNotes: drawn.fromStart };
 }
 
 /**
@@ -294,8 +293,8 @@ export async function createStory(canvas: HTMLCanvasElement, recap: Recap, optio
   const MARGIN_DUST = 240;
   const renderer = new Renderer(canvas, W, H, n + MARGIN_DUST, BG, backing);
   layer.resize(...renderer.textSize);
-  const drawn = textsOf(timeline);
-  const { notesBy, envOf } = drawn;
+  const drawn = textsOf(timeline, c.syn);
+  const { notesBy, layer: notesLayer, envOf } = drawn;
   const beatAt = (t: number) => {
     let bi = timeline.length - 1;
     while (bi > 0 && t < timeline[bi].start) bi--;
@@ -509,6 +508,11 @@ export async function createStory(canvas: HTMLCanvasElement, recap: Recap, optio
       layer.resize(...renderer.textSize);
     },
     shape,
+    synthesis: c.syn,
+    setFilm(notes) {
+      notesLayer.film = notes;
+    },
+    film: () => notesLayer.film,
     setNotes(notes, afterMs) {
       timeline.forEach((b, bi) => {
         if (!notes || b.start > afterMs) notesBy[bi] = notes;

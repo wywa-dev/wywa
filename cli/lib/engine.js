@@ -12,10 +12,11 @@ function engineArgs(o) {
 }
 
 /** `yieldToBrowser` lowers the engine's priority, so a browser opening the reading page beside it starts first. */
-export async function scan(binary, o, { yieldToBrowser = false, sampleAgents = [] } = {}) {
+export async function scan(binary, o, { yieldToBrowser = false, sampleAgents = [], piRoute = "direct" } = {}) {
   const args = engineArgs(o);
   for (const agent of sampleAgents) args.push("--sample-agent", agent);
   const sample = sampleAgents.length > 0;
+  if (sample) args.push("--pi-route", piRoute);
   const r = await run(binary, args, { background: yieldToBrowser, stdout: "pipe" });
   if (r.code !== 0) {
     const tail = r.err.trim().split("\n").slice(-5).join("\n");
@@ -28,5 +29,19 @@ export async function scan(binary, o, { yieldToBrowser = false, sampleAgents = [
   const rows = sample && Array.isArray(document.sample)
     ? document.sample.slice(0, 300).filter((row) => ["claude", "codex"].includes(row?.agent) && typeof row.text === "string")
       .map(({ agent, text, context }) => ({ agent, text, context: typeof context === "string" ? context : "" })) : [];
-  return { recap, json: sample ? JSON.stringify(recap, null, 2) + "\n" : r.out, sample: rows };
+  // One dossier for each agent asked for, built by the engine from that agent's own sessions.
+  const dossiers = Object.fromEntries((sample && Array.isArray(document.dossiers) ? document.dossiers : [])
+    .filter((d) => d && typeof d === "object" && sampleAgents.includes(d.route)).map((d) => [d.route, d]));
+  return { recap, json: sample ? JSON.stringify(recap, null, 2) + "\n" : r.out, sample: rows, dossiers };
+}
+
+/**
+ * What each agent may read, its sampled messages and its dossier: a scan of only the homes its own calls use
+ * (`service.agentHome`), so a session recorded under any other home, a proxy profile's, T3's or another app's, never
+ * reaches it, whatever its models say. Pi's sessions join only under the person's "family" route, as before.
+ */
+export function evidenceScan(binary, o, agents, homes, { piRoute = "direct", pi = [], yieldToBrowser = true } = {}) {
+  const dirs = { from: o.from, to: o.to, onlyDirs: true, pi: piRoute === "family" ? pi : [] };
+  for (const agent of ["claude", "codex"]) dirs[agent] = agents.includes(agent) ? [homes[agent]] : [];
+  return scan(binary, dirs, { yieldToBrowser, sampleAgents: agents, piRoute });
 }

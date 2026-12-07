@@ -114,7 +114,14 @@ impl Clock {
     }
 
     pub fn iso(&self, ms: Ms) -> String {
-        Local.timestamp_millis_opt(ms).single().unwrap().format("%Y-%m-%dT%H:%M:%S%:z").to_string()
+        let local = Local.timestamp_millis_opt(ms);
+        local
+            .earliest()
+            .or_else(|| local.latest())
+            .map_or_else(
+                || DateTime::from_timestamp_millis(ms).unwrap_or(DateTime::<chrono::Utc>::UNIX_EPOCH).format("%Y-%m-%dT%H:%M:%S%:z").to_string(),
+                |t| t.format("%Y-%m-%dT%H:%M:%S%:z").to_string(),
+            )
     }
 
     /// The first local minute on or after `date`.
@@ -179,6 +186,12 @@ impl Minutes {
 
     pub fn overlap(&self, o: &Minutes) -> u64 {
         self.bits.iter().zip(&o.bits).map(|(a, b)| (a & b).count_ones() as u64).sum()
+    }
+
+    pub fn union_with(&mut self, other: &Minutes) {
+        for (a, b) in self.bits.iter_mut().zip(&other.bits) {
+            *a |= *b;
+        }
     }
 
     pub fn count_in(&self, from: Ms, to: Ms) -> u64 {

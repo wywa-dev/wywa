@@ -1,305 +1,235 @@
 import { ARCHETYPES } from "../facts.js";
-import { factValues } from "./fact-values.js";
+import { check, synthesis } from "../shared.js";
 
-const AGENT_SOURCE = { claude: "claude-code", codex: "codex" };
+export const AGENT_SOURCE = { claude: "claude-code", codex: "codex" };
+/** How a line names an agent whose own sessions it speaks of. */
+export const AGENT_NAME = { claude: "Claude", codex: "Codex" };
 const TOOL_KINDS = new Set(["read", "edit", "shell", "search", "web", "agent", "other"]);
-
-const r1 = (n) => Math.round(n * 10) / 10;
-const pct = (a, b) => (b > 0 ? Math.round((a / b) * 1000) / 10 : 0);
 const num = (v) => (typeof v === "number" && Number.isFinite(v) ? Math.max(0, v) : 0);
+const pct = (a, b) => (b > 0 ? Math.round((a / b) * 1000) / 10 : 0);
+const list = (v) => (Array.isArray(v) ? v : []);
 
-function hourSums(grid) {
-  const out = new Array(24).fill(0);
-  if (!Array.isArray(grid)) return out;
-  for (const row of grid) {
-    if (!Array.isArray(row)) continue;
-    for (let h = 0; h < 24; h++) out[h] += num(row[h]);
-  }
-  return out;
+/** What each scene shows, so a note adds to it instead of repeating it. */
+const SCENES = {
+  sky: "The hours the agents worked without the person, with the prompts sent and the hours worked in all.",
+  clock: "When the person prompts and when the agents work alone, hour by hour, and the overnight hours.",
+  out: "One run, start to end, with its length, its tool calls and the median run.",
+  fleet: "The busiest day's sessions, how many ran at once, and agents started by other agents.",
+  trust: "The times the person stopped an agent mid-turn, placed on their days.",
+  built: "The projects, then commits, pull requests, test runs and files edited.",
+  constellation: "The year's name, its tagline and the measurements that earned it.",
+};
+
+/** The numbers each scene already states on its frames (share-link/shared/synthesis.mjs). */
+export const SCENE_STATES = synthesis.SCENE_STATES;
+
+/**
+ * The writer's own dossier as moments it may tie a note to: its stretches, busy days, stops, projects and early and
+ * late prompting, with nothing the person typed. A project keeps its name only where the writer may use it.
+ */
+function momentsOf(dossier, given) {
+  if (!dossier) return null;
+  const name = (label) => (given.has(label) ? label : "");
+  const moments = {
+    episodes: list(dossier.episodes).map(({ openedWith, project, ...x }) => ({ ...x, project: name(project) })),
+    bursts: list(dossier.bursts).map(({ openers, projects, ...x }) => ({ ...x, projects: list(projects).map(name).filter(Boolean) })),
+    stops: list(dossier.stops).map(({ before, after, project, ...x }) => ({ ...x, project: name(project) })),
+    projects: list(dossier.projects).map((x) => ({ ...x, label: name(x.label) })).filter((x) => x.label),
+    prompting: list(dossier.prompting).map(({ openers, ...x }) => x),
+  };
+  return { ...moments, facts: Object.fromEntries(dossierFacts(moments, dossier.route).map((f) => [f.id, f.text])) };
 }
 
-function argmax(arr) {
-  let best = -1;
-  let bestVal = 0;
-  for (let i = 0; i < arr.length; i++) {
-    if (arr[i] > bestVal) {
-      bestVal = arr[i];
-      best = i;
+/**
+ * Whether a fact may go to this agent. Numbers about the whole year do. A fact about one run or one stretch goes only
+ * to the agent whose own sessions made it up, bar the two lengths of the longest run, which every surface leads with.
+ * `source` is null for an agent wywa sends no history.
+ */
+function ownFact(id, recap, source) {
+  const aw = recap.agentWork ?? {};
+  const stretch = /^stretch(\d+)\./.exec(id);
+  if (stretch) return Boolean(source) && list(aw.unattended?.longest)[Number(stretch[1]) - 1]?.route === source;
+  const run = /^(longestRun|standout\.unattended|standout\.overnight)\.(.+)$/.exec(id);
+  if (!run) return true;
+  const detail = run[1] === "longestRun" ? aw.longestRun : aw.standoutRuns?.[run[1].slice(9)];
+  if (Boolean(source) && detail?.route === source) return true;
+  return run[1] === "longestRun" && (run[2] === "minutes" || run[2] === "minutesAlone");
+}
+
+/** Every project name a recap holds. */
+export function projectNames(recap) {
+  const aw = recap.agentWork ?? {};
+  return [...new Set([
+    ...list(recap.projects).map((p) => p.label),
+    ...list(recap.timeline?.chapters).flatMap((c) => list(c.projects).map((p) => p.label)),
+    aw.longestRun?.projectLabel, aw.standoutRuns?.unattended?.projectLabel, aw.standoutRuns?.overnight?.projectLabel,
+    ...list(aw.unattended?.longest).map((x) => x.projectLabel),
+  ].filter((l) => typeof l === "string" && l.trim()))];
+}
+
+/**
+ * Every number in a dossier as a fact, under the id of the item that holds it, written as the story writes it. Each
+ * counts one agent's own sessions only (`scope: "agent"`), never the person's whole year.
+ */
+export function dossierFacts(dossier, agent = dossier?.route) {
+  const facts = [];
+  const put = (id, kind, value, text) => facts.push({ id, kind, value, text, scope: "agent", agent });
+  const row = (item, minutes = [], hours = [], dates = []) => {
+    if (!item || typeof item.id !== "string") return;
+    for (const [key, value] of Object.entries(item)) {
+      const id = `${item.id}.${key}`;
+      if (typeof value === "number" && Number.isFinite(value)) {
+        if (minutes.includes(key)) put(id, "minutes", value, synthesis.duration(value));
+        else if (hours.includes(key)) put(id, "clock", value * 60, synthesis.clock(value));
+        else put(id, "count", Math.round(value), synthesis.int(value));
+      } else if (dates.includes(key) && typeof value === "string") {
+        if (/^\d{4}-\d{2}-\d{2}/.test(value)) put(id, "date", value.slice(0, 10), synthesis.dayOf(value));
+        if (/^\d{4}-\d{2}/.test(value)) put(`${id}.month`, "month", value.slice(0, 7), synthesis.monthOf(value));
+      }
     }
+    const calls = list(item.toolMix).reduce((total, x) => total + num(x.calls), 0);
+    for (const x of list(item.toolMix)) put(`${item.id}.share.${x.kind}`, "pct", pct(num(x.calls), calls), synthesis.pct(num(x.calls) / Math.max(1, calls)));
+  };
+  for (const x of list(dossier?.episodes)) row(x, ["minutes", "minutesOvernight"], ["startHour"], ["date"]);
+  for (const x of list(dossier?.bursts)) row(x, [], ["hour"], ["date"]);
+  for (const x of list(dossier?.stops)) row(x, ["minutesIn"], [], ["month"]);
+  for (const x of list(dossier?.projects)) row(x, ["medianRunMinutes"], [], ["firstMonth", "lastMonth"]);
+  for (const x of list(dossier?.prompting)) row(x, ["medianRunMinutes"], [], ["from", "to"]);
+  if (dossier) {
+    put("route.sessions", "count", num(dossier.sessions), synthesis.int(num(dossier.sessions)));
+    put("route.prompts", "count", num(dossier.prompts), synthesis.int(num(dossier.prompts)));
   }
-  return best >= 0 ? best : null;
+  return facts;
 }
 
-function median(xs) {
-  const v = xs.filter((x) => x > 0).sort((a, b) => a - b);
-  if (!v.length) return 0;
-  const m = Math.floor(v.length / 2);
-  return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;
+/** Every text a dossier quotes from the person: a line an agent writes may not repeat five words in a row of any. */
+export function dossierTexts(dossier) {
+  return [
+    ...list(dossier?.episodes).map((x) => x.openedWith),
+    ...list(dossier?.bursts).flatMap((x) => list(x.openers)),
+    ...list(dossier?.stops).flatMap((x) => [x.before, x.after]),
+    ...list(dossier?.prompting).flatMap((x) => list(x.openers)),
+  ].filter((t) => typeof t === "string" && t);
 }
 
-export function buildFactsPack(recap, tier, agent) {
+/**
+ * A dossier as its own agent may read it, with the facts it may cite. Its projects are that agent's own, so with
+ * project names allowed they stay; without, each becomes "project N", the same N wherever it appears.
+ */
+export function scopedDossier(dossier, tier) {
+  if (!dossier) return null;
+  const names = new Map();
+  const neutral = (label) => {
+    if (!label || tier === 1) return label;
+    if (!names.has(label)) names.set(label, `project ${names.size + 1}`);
+    return names.get(label);
+  };
+  const scoped = {
+    ...dossier,
+    episodes: list(dossier.episodes).map((x) => ({ ...x, project: neutral(x.project) })),
+    bursts: list(dossier.bursts).map((x) => ({ ...x, projects: list(x.projects).map(neutral) })),
+    stops: list(dossier.stops).map((x) => ({ ...x, project: neutral(x.project) })),
+    projects: list(dossier.projects).map((x) => ({ ...x, label: neutral(x.label) })),
+  };
+  scoped.facts = Object.fromEntries(dossierFacts(scoped).map((f) => [f.id, f.text]));
+  return scoped;
+}
+
+/**
+ * What the agent that writes the notes reads: the year's thread and the rules' own telling of it, every fact a line
+ * may cite with how the story writes it, and what each scene already shows. Numbers by default; with `tier` 1, the
+ * names of the projects this agent itself worked in. With the writer's own `dossier`, the moments a note can tie to.
+ */
+export function buildFactsPack(recap, tier, agent, dossier = null) {
+  const source = AGENT_SOURCE[agent] ?? null;
+  const syn = synthesis.synthesize(recap);
+  const facts = synthesis.factsOf(recap, syn.measures).filter((f) => ownFact(f.id, recap, source));
   const archInfo = ARCHETYPES[recap.archetype?.id] ?? { name: recap.archetype?.id ?? "The Open Sky", tagline: "" };
-  const runner = (recap.archetype?.scores ?? []).find((s) => s.id !== recap.archetype?.id);
-
-  const monthMap = new Map();
-  const pbd = recap.rhythm?.promptsByDay ?? [];
-  const abd = recap.agentWork?.byDay ?? [];
-  const mpbd = recap.fleet?.maxParallelByDay ?? [];
-  const ibd = recap.trust?.interruptions?.byDay ?? [];
-  for (let i = 0; i < pbd.length; i++) {
-    const date = pbd[i].date;
-    const m = date.slice(0, 7);
-    const p = num(pbd[i].prompts);
-    const am = num(abd[i]?.minutes);
-    const al = num(abd[i]?.minutesAlone);
-    const mp = num(mpbd[i]);
-    const intr = num(ibd[i]);
-    if (p === 0 && am === 0 && intr === 0 && mp === 0) continue;
-    let row = monthMap.get(m);
-    if (!row) {
-      row = { prompts: 0, activeDays: 0, agentMin: 0, aloneMin: 0, maxParallel: 0, intr: 0 };
-      monthMap.set(m, row);
-    }
-    row.prompts += p;
-    if (p > 0 || am > 0) row.activeDays++;
-    row.agentMin += am;
-    row.aloneMin += al;
-    if (mp > row.maxParallel) row.maxParallel = mp;
-    row.intr += intr;
-  }
-  const firstRecordedMonth = recap.coverage?.partial ? recap.coverage.agentWorkFrom?.slice(0, 7) : null;
-  const monthly = [...monthMap.entries()]
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([month, v]) => ({
-      month,
-      prompts: v.prompts,
-      activeDays: v.activeDays,
-      agentHours: firstRecordedMonth && month < firstRecordedMonth ? null : r1(v.agentMin / 60),
-      aloneHours: firstRecordedMonth && month < firstRecordedMonth ? null : r1(v.aloneMin / 60),
-      maxParallel: firstRecordedMonth && month < firstRecordedMonth ? null : v.maxParallel,
-      interruptions: firstRecordedMonth && month < firstRecordedMonth ? null : v.intr,
-    }));
-
-  const pGrid = recap.rhythm?.promptsByWeekdayHour ?? [];
-  let weekdayP = 0;
-  let weekendP = 0;
-  for (let wd = 0; wd < pGrid.length; wd++) {
-    const s = (pGrid[wd] ?? []).reduce((a, b) => a + num(b), 0);
-    if (wd < 5) weekdayP += s;
-    else weekendP += s;
-  }
-  const totalGridP = weekdayP + weekendP;
-
-  const minWorked = num(recap.agentWork?.minutes);
-  const minAlone = Math.min(minWorked, num(recap.agentWork?.minutesAlone));
-  const minOvernight = num(recap.agentWork?.minutesAloneOvernight);
-
-  const lr = recap.agentWork?.longestRun;
   const projects = tier === 1 ? scopedProjects(recap, agent) : null;
-  const longestProject = projects?.[(recap.projects ?? []).findIndex(({ label }) => label === lr?.projectLabel)]?.label;
-  const lrKinds = Array.isArray(lr?.toolKinds) ? lr.toolKinds : [];
-  const kindCounts = new Map();
-  for (const k of lrKinds) kindCounts.set(k, (kindCounts.get(k) ?? 0) + 1);
-  const topToolKinds = [...kindCounts.entries()]
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 3)
-    .map(([kind, cnt]) => ({ kind, pct: Math.round((cnt / Math.max(1, lrKinds.length)) * 100) }));
-
-  const lrObj =
-    minWorked > 0 && num(lr?.minutes) > 0
-      ? {
-          minutes: num(lr.minutes),
-          toolCalls: num(lr.toolCalls),
-          source: lr.source,
-          date: lr.startedAt.slice(0, 10),
-          startHour: Number(lr.startedAt.slice(11, 13)) || 0,
-          topToolKinds,
-          ...(longestProject ? { projectLabel: longestProject } : {}),
-        }
-      : null;
-
-  const claudeSrc = (recap.sources ?? []).find((s) => s.id === "claude-code");
-  const models = recap.models ?? [];
-  const source = AGENT_SOURCE[agent];
-  const ownModels = models.filter((model) => source && Array.isArray(model.sources) && model.sources.includes(source));
-  const modelTokens = (m) => num(m.tokens?.input) + num(m.tokens?.output) + num(m.tokens?.cacheRead) + num(m.tokens?.cacheWrite);
-  const totalModelTokens = models.reduce((acc, model) => acc + modelTokens(model), 0);
-
-  const v = recap.voices ?? { person: 0, agent: 0, uncertain: 0, appRecordShare: 0 };
-  const vAll = num(v.person) + num(v.agent) + num(v.uncertain);
-
-  const peakSessions = recap.fleet?.peakDay?.sessions ?? [];
-  const peakDayAgentStarted = peakSessions.filter((s) => s.startedBy === "agent").length;
-  const peakDaySubagents = peakSessions.filter((s) => s.kind === "subagent").length;
-  const sessionsTotal = num(recap.totals?.sessions);
-  const agentStartedTotal = num(recap.totals?.agentStartedSessions);
-
+  const given = new Set(list(projects).filter((p) => p.firstActivity).map((p) => p.label));
+  const withheld = projectNames(recap).filter((name) => !given.has(name));
+  const spotOwn = Boolean(source) && syn.spotlight.run?.route === source;
+  // The one run or day a scene shows, by the items its facts sit under (check.itemOf): the run Scene 3 shows, under
+  // each id that names it, and the busiest day the fleet shows.
+  const aw = recap.agentWork ?? {};
+  const runs = { longestRun: aw.longestRun, "standout.overnight": aw.standoutRuns?.overnight, "standout.unattended": aw.standoutRuns?.unattended };
+  const spot = syn.spotlight.run?.startedAt;
+  const subjects = {
+    out: { items: Object.entries(runs).filter(([, run]) => spot && run?.startedAt === spot).map(([id]) => id), owned: spotOwn },
+    fleet: { items: ["peakDay"], owned: true },
+  };
+  /** A rules' line goes to the agent only when everything in it may: no other route's run, no name it was not given. */
+  const mine = (scene, note) => {
+    if (!note || (scene === "out" && !spotOwn)) return null;
+    const text = withheld.some((name) => check.mentions(note.text, name)) ? note.safe ?? null : note.text;
+    return text && !withheld.some((name) => check.mentions(text, name)) ? text : null;
+  };
+  const models = list(recap.models);
+  const ownModels = models.filter((m) => AGENT_SOURCE[agent] && list(m.sources).includes(AGENT_SOURCE[agent]));
   const pack = {
-    schema: 1,
     tier,
-    period: {
-      from: recap.period.from,
-      to: recap.period.to,
-      firstActivity: recap.period.firstActivity,
-      lastActivity: recap.period.lastActivity,
-      activeDays: num(recap.totals?.activeDays),
-    },
+    period: { from: recap.period?.from, to: recap.period?.to },
     coverage: {
       partial: Boolean(recap.coverage?.partial),
-      promptsFrom: recap.coverage?.promptsFrom ?? recap.period.firstActivity,
-      agentWorkFrom: recap.coverage?.agentWorkFrom ?? recap.period.firstActivity,
-      promptsWithoutSession: num(recap.coverage?.promptsWithoutSession),
-      claudeRetentionDays: claudeSrc?.retentionDays ?? null,
-      ...(firstRecordedMonth ? { note: "Earlier transcripts were absent. Null means unrecorded, not zero." } : {}),
+      promptsFrom: recap.coverage?.promptsFrom ?? recap.period?.firstActivity,
+      agentWorkFrom: recap.coverage?.agentWorkFrom ?? recap.period?.firstActivity,
+      ...(recap.coverage?.partial ? { note: "Agent work is on record only from agentWorkFrom. Prompts cover the whole period." } : {}),
     },
-    sources: (recap.sources ?? []).map((s) => ({
-      id: s.id,
-      homes: num(s.homes),
-      sessions: num(s.sessions),
-      promptsFrom: s.promptsFrom,
-      sessionsFrom: s.sessionsFrom ?? null,
-      lastActivity: s.lastActivity,
-    })),
-    totals: {
-      prompts: num(recap.totals?.prompts),
-      sessions: sessionsTotal,
-      subagentSessions: num(recap.totals?.subagentSessions),
-      agentStartedSessions: agentStartedTotal,
-      toolCalls: num(recap.totals?.toolCalls),
-      projects: num(recap.totals?.projects),
-      tokensMillions: {
-        input: r1(num(recap.totals?.tokens?.input) / 1e6),
-        output: r1(num(recap.totals?.tokens?.output) / 1e6),
-        cacheRead: r1(num(recap.totals?.tokens?.cacheRead) / 1e6),
-        reasoning: r1(num(recap.totals?.tokens?.reasoning) / 1e6),
-      },
-    },
-    agentWork: {
-      presenceWindowMinutes: num(recap.agentWork?.presenceWindowMinutes) || 5,
-      hoursWorked: Math.round(minWorked / 60),
-      minutesWorked: minWorked,
-      hoursAlone: Math.round(minAlone / 60),
-      minutesAlone: minAlone,
-      aloneSharePct: pct(minAlone, minWorked),
-      hoursAloneOvernight: Math.round(minOvernight / 60),
-      minutesAloneOvernight: minOvernight,
-      overnightShareOfAlonePct: pct(minOvernight, minAlone),
-      hoursSummed: Math.round(num(recap.agentWork?.minutesSummed) / 60),
-      medianRunMinutes: r1(num(recap.agentWork?.medianRunMinutes)),
-      longestRun: lrObj,
-    },
-    rhythm: {
-      firstPromptDate: (recap.rhythm?.firstPrompt?.at ?? recap.period.firstActivity).slice(0, 10),
-      busiestDay: {
-        date: recap.rhythm?.busiestDay?.date ?? recap.period.firstActivity,
-        prompts: num(recap.rhythm?.busiestDay?.prompts),
-      },
-      busiestPromptHour: argmax(hourSums(recap.rhythm?.promptsByWeekdayHour)),
-      busiestAloneHour: argmax(hourSums(recap.agentWork?.aloneByWeekdayHour)),
-      weekdayPromptSharePct: pct(weekdayP, totalGridP),
-      weekendPromptSharePct: pct(weekendP, totalGridP),
-      latestNight: recap.rhythm?.latestNight?.at
-        ? {
-            date: recap.rhythm.latestNight.at.slice(0, 10),
-            time: recap.rhythm.latestNight.at.slice(11, 16),
-          }
-        : null,
-      monthly,
-    },
-    trust: {
-      interruptions: num(recap.trust?.interruptions?.count),
-      interruptionRatePct: r1(num(recap.trust?.interruptions?.rate) * 100),
-    },
-    fleet: {
-      peakParallel: num(recap.fleet?.peakParallel?.sessions),
-      peakParallelDate: minWorked > 0 ? recap.fleet?.peakParallel?.at?.slice(0, 10) ?? null : null,
-      peakParallelHour: minWorked > 0 && recap.fleet?.peakParallel?.at ? Number(recap.fleet.peakParallel.at.slice(11, 13)) : null,
-      medianActiveDayMaxParallel: r1(median(mpbd)),
-      peakDaySessions: peakSessions.length,
-      peakDayAgentStarted,
-      peakDaySubagents,
-      deepestDelegation: num(recap.fleet?.deepestDelegation),
-      wholeSessionsAgentStartedPct: sessionsTotal > 0 ? Math.round((agentStartedTotal / sessionsTotal) * 100) : 0,
-    },
-    voices: {
-      agentShareLowPct: vAll > 0 ? Math.round((num(v.agent) / vAll) * 100) : 0,
-      agentShareHighPct: vAll > 0 ? Math.round(((num(v.agent) + num(v.uncertain)) / vAll) * 100) : 0,
-      personMessages: num(v.person),
-      agentMessages: num(v.agent),
-      uncertainMessages: num(v.uncertain),
-      appRecordSharePct: Math.round(num(v.appRecordShare) * 100),
-    },
-    models: ownModels.slice(0, 8).map((m) => ({
-      id: m.id,
-      family: m.family,
-      sessions: num(m.sessions),
-      firstUsed: m.firstUsed,
-      lastUsed: m.lastUsed,
-      tokenSharePct: pct(modelTokens(m), totalModelTokens),
-    })),
-    otherModels: models.length - ownModels.length,
-    shipping: shipping(recap.shipping),
-    archetype: {
-      id: recap.archetype?.id ?? "open-sky",
-      name: archInfo.name,
-      templateTagline: archInfo.tagline,
-      runnerUp: runner
-        ? {
-            id: runner.id,
-            name: ARCHETYPES[runner.id]?.name ?? runner.id,
-            score: r1(runner.score * 100) / 100,
-          }
-        : null,
-    },
+    archetype: { id: recap.archetype?.id ?? "open-sky", name: archInfo.name, tagline: archInfo.tagline },
+    thread: { id: syn.threadId, means: syn.portrait[0] },
+    you: AGENT_NAME[agent] ?? null,
+    scenes: Object.fromEntries(synthesis.NOTE_SCENES.map((scene) => [scene, {
+      shows: SCENES[scene],
+      states: [...new Set(facts.filter((f) => SCENE_STATES[scene].some((id) => f.id === id || f.id.startsWith(`${id}.`))).map((f) => f.text))],
+      ...(subjects[scene] && { subject: { facts: subjects[scene].items, yours: subjects[scene].owned } }),
+      rulesNote: mine(scene, syn.notes[scene]),
+    }])),
+    rulesPortrait: syn.portrait.filter((s) => !withheld.some((name) => check.mentions(s, name))).join(" "),
+    facts: Object.fromEntries(facts.map((f) => [f.id, f.text])),
+    // What each share is a share of: a line gives it only with these words in its sentence.
+    shareOf: Object.fromEntries([...facts, ...(dossier ? dossierFacts(dossier) : [])].filter((f) => f.kind === "pct").map((f) => [f.id, check.denominatorOf(f.id)?.say ?? null])),
+    models: ownModels.slice(0, 8).map((m) => ({ id: m.id, family: m.family, sessions: num(m.sessions), firstUsed: m.firstUsed, lastUsed: m.lastUsed })),
   };
-
   if (projects) pack.projects = projects.slice(0, 8);
-  pack.facts = factValues(pack);
+  const moments = momentsOf(dossier, given);
+  if (moments) pack.moments = moments;
+  // Not sent: what the check holds the agent's lines to.
+  Object.defineProperties(pack, {
+    factList: { value: moments ? [...facts, ...dossierFacts(moments, dossier.route)] : facts },
+    threadId: { value: syn.threadId },
+    withheldNames: { value: withheld },
+    givenNames: { value: [...given] },
+    subjects: { value: subjects },
+  });
   return pack;
 }
 
+/** Each project as this agent may see it: its own by name, with its stack, tools and shipping; any other as "project N". */
 function scopedProjects(recap, agent) {
   const source = AGENT_SOURCE[agent];
-  const projects = recap.projects ?? [];
-  const reserved = new Set([...projects.map(({ label }) => label), recap.agentWork?.longestRun?.projectLabel]
-    .filter(Boolean).map((label) => label.toLowerCase()));
+  const projects = list(recap.projects);
+  const reserved = new Set(projects.map(({ label }) => String(label).toLowerCase()));
   return projects.map((project, index) => {
     const minutes = num(project.minutes);
     const alone = Math.min(minutes, num(project.minutesAlone));
-    const counts = {
-      sessions: num(project.sessions),
-      prompts: num(project.prompts),
-      hoursWorked: r1(minutes / 60),
-      hoursAlone: r1(alone / 60),
-      aloneSharePct: pct(alone, minutes),
-    };
-    if (!source || !Array.isArray(project.sources) || !project.sources.includes(source)) {
+    const counts = { facts: `project${index + 1}`, sessions: num(project.sessions), prompts: num(project.prompts), hoursWorked: Math.round(minutes / 6) / 10, aloneSharePct: pct(alone, minutes) };
+    if (!source || !list(project.sources).includes(source)) {
       let n = index + 1;
       while (reserved.has(`project ${n}`)) n++;
-      const label = `project ${n}`;
-      reserved.add(label);
-      return { label, ...counts };
+      reserved.add(`project ${n}`);
+      return { label: `project ${n}`, ...counts };
     }
-    const tools = (project.toolMix ?? []).filter(({ kind }) => TOOL_KINDS.has(kind));
+    const tools = list(project.toolMix).filter(({ kind }) => TOOL_KINDS.has(kind));
     const allCalls = tools.reduce((total, { calls }) => total + num(calls), 0);
+    const ship = project.shipping ?? {};
     return {
       label: project.label,
       ...counts,
       firstActivity: project.firstActivity,
       lastActivity: project.lastActivity,
-      ...(project.stack ? { stack: project.stack.filter((tag) => /^[a-z]+$/.test(tag)).slice(0, 6) } : {}),
+      stack: list(project.stack).filter((tag) => /^[a-z]+$/.test(tag)).slice(0, 6),
       ...(tools.length ? { toolMixPct: Object.fromEntries(tools.map(({ kind, calls }) => [kind, pct(num(calls), allCalls)])) } : {}),
-      ...(project.shipping ? { shipping: shipping(project.shipping) } : {}),
+      shipping: { commitsByAgents: num(ship.commitsByAgents), pullRequestsOpened: num(ship.pullRequestsOpened), testRuns: num(ship.testRuns), filesEdited: num(ship.filesEdited) },
     };
   });
-}
-
-function shipping(counts) {
-  counts ??= {};
-  return {
-    commitsByAgents: num(counts.commitsByAgents),
-    pullRequestsOpened: num(counts.pullRequestsOpened),
-    testRuns: num(counts.testRuns),
-    filesEdited: num(counts.filesEdited),
-  };
 }

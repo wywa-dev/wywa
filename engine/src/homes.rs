@@ -39,6 +39,10 @@ fn claude_retention(home: &Path) -> u64 {
 pub struct Homes {
     pub homes: Vec<Home>,
     pub t3: Option<PathBuf>,
+    pub opencode: Option<PathBuf>,
+    pub antigravity: Vec<PathBuf>,
+    pub cursor: Option<PathBuf>,
+    pub gemini_cli: Vec<PathBuf>,
 }
 
 impl Homes {
@@ -154,6 +158,8 @@ pub struct Search<'a> {
     pub codex_dirs: &'a [PathBuf],
     pub t3_db: Option<&'a Path>,
     pub t3_home: Option<PathBuf>,
+    pub xdg_data_home: Option<PathBuf>,
+    pub appdata: Option<PathBuf>,
     pub only_dirs: bool,
 }
 
@@ -197,6 +203,17 @@ pub fn find(a: &Search) -> Homes {
         }
         None => None,
     };
+    out.opencode = if !a.only_dirs {
+        crate::opencode::discover(a.home, a.xdg_data_home.as_deref())
+    } else {
+        None
+    };
+    if !a.only_dirs {
+        let t3_userdata = out.t3.as_deref().and_then(Path::parent);
+        out.antigravity = crate::antigravity::discover(a.home, t3_userdata);
+        out.cursor = crate::cursor::discover(a.home, a.appdata.as_deref());
+        out.gemini_cli = crate::gemini_cli::discover(a.home);
+    }
     out
 }
 
@@ -226,6 +243,8 @@ mod tests {
                 codex_dirs: &[],
                 t3_db: None,
                 t3_home: None,
+                xdg_data_home: None,
+                appdata: None,
                 only_dirs: only,
             })
         };
@@ -253,7 +272,7 @@ mod tests {
         }
         fs::create_dir_all(root.join("empty")).unwrap();
         let ask = |t3_home: Option<PathBuf>, only_dirs: bool| {
-            find(&Search { home: &home, claude_config_dir: None, codex_home: None, pi_dirs: &[], pi_agent_dir: None, pi_session_dir: None, pi_session_env: None, claude_dirs: &[], codex_dirs: &[], t3_db: None, t3_home, only_dirs }).t3
+            find(&Search { home: &home, claude_config_dir: None, codex_home: None, pi_dirs: &[], pi_agent_dir: None, pi_session_dir: None, pi_session_env: None, claude_dirs: &[], codex_dirs: &[], t3_db: None, t3_home, xdg_data_home: None, appdata: None, only_dirs }).t3
         };
         assert_eq!(ask(Some(root.join("t3 elsewhere")), false), Some(db(&root.join("t3 elsewhere"))));
         assert_eq!(ask(Some(" ~/t3-tilde ".into()), false), Some(db(&home.join("t3-tilde"))), "trimmed, ~ is the home, as T3 Code reads it");

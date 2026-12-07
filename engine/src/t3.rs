@@ -38,6 +38,8 @@ pub struct T3Msg {
 
 pub struct T3Session {
     pub started_by: Who,
+    /// True when T3 Code's subagents projection marks this session as a provider-native subagent.
+    pub subagent: bool,
     /// The session whose agent started this one, by the thread's lineage
     /// or the sender of its first message.
     pub parent: Option<String>,
@@ -52,6 +54,9 @@ pub struct AppRecord {
     /// `agent-<id>` for a Claude Code subagent file, or Pi's session-file key.
     pub sessions: HashMap<String, T3Session>,
     pi_files: HashMap<String, PathBuf>,
+    /// Authoritative mapping from normalized worktree path to its owning project
+    /// workspace root, read from T3's project and thread tables.
+    pub worktree_roots: HashMap<String, String>,
     /// User-role messages that could not be placed in a session.
     pub unplaced: Vec<T3Msg>,
     pub threads: u64,
@@ -70,10 +75,16 @@ impl AppRecord {
             let Some(mut session) = self.sessions.remove(alias) else { continue };
             if let Some(s) = self.sessions.get_mut(primary) {
                 if s.started_by == Who::System {
+                    let sub = s.subagent;
                     *s = session;
+                    s.subagent |= sub;
                     continue;
                 }
-                if session.started_by == Who::System { continue }
+                if session.started_by == Who::System {
+                    s.subagent |= session.subagent;
+                    continue;
+                }
+                s.subagent |= session.subagent;
                 s.messages.append(&mut session.messages);
                 s.messages.sort_by_key(|m| m.ts);
                 s.stops.append(&mut session.stops);
@@ -89,7 +100,7 @@ impl AppRecord {
     }
 }
 
-const USER_STOP_REASON: &str = "Stopped by user";
+const USER_STOP_REASONS: [&str; 2] = ["Stopped by user", "Interrupt requested"];
 
 fn pi_session_path(native_id: &str) -> bool {
     let drive = matches!(native_id.as_bytes(), [letter, b':', b'/' | b'\\', ..] if letter.is_ascii_alphabetic());
@@ -97,7 +108,11 @@ fn pi_session_path(native_id: &str) -> bool {
 }
 
 fn is_source(driver: &str) -> bool {
-    matches!(driver, "claudeAgent" | "claude-code" | "claude" | "codex")
+    matches!(driver, "claudeAgent" | "claude-code" | "claude" | "codex" | "opencode" | "antigravity")
+}
+
+fn is_supported_driver(driver: &str) -> bool {
+    is_source(driver) || driver == "pi"
 }
 
 fn is_uuid(s: &str) -> bool {
@@ -115,6 +130,8 @@ struct Thread {
     lineage_parent: Option<String>,
     /// Provider sessions in this thread, oldest first: (created, session id).
     sessions: Vec<(Ms, String)>,
+    has_unsupported: bool,
+    has_supported: bool,
 }
 
 /// Reads a JSON column through SQLite's incremental blob I/O, from its
@@ -222,10 +239,19 @@ pub fn read_from(c: &Connection, from: Ms, to: Ms) -> rusqlite::Result<AppRecord
             if imported == Some(true) {
                 started_by = Who::System;
             }
-            rec.first_thread = Some(rec.first_thread.map_or(created, |f: Ms| f.min(created)));
+            if started_by != Who::System {
+                rec.first_thread = Some(rec.first_thread.map_or(created, |f: Ms| f.min(created)));
+            }
             threads.insert(
                 id,
-                Thread { created, started_by, lineage_parent: parent.filter(|_| rel.as_deref() == Some("subagent")), sessions: Vec::new() },
+                Thread {
+                    created,
+                    started_by,
+                    lineage_parent: parent.filter(|_| rel.as_deref() == Some("subagent")),
+                    sessions: Vec::new(),
+                    has_unsupported: false,
+                    has_supported: false,
+                },
             );
         }
     }
@@ -233,6 +259,7 @@ pub fn read_from(c: &Connection, from: Ms, to: Ms) -> rusqlite::Result<AppRecord
     lap(&mut rec, "threads");
 
     let mut by_provider_thread: HashMap<String, String> = HashMap::new();
+    let mut unsupported_ptids: std::collections::HashSet<String> = std::collections::HashSet::new();
     {
         let mut q = c.prepare(
             "select provider_thread_id, thread_id, coalesce(driver, provider),
@@ -247,6 +274,17 @@ pub fn read_from(c: &Connection, from: Ms, to: Ms) -> rusqlite::Result<AppRecord
             let driver: Option<String> = r.get(2)?;
             let nid: Option<String> = r.get(3)?;
             let created: Option<String> = r.get(4)?;
+            let supported = driver.as_deref().is_some_and(is_supported_driver);
+            if !supported {
+                unsupported_ptids.insert(ptid);
+                if let Some(t) = threads.get_mut(&tid) {
+                    t.has_unsupported = true;
+                }
+                continue;
+            }
+            if let Some(t) = threads.get_mut(&tid) {
+                t.has_supported = true;
+            }
             let Some(nid) = nid else { continue };
             let path = Path::new(&nid);
             let sid = match driver.as_deref() {
@@ -257,13 +295,14 @@ pub fn read_from(c: &Connection, from: Ms, to: Ms) -> rusqlite::Result<AppRecord
                     rec.pi_files.insert(record.clone(), path.to_owned());
                     record
                 }
+                Some("opencode") if nid.starts_with("ses_") && nid.len() > 4 => nid.to_owned(),
                 Some(driver) if is_source(driver) && is_uuid(&nid) => nid.to_ascii_lowercase(),
                 _ => continue,
             };
             let Some(t) = threads.get_mut(&tid) else { continue };
             t.sessions.push((created.and_then(|s| parse_ts(s.as_bytes())).unwrap_or(t.created), sid.clone()));
             by_provider_thread.insert(ptid, sid.clone());
-            rec.sessions.insert(sid, T3Session { started_by: t.started_by, parent: None, messages: Vec::new(), stops: Vec::new() });
+            rec.sessions.insert(sid, T3Session { started_by: t.started_by, subagent: false, parent: None, messages: Vec::new(), stops: Vec::new() });
         }
     }
     for t in threads.values_mut() {
@@ -273,12 +312,36 @@ pub fn read_from(c: &Connection, from: Ms, to: Ms) -> rusqlite::Result<AppRecord
 
     {
         let mut q = c.prepare(
-            "select rowid, child_thread_id from orchestration_v2_projection_subagents
-             where origin = 'provider_native' and child_thread_id is not null and provider_thread_id is null and driver = 'claudeAgent'",
+            "select rowid, thread_id, child_thread_id, provider_thread_id, origin, driver
+             from orchestration_v2_projection_subagents",
         )?;
-        let rows: Vec<(i64, String)> = q.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+        let rows: Vec<(i64, String, Option<String>, Option<String>, String, Option<String>)> = q
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?
+            .collect::<rusqlite::Result<_>>()?;
         let mut payload = Payload::new(c, "orchestration_v2_projection_subagents");
-        for (rowid, child) in rows {
+        for (rowid, parent_tid, child, ptid, origin, driver) in rows {
+            if let Some(child_tid) = child.as_deref() {
+                if let Some(t) = threads.get_mut(child_tid) {
+                    if t.lineage_parent.is_none() && parent_tid != child_tid {
+                        t.lineage_parent = Some(parent_tid.clone());
+                    }
+                }
+            }
+            if origin != "provider_native" {
+                continue;
+            }
+            if let Some(ptid) = ptid.as_deref() {
+                if let Some(sid) = by_provider_thread.get(ptid) {
+                    if let Some(s) = rec.sessions.get_mut(sid) {
+                        s.subagent = true;
+                    }
+                }
+                continue;
+            }
+            if driver.as_deref() != Some("claudeAgent") {
+                continue;
+            }
+            let Some(child) = child else { continue };
             let nid = json_str(payload.read(rowid, HEAD_BYTES)?, Some("nativeTaskRef"), "nativeId").map(str::to_owned);
             let (Some(t), Some(nid)) = (threads.get_mut(&child), nid) else { continue };
             if !is_claude_agent_id(&nid) {
@@ -286,7 +349,7 @@ pub fn read_from(c: &Connection, from: Ms, to: Ms) -> rusqlite::Result<AppRecord
             }
             let sid = format!("agent-{nid}");
             t.sessions.push((t.created, sid.clone()));
-            rec.sessions.insert(sid, T3Session { started_by: t.started_by, parent: None, messages: Vec::new(), stops: Vec::new() });
+            rec.sessions.insert(sid, T3Session { started_by: t.started_by, subagent: true, parent: None, messages: Vec::new(), stops: Vec::new() });
         }
     }
     lap(&mut rec, "subagents");
@@ -317,6 +380,13 @@ pub fn read_from(c: &Connection, from: Ms, to: Ms) -> rusqlite::Result<AppRecord
             if ts < from || ts > to {
                 continue;
             }
+            if threads.get(&tid).is_some_and(|t| t.started_by == Who::System) {
+                continue;
+            }
+            let run_ptid = run.as_deref().and_then(|r| runs.get(r));
+            if run_ptid.is_some_and(|p| unsupported_ptids.contains(p)) {
+                continue;
+            }
             let head = payload.read(rowid, HEAD_BYTES)?;
             let mut created_by = json_str(head, None, "createdBy").map(str::to_owned);
             let full = |payload: &mut Payload| -> rusqlite::Result<Option<MessagePayload>> { Ok(serde_json::from_slice(payload.read(rowid, usize::MAX)?).ok()) };
@@ -329,7 +399,7 @@ pub fn read_from(c: &Connection, from: Ms, to: Ms) -> rusqlite::Result<AppRecord
                     .and_then(|p| p.text)
                     .is_some_and(|t| rules::word_count(&t) <= crate::ruleset::get().common.long_brief_words && rules::is_correction(&t));
             let msg = T3Msg { rowid, ts, who: w, correction };
-            match run.and_then(|r| runs.get(&r)).and_then(|p| by_provider_thread.get(p)) {
+            match run_ptid.and_then(|p| by_provider_thread.get(p)) {
                 Some(sid) => rec.sessions.get_mut(sid).unwrap().messages.push(msg),
                 None => runless.push((mid, tid, msg)),
             }
@@ -361,13 +431,21 @@ pub fn read_from(c: &Connection, from: Ms, to: Ms) -> rusqlite::Result<AppRecord
         )?;
         for (mid, tid, msg) in runless {
             let ptid: Option<String> = q.query_row([&tid, &mid], |r| r.get(0)).optional()?.flatten();
+            if ptid.as_deref().is_some_and(|p| unsupported_ptids.contains(p)) {
+                continue;
+            }
+            let t = threads.get(&tid);
+            if t.is_some_and(|t| t.has_unsupported && !t.has_supported) {
+                continue;
+            }
             let sid = ptid.and_then(|p| by_provider_thread.get(&p).cloned()).or_else(|| {
-                let t = threads.get(&tid)?;
-                (t.sessions.len() == 1).then(|| t.sessions[0].1.clone())
+                let t = t?;
+                (t.sessions.len() == 1 && !t.has_unsupported).then(|| t.sessions[0].1.clone())
             });
             match sid.and_then(|s| rec.sessions.get_mut(&s)) {
                 Some(s) => s.messages.push(msg),
-                None => rec.unplaced.push(msg),
+                None if t.is_some_and(|t| t.has_supported) => rec.unplaced.push(msg),
+                None => {}
             }
         }
     }
@@ -376,22 +454,30 @@ pub fn read_from(c: &Connection, from: Ms, to: Ms) -> rusqlite::Result<AppRecord
     {
         let mut q = c.prepare(
             "select thread_id, run_id, coalesce(json_extract(payload_json,'$.startedAt'), updated_at),
-               json_extract(payload_json,'$.message') = ?1
+               json_extract(payload_json,'$.message') in (?1, ?2), provider_thread_id
              from orchestration_v2_projection_turn_items where type = 'run_interrupt_request'",
         )?;
-        let mut rows = q.query([USER_STOP_REASON])?;
+        let mut rows = q.query(USER_STOP_REASONS)?;
         while let Some(r) = rows.next()? {
             let tid: String = r.get(0)?;
             let run: Option<String> = r.get(1)?;
             let at: Option<String> = r.get(2)?;
             let by_person: Option<bool> = r.get(3)?;
+            let item_ptid: Option<String> = r.get(4)?;
             let Some(ts) = at.and_then(|s| parse_ts(s.as_bytes())) else { continue };
             if by_person != Some(true) || ts < from || ts > to {
                 continue;
             }
-            let sid = run.and_then(|r| runs.get(&r)).and_then(|p| by_provider_thread.get(p).cloned()).or_else(|| {
+            if threads.get(&tid).is_some_and(|t| t.started_by == Who::System) {
+                continue;
+            }
+            let ptid = run.as_deref().and_then(|r| runs.get(r)).or(item_ptid.as_ref());
+            if ptid.is_some_and(|p| unsupported_ptids.contains(p)) {
+                continue;
+            }
+            let sid = ptid.and_then(|p| by_provider_thread.get(p).cloned()).or_else(|| {
                 let t = threads.get(&tid)?;
-                (t.sessions.len() == 1).then(|| t.sessions[0].1.clone())
+                (t.sessions.len() == 1 && !t.has_unsupported).then(|| t.sessions[0].1.clone())
             });
             if let Some(s) = sid.and_then(|s| rec.sessions.get_mut(&s)) {
                 s.stops.push(ts);
@@ -400,8 +486,100 @@ pub fn read_from(c: &Connection, from: Ms, to: Ms) -> rusqlite::Result<AppRecord
     }
     lap(&mut rec, "stops");
 
+    {
+        let mut seen: HashMap<String, Option<(String, String)>> = HashMap::new();
+        let mut add = |wt: Option<String>, root: Option<String>| {
+            let (Some(wt), Some(root)) = (wt, root) else { return };
+            let wt_key = crate::project::folder_key(&wt);
+            let root_trimmed = root.trim_end_matches(['/', '\\']);
+            let root_key = crate::project::folder_key(root_trimmed);
+            if wt_key.is_empty() || root_key.is_empty() || wt_key == root_key {
+                return;
+            }
+            let rk = root_key.into_owned();
+            let rt = root_trimmed.to_owned();
+            seen.entry(wt_key.into_owned())
+                .and_modify(|slot| {
+                    if slot.as_ref().is_some_and(|(prev_key, _)| *prev_key != rk) {
+                        *slot = None;
+                    }
+                })
+                .or_insert(Some((rk, rt)));
+        };
+        if let Ok(mut q) = c
+            .prepare(
+                "select json_extract(t.payload_json, '$.worktreePath'), p.workspace_root
+                 from orchestration_v2_projection_threads t
+                 join projection_projects p on p.project_id = t.project_id
+                 where t.deleted_at is null
+                   and json_extract(t.payload_json, '$.worktreePath') is not null
+                   and p.workspace_root is not null",
+            )
+            .or_else(|_| {
+                c.prepare(
+                    "select json_extract(t.payload_json, '$.worktreePath'), p.workspace_root
+                     from orchestration_v2_projection_threads t
+                     join projection_projects p on p.project_id = t.project_id
+                     where json_extract(t.payload_json, '$.worktreePath') is not null
+                       and p.workspace_root is not null",
+                )
+            })
+        {
+            if let Ok(mut rows) = q.query([]) {
+                while let Ok(Some(r)) = rows.next() {
+                    add(r.get(0).ok(), r.get(1).ok());
+                }
+            }
+        }
+        if let Ok(mut q) = c
+            .prepare(
+                "select t.worktree_path, p.workspace_root
+                 from projection_threads t
+                 join projection_projects p on p.project_id = t.project_id
+                 where t.deleted_at is null
+                   and t.worktree_path is not null
+                   and p.workspace_root is not null",
+            )
+            .or_else(|_| {
+                c.prepare(
+                    "select t.worktree_path, p.workspace_root
+                     from projection_threads t
+                     join projection_projects p on p.project_id = t.project_id
+                     where t.worktree_path is not null
+                       and p.workspace_root is not null",
+                )
+            })
+        {
+            if let Ok(mut rows) = q.query([]) {
+                while let Ok(Some(r)) = rows.next() {
+                    add(r.get(0).ok(), r.get(1).ok());
+                }
+            }
+        }
+        if let Ok(mut q) = c.prepare(
+            "select root, real_root, project_root
+             from task_folders
+             where project_root is not null and coalesce(project_is_worktree, 0) = 1",
+        ) {
+            if let Ok(mut rows) = q.query([]) {
+                while let Ok(Some(r)) = rows.next() {
+                    let project_root: Option<String> = r.get(2).ok();
+                    add(r.get(0).ok(), project_root.clone());
+                    add(r.get(1).ok(), project_root);
+                }
+            }
+        }
+        for (wt_key, slot) in seen {
+            if let Some((_, root)) = slot {
+                rec.worktree_roots.insert(wt_key, root);
+            }
+        }
+    }
+    lap(&mut rec, "worktrees");
+
     for (tid, t) in &threads {
-        if t.started_by != Who::Agent {
+        let has_sub = t.sessions.iter().any(|(_, sid)| rec.sessions.get(sid).is_some_and(|s| s.subagent));
+        if t.started_by != Who::Agent && !has_sub {
             continue;
         }
         let parent_thread = t.lineage_parent.clone().or_else(|| first_sender.get(tid).cloned());
@@ -410,7 +588,9 @@ pub fn read_from(c: &Connection, from: Ms, to: Ms) -> rusqlite::Result<AppRecord
         for (_, sid) in &t.sessions {
             if *sid != parent {
                 if let Some(s) = rec.sessions.get_mut(sid) {
-                    s.parent = Some(parent.clone());
+                    if t.started_by == Who::Agent || s.subagent {
+                        s.parent = Some(parent.clone());
+                    }
                 }
             }
         }
@@ -457,5 +637,93 @@ mod tests {
         assert_eq!(who("cccccccc-0000-4000-8000-00000000000c"), [(p, false)]);
         assert_eq!(s("33333333-3333-4333-8333-333333333333").started_by, Who::System);
         assert_eq!(rec.unplaced.len(), 1);
+    }
+
+    #[test]
+    fn skips_imported_and_unsupported_unplaced_and_counts_legacy_stops() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(include_str!("../fixtures/t3.sql")).unwrap();
+        c.execute_batch(
+            "insert into orchestration_v2_projection_threads values
+               ('t-v1', '2026-02-01T08:00:00Z', null, '{\"createdBy\":\"user\",\"historyOrigin\":\"v1_import\"}'),
+               ('t-other', '2026-03-06T08:00:00Z', null, '{\"createdBy\":\"user\"}');
+             insert into orchestration_v2_projection_provider_threads values
+               ('p-other', 't-other', 'mystery', 'mystery', '{\"nativeThreadRef\":{\"nativeId\":\"dddddddd-0000-4000-8000-00000000000d\"}}'),
+               ('p-main-other', 't-main', 'mystery', 'mystery', '{\"nativeThreadRef\":{\"nativeId\":\"eeeeeeee-0000-4000-8000-00000000000e\"}}');
+             insert into orchestration_v2_projection_runs values
+               ('r-other', 't-other', 'mystery', 'p-other', '{}'),
+               ('r-main-other', 't-main', 'mystery', 'p-main-other', '{}');
+             insert into orchestration_v2_projection_messages values
+               ('m-v1', 't-v1', null, 'user', '2026-02-01T08:05:00Z', '{\"createdBy\":\"user\",\"text\":\"imported prompt\"}'),
+               ('m-other-run', 't-other', 'r-other', 'user', '2026-03-06T08:05:00Z', '{\"createdBy\":\"user\",\"text\":\"other driver\"}'),
+               ('m-other-runless', 't-other', null, 'user', '2026-03-06T08:06:00Z', '{\"createdBy\":\"user\",\"text\":\"other runless\"}'),
+               ('m-main-other', 't-main', 'r-main-other', 'user', '2026-03-02T10:30:00Z', '{\"createdBy\":\"user\",\"text\":\"other on mixed thread\"}');
+             insert into orchestration_v2_projection_turn_items values
+               ('i-legacy', 't-main', 'r-main', 'p-main', 'run_interrupt_request', '2026-03-02T10:06:00Z', '{\"message\":\"Interrupt requested\",\"startedAt\":\"2026-03-02T10:06:00Z\"}');",
+        )
+        .unwrap();
+        let from = parse_ts(b"2026-01-01T00:00:00Z").unwrap();
+        let to = parse_ts(b"2026-12-31T00:00:00Z").unwrap();
+        let rec = read_from(&c, from, to).unwrap();
+        let main = "11111111-1111-4111-8111-111111111111";
+        assert_eq!(rec.unplaced.len(), 1, "v1_import and unsupported driver prompts must not leak into unplaced");
+        assert_eq!(rec.sessions[main].messages.len(), 5, "unsupported run on mixed thread must not attach to Claude session");
+        assert_eq!(rec.sessions[main].stops.len(), 2, "both Stopped by user and legacy Interrupt requested count as user stops");
+    }
+
+    #[test]
+    fn loads_authoritative_worktree_roots_from_projection_tables() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(include_str!("../fixtures/t3.sql")).unwrap();
+        c.execute_batch(
+            "create table if not exists task_folders (root text, real_root text, project_root text, project_is_worktree integer);
+             insert into projection_projects values ('proj-1', '/Users/x/code/Atlas'), ('proj-2', '/Users/x/code/Other'), ('proj-code', '/Users/x/code');
+             insert into projection_threads values
+               ('th-1', 'proj-1', '/Users/x/.t3/worktrees/atlas/task-1', null),
+               ('th-del', 'proj-1', '/Users/x/.t3/worktrees/atlas/deleted', '2026-05-01T00:00:00Z'),
+               ('th-c1', 'proj-1', '/Users/x/.t3/worktrees/atlas/conflict', null),
+               ('th-c2', 'proj-2', '/Users/x/.t3/worktrees/atlas/conflict', null);
+             insert into task_folders values
+               ('/Users/x/.t3/worktrees/atlas/task-2', null, '/Users/x/code/Atlas', 1),
+               ('/Users/x/.t3/worktrees/code/multi-1', null, '/Users/x/code', 0);",
+        )
+        .unwrap();
+        let from = parse_ts(b"2026-01-01T00:00:00Z").unwrap();
+        let to = parse_ts(b"2026-12-31T00:00:00Z").unwrap();
+        let rec = read_from(&c, from, to).unwrap();
+        let k = |p: &str| crate::project::folder_key(p).into_owned();
+        assert_eq!(rec.worktree_roots.get(&k("/Users/x/.t3/worktrees/atlas/task-1")).map(String::as_str), Some("/Users/x/code/Atlas"));
+        assert_eq!(rec.worktree_roots.get(&k("/Users/x/.t3/worktrees/atlas/task-2")).map(String::as_str), Some("/Users/x/code/Atlas"));
+        assert_eq!(rec.worktree_roots.get(&k("/Users/x/.t3/worktrees/code/multi-1")), None, "project_is_worktree=0 must be ignored");
+        assert_eq!(rec.worktree_roots.get(&k("/Users/x/.t3/worktrees/atlas/deleted")), None, "deleted rows must be ignored");
+        assert_eq!(rec.worktree_roots.get(&k("/Users/x/.t3/worktrees/atlas/conflict")), None, "conflicting roots must be discarded");
+    }
+
+    #[test]
+    fn links_provider_native_subagent_lineage_and_runless_provider_thread_stops() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(include_str!("../fixtures/t3.sql")).unwrap();
+        c.execute_batch(
+            r#"insert into orchestration_v2_projection_threads values
+                 ('t-two', '2026-03-06T09:00:00Z', null, '{"createdBy":"user"}'),
+                 ('t-sub-cx', '2026-03-06T09:05:00Z', null, '{"createdBy":"agent"}');
+               insert into orchestration_v2_projection_provider_threads values
+                 ('p-two-a', 't-two', 'claudeAgent', 'claudeAgent', '{"nativeThreadRef":{"nativeId":"aaaaaaaa-0000-4000-8000-00000000000a"},"createdAt":"2026-03-06T09:00:00Z"}'),
+                 ('p-two-b', 't-two', 'codex', 'codex', '{"nativeThreadRef":{"nativeId":"bbbbbbbb-0000-4000-8000-00000000000b"},"createdAt":"2026-03-06T09:30:00Z"}'),
+                 ('p-sub-cx', 't-sub-cx', 'codex', 'codex', '{"nativeThreadRef":{"nativeId":"cccccccc-0000-4000-8000-00000000000d"},"createdAt":"2026-03-06T09:05:01Z"}');
+               insert into orchestration_v2_projection_subagents values
+                 ('sub-cx', 't-two', 'p-sub-cx', 't-sub-cx', 'provider_native', 'codex', '{}');
+               insert into orchestration_v2_projection_turn_items values
+                 ('i-norun', 't-two', null, 'p-two-b', 'run_interrupt_request', '2026-03-06T09:35:00Z', '{"message":"Stopped by user","startedAt":"2026-03-06T09:35:00Z"}');"#,
+        )
+        .unwrap();
+        let from = parse_ts(b"2026-01-01T00:00:00Z").unwrap();
+        let to = parse_ts(b"2026-12-31T00:00:00Z").unwrap();
+        let rec = read_from(&c, from, to).unwrap();
+        let sub = &rec.sessions["cccccccc-0000-4000-8000-00000000000d"];
+        assert!(sub.subagent, "provider_native codex subagent must be flagged as subagent");
+        assert_eq!(sub.parent.as_deref(), Some("aaaaaaaa-0000-4000-8000-00000000000a"));
+        assert_eq!(rec.sessions["aaaaaaaa-0000-4000-8000-00000000000a"].stops.len(), 0);
+        assert_eq!(rec.sessions["bbbbbbbb-0000-4000-8000-00000000000b"].stops.len(), 1);
     }
 }

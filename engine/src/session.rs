@@ -2,7 +2,7 @@
 //! message becomes a verdict and fingerprints. An opt-in scan also keeps
 //! a bounded sample of snippets to return beside the recap on a private pipe.
 
-use crate::event::{hash, Event, Origin, Sink, SourceId, Tokens};
+use crate::event::{Event, Origin, Sink, SourceId, Tokens};
 use crate::project::Stack;
 use crate::sample::{Context, Sample};
 use crate::rules;
@@ -20,6 +20,8 @@ pub const WYWO_MARKER: &str = "[wywo-facts-pack v1]";
 pub enum Act {
     /// A user-role message, by its index in `msgs`.
     Msg(u32),
+    Start,
+    End,
     Stop,
     /// A tool call starting, by its kind (an index into `ruleset::TOOL_KINDS`).
     Tool(u8),
@@ -37,6 +39,10 @@ impl Act {
         }
     }
 
+    pub fn joins(self, gap: Ms) -> bool {
+        !matches!(self, Act::End | Act::Stop) && gap <= self.allowed_gap()
+    }
+
     pub fn tool_kind(self) -> Option<u8> {
         match self {
             Act::Tool(k) | Act::Done(k) => Some(k),
@@ -52,6 +58,8 @@ pub struct Msg {
     /// In a subagent's own record: its parent agent wrote it.
     pub sidechain: bool,
     pub quoted: bool,
+    /// Complete chat-relay metadata envelope at the start of this message.
+    pub chat_relay: bool,
     /// The rule that says a harness or an agent wrote it, from its text alone.
     pub machine: Option<&'static str>,
     pub fp: Option<u64>,
@@ -97,6 +105,7 @@ pub struct SessionSummary {
     pub origin_rule: Option<&'static str>,
     pub cwd: Option<String>,
     pub repo: Option<String>,
+    pub repo_key: Option<String>,
     pub client: Option<String>,
     pub msgs: Vec<Msg>,
     pub first: FirstMessage,
@@ -116,13 +125,15 @@ pub struct SessionSummary {
     pub commits: u32,
     pub pull_requests: u32,
     pub test_runs: u32,
-    pub files: HashSet<u64>,
+    pub files: HashSet<String>,
     pub stack: Stack,
     /// Stretches of work: records at most `IDLE_GAP` apart, or `TOOL_GAP`
     /// while a tool call runs.
     pub intervals: Vec<(Ms, Ms)>,
     /// Every record in time order, for runs once authorship is decided.
     pub acts: Vec<(Ms, Act)>,
+    /// Present only on an opt-in scan: what this session's agent may read of it in its dossier.
+    pub turns: Option<Box<crate::dossier::Turns>>,
     pub bytes: u64,
     pub counts: Counts,
 }
@@ -146,13 +157,18 @@ pub struct SessionAcc {
     to: Ms,
     response_index: HashMap<u64, usize>,
     model_index: HashMap<String, u16>,
-    first_text: Option<(Ms, String)>,
+    first_msg: Option<(Ms, FirstMessage)>,
     first_user: Option<(Ms, bool)>,
     sample: Option<Sample>,
+    turns: Option<crate::dossier::Turns>,
     context: Context,
     openai_provider: Option<bool>,
     saw_model: bool,
     models_allowed: bool,
+    saw_local: bool,
+    saw_codex_probe: bool,
+    saw_work_event: bool,
+    ambiguous_probes: usize,
 }
 
 pub fn model_on_route(source: SourceId, name: &str) -> bool {
@@ -161,7 +177,7 @@ pub fn model_on_route(source: SourceId, name: &str) -> bool {
         SourceId::Codex => (name.starts_with("gpt-") && !name.starts_with("gpt-oss"))
             || name.starts_with("codex-")
             || name.strip_prefix('o').is_some_and(|rest| rest.starts_with(|ch: char| ch.is_ascii_digit())),
-        SourceId::Pi => false,
+        _ => false,
     }
 }
 
@@ -177,6 +193,7 @@ impl SessionAcc {
                 origin_rule: None,
                 cwd: None,
                 repo: None,
+                repo_key: None,
                 client: None,
                 msgs: Vec::new(),
                 first: FirstMessage::default(),
@@ -197,6 +214,7 @@ impl SessionAcc {
                 stack: Stack::default(),
                 intervals: Vec::new(),
                 acts: Vec::new(),
+                turns: None,
                 bytes: 0,
                 counts: Counts::default(),
             },
@@ -204,13 +222,18 @@ impl SessionAcc {
             to,
             response_index: HashMap::new(),
             model_index: HashMap::new(),
-            first_text: None,
+            first_msg: None,
             first_user: None,
             sample: None,
+            turns: None,
             context: Context::default(),
             openai_provider: None,
             saw_model: false,
             models_allowed: true,
+            saw_local: false,
+            saw_codex_probe: false,
+            saw_work_event: false,
+            ambiguous_probes: 0,
         }
     }
 
@@ -220,10 +243,20 @@ impl SessionAcc {
 
     pub fn sample_messages(&mut self) {
         self.sample = Some(Sample::default());
+        self.turns = Some(crate::dossier::Turns::default());
     }
 
+    /// The session's sampled messages, when its route's allowlist passed. A Pi session's go to the agent its model
+    /// family names, for a scan that routes Pi by family to decide on.
     pub fn take_sample(&mut self) -> Option<Sample> {
-        if self.excluded_id().is_none() && self.allowed_route() { self.sample.take() } else { None }
+        if self.excluded_id().is_some() {
+            return None;
+        }
+        if self.s.source == SourceId::Pi {
+            let agent = self.turns.as_ref()?.pi_route()?;
+            return self.sample.take().map(|s| s.route(agent));
+        }
+        if self.allowed_route() { self.sample.take() } else { None }
     }
 
     fn allowed_route(&self) -> bool {
@@ -263,7 +296,14 @@ impl SessionAcc {
     }
 
     pub fn excluded_id(&self) -> Option<&str> {
-        self.first_user.filter(|(_, own_call)| *own_call).map(|_| self.s.id.as_str())
+        let own = self.first_user.filter(|(_, own_call)| *own_call).is_some();
+        let codex_probe_only = self.s.source == SourceId::Codex
+            && self.saw_codex_probe
+            && !self.saw_work_event
+            && self.s.responses.is_empty()
+            && self.s.tool_calls == 0
+            && self.ambiguous_probes == self.s.msgs.len();
+        (own || codex_probe_only).then_some(self.s.id.as_str())
     }
 
     pub fn finish(self, bytes: u64) -> Option<SessionSummary> {
@@ -273,20 +313,22 @@ impl SessionAcc {
         let allowed = self.allowed_route();
         let mut s = self.s;
         s.sample_route = allowed;
+        s.turns = self.turns.map(|mut t| {
+            t.settle();
+            Box::new(t)
+        });
         s.bytes = bytes;
         if s.acts.is_empty() && s.responses.is_empty() {
+            return None;
+        }
+        if self.saw_local && s.msgs.is_empty() && s.responses.is_empty() && s.tool_calls == 0 {
             return None;
         }
         if s.origin != Origin::Subagent {
             s.parent = None;
         }
-        if let Some((_, text)) = &self.first_text {
-            s.first = FirstMessage {
-                words: rules::word_count(text) as u32,
-                lines: text.lines().filter(|l| !l.trim().is_empty()).count() as u32,
-                structured_lines: text.lines().filter(|l| is_structured_line(l)).count() as u32,
-                alt: rules::alt_fingerprints(text),
-            };
+        if let Some((_, first)) = self.first_msg {
+            s.first = first;
         }
         let repeats = crate::ruleset::get().common.loop_repeats;
         let mut loops: HashMap<u64, usize> = HashMap::new();
@@ -314,10 +356,18 @@ impl SessionAcc {
             }
         }
         s.acts.sort_by_key(|a| a.0);
+        let mut ended = false;
+        s.acts.retain(|&(_, kind)| {
+            if ended && matches!(kind, Act::Other | Act::End) {
+                return false;
+            }
+            ended = matches!(kind, Act::End | Act::Stop);
+            true
+        });
         let mut prev: Option<(Ms, Act)> = None;
         for &(ts, kind) in &s.acts {
             match (prev, s.intervals.last_mut()) {
-                (Some((pts, pk)), Some(last)) if ts - pts <= pk.allowed_gap() => last.1 = ts,
+                (Some((pts, pk)), Some(last)) if pk.joins(ts - pts) => last.1 = ts,
                 _ => s.intervals.push((ts, ts)),
             }
             prev = Some((ts, kind));
@@ -340,6 +390,10 @@ pub fn is_structured_line(line: &str) -> bool {
 
 impl Sink for SessionAcc {
     fn emit(&mut self, ev: Event) {
+        if let Some(turns) = &mut self.turns {
+            let (from, to) = (self.from, self.to);
+            turns.see(&ev, &self.context, self.s.source, |ts| ts >= from && ts <= to);
+        }
         match ev {
             Event::Session { id, parent, cwd, origin } => {
                 if let Some(id) = id {
@@ -383,8 +437,23 @@ impl Sink for SessionAcc {
                     return;
                 }
                 self.sample(key, text);
-                if self.first_text.as_ref().is_none_or(|(t, _)| ts < *t) {
-                    self.first_text = Some((ts, text.to_string()));
+                if self.s.source == SourceId::Codex && rules::is_codex_ambiguous_probe(text) {
+                    self.ambiguous_probes += 1;
+                }
+                let relay = self.s.source.is_pi_family() && rules::chat_relay(text);
+                let skill = self.s.source.is_pi_family().then(|| rules::strip_pi_skills(text)).flatten();
+                let text = skill.as_deref().unwrap_or(text);
+                let quoted = quoted || skill.is_some();
+                if self.first_msg.as_ref().is_none_or(|(t, _)| ts < *t) {
+                    self.first_msg = Some((
+                        ts,
+                        FirstMessage {
+                            words: rules::word_count(text) as u32,
+                            lines: text.lines().filter(|l| !l.trim().is_empty()).count() as u32,
+                            structured_lines: text.lines().filter(|l| is_structured_line(l)).count() as u32,
+                            alt: rules::alt_fingerprints(text),
+                        },
+                    ));
                 }
                 let machine = if quoted { None } else { rules::machine_reason(text) };
                 let short = rules::word_count(text) <= crate::ruleset::get().common.long_brief_words;
@@ -393,6 +462,7 @@ impl Sink for SessionAcc {
                     key,
                     sidechain: false,
                     quoted,
+                    chat_relay: relay,
                     machine,
                     fp: rules::fingerprint(text),
                     rest_fp: rules::rest_fingerprint(text),
@@ -411,6 +481,7 @@ impl Sink for SessionAcc {
                         key,
                         sidechain: true,
                         quoted: false,
+                        chat_relay: false,
                         machine: None,
                         fp: None,
                         rest_fp: None,
@@ -464,26 +535,37 @@ impl Sink for SessionAcc {
                 if !self.in_range(ts) {
                     return;
                 }
+                self.saw_work_event = true;
                 let f = shell::read(command);
                 self.s.commits += f.commits;
                 self.s.pull_requests += f.pull_requests;
                 self.s.test_runs += f.test_runs;
                 self.s.stack.merge(&f.stack);
             }
+            Event::PullRequest { ts } => {
+                if self.in_range(ts) {
+                    self.saw_work_event = true;
+                    self.s.pull_requests += 1;
+                }
+            }
             Event::FileEdit { ts, path } => {
                 if self.in_range(ts) {
-                    self.s.files.insert(hash(path.as_bytes()));
+                    self.saw_work_event = true;
+                    let full = edit_path(path, self.s.cwd.as_deref().unwrap_or(""));
+                    self.s.files.insert(full);
                     self.s.stack.touch(path);
                 }
             }
             Event::FileRead { ts, path } => {
                 if self.in_range(ts) {
+                    self.saw_work_event = true;
                     self.s.stack.touch(path);
                 }
             }
             Event::Repo { url } => {
                 if self.s.repo.is_none() {
                     self.s.repo = rules::repo_name(url);
+                    self.s.repo_key = rules::repo_key(url);
                 }
             }
             Event::Reply { text, fresh } => {
@@ -502,6 +584,24 @@ impl Sink for SessionAcc {
                 if h != 0 {
                     self.s.sent_heads.push((h, ts));
                 }
+            }
+            Event::TurnStart { ts } => {
+                if self.in_range(ts) {
+                    self.s.acts.push((ts, Act::Start));
+                }
+            }
+            Event::TurnEnd { ts } => {
+                if self.in_range(ts) {
+                    self.saw_work_event = true;
+                    self.s.acts.push((ts, Act::End));
+                }
+            }
+            Event::Local => {
+                self.saw_local = true;
+            }
+            Event::CodexProbe => {
+                self.saw_local = true;
+                self.saw_codex_probe = true;
             }
             Event::Activity { ts } => {
                 if self.in_range(ts) {
@@ -551,5 +651,23 @@ mod tests {
         one.emit(Event::Activity { ts: 5 });
         assert!(one.finish(0).unwrap().intervals.is_empty(), "a session with records at one instant did no work");
         assert_eq!(s.acts[1].1, Act::Tool(2));
+    }
+
+    #[test]
+    fn turn_end_closes_interval_so_cron_waits_do_not_merge() {
+        let mut a = SessionAcc::new(SourceId::Codex, "cron-1".into(), 0, i64::MAX);
+        let m = MINUTE;
+        for tick in 0..4 {
+            let base = tick * 5 * m;
+            a.emit(Event::TurnStart { ts: base });
+            a.emit(Event::ToolCall { ts: base + 1_000, name: "shell", done: false });
+            a.emit(Event::Activity { ts: base + 20_000 });
+            a.emit(Event::TurnEnd { ts: base + 20_000 });
+            // Trailing housekeeping record after TurnEnd must not bridge into next tick
+            a.emit(Event::Activity { ts: base + 25_000 });
+        }
+        let s = a.finish(0).unwrap();
+        assert_eq!(s.intervals.len(), 4, "4 separate 20s ticks must not merge into one 15m interval: {:?}", s.intervals);
+        assert!(s.intervals.iter().all(|(a, b)| b - a == 20_000));
     }
 }

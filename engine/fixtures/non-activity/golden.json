@@ -27,6 +27,7 @@
       "sessions": 1,
       "promptsFrom": "2026-03-02",
       "sessionsFrom": "2026-03-02",
+      "agentWorkFrom": "2026-03-02",
       "retentionDays": 30,
       "lastActivity": "2026-03-02"
     },
@@ -36,6 +37,7 @@
       "sessions": 1,
       "promptsFrom": "2026-03-03",
       "sessionsFrom": "2026-03-03",
+      "agentWorkFrom": "2026-03-03",
       "lastActivity": "2026-03-03"
     }
   ],
@@ -44,6 +46,7 @@
     "sessions": 2,
     "subagentSessions": 0,
     "agentStartedSessions": 0,
+    "scriptedSessions": 0,
     "toolCalls": 0,
     "tokens": {
       "input": 600,
@@ -542,9 +545,66 @@
       "startedAt": "2026-03-02T10:00:00+00:00",
       "endedAt": "2026-03-02T10:02:00+00:00",
       "toolKinds": [],
-      "projectLabel": "harbor"
+      "projectLabel": "harbor",
+      "toolMix": [],
+      "endedBy": "quiet",
+      "minutesAloneOvernight": 0,
+      "maxParallel": 1,
+      "route": "claude-code"
     },
-    "medianRunMinutes": 1.7
+    "medianRunMinutes": 1.7,
+    "runs": {
+      "count": 2,
+      "medianMinutes": 1.7,
+      "p90Minutes": 2.0,
+      "bins": [
+        {
+          "underMinutes": 2,
+          "runs": 1,
+          "minutes": 1,
+          "minutesAlone": 0
+        },
+        {
+          "underMinutes": 10,
+          "runs": 1,
+          "minutes": 2,
+          "minutesAlone": 0
+        },
+        {
+          "underMinutes": 30,
+          "runs": 0,
+          "minutes": 0,
+          "minutesAlone": 0
+        },
+        {
+          "underMinutes": 120,
+          "runs": 0,
+          "minutes": 0,
+          "minutesAlone": 0
+        },
+        {
+          "runs": 0,
+          "minutes": 0,
+          "minutesAlone": 0
+        }
+      ],
+      "endedBy": {
+        "prompt": 0,
+        "stop": 0,
+        "quiet": 2
+      },
+      "medianStoppedMinutes": 0.0,
+      "mostlyAlone": 0
+    },
+    "standoutRuns": {},
+    "toolMix": [],
+    "unattended": {
+      "stretches": 0,
+      "minutes": 0,
+      "minutesOvernight": 0,
+      "medianMinutes": 0.0,
+      "longest": []
+    }
   },
   "trust": {
     "corrections": {
@@ -580,7 +640,8 @@
       "at": "2026-03-02T10:00:00+00:00",
       "sessionIds": [
         0
-      ]
+      ],
+      "scripted": 0
     },
     "maxParallelByDay": [
       0,
@@ -598,6 +659,8 @@
       "total": 1,
       "startedByPerson": 1,
       "startedByAgents": 0,
+      "startedByScript": 0,
+      "startedByUnknown": 0,
       "sessions": [
         {
           "id": 0,
@@ -609,7 +672,25 @@
           "decidedBy": "rules"
         }
       ]
-    }
+    },
+    "sessionsByDay": [
+      0,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0
+    ],
+    "agentStartedByDay": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
   },
   "voices": {
     "person": 2,
@@ -703,7 +784,9 @@
           "longestRunMinutes": 2,
           "longestRunStartedAt": "2026-03-02T10:00:00+00:00",
           "maxParallel": 1,
-          "activeDays": 2
+          "activeDays": 2,
+          "aloneMinutes": 0,
+          "prompts": 2
         },
         "sources": {
           "claude-code": {
@@ -725,6 +808,18 @@
         }
       }
     ],
-    "generations": []
+    "generations": [],
+    "chapters": [
+      {
+        "month": "2026-03",
+        "prompts": 2,
+        "projects": [
+          {
+            "label": "harbor",
+            "prompts": 2
+          }
+        ]
+      }
+    ]
   }
 }

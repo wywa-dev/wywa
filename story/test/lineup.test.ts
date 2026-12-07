@@ -2,12 +2,13 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { sampleRecap } from "../../fixtures/gen";
-import { agentHoursLine, beatIncluded, brandAndYear, cardNumbers, coverNote, lanesLegend, markFromLine, recordsGoneLine, rulesVoices, voicesLine } from "../src/beats";
+import { agentHoursLine, beatIncluded, brandAndYear, cardNumbers, coverNote, FRAMES, lanesLegend, markFromLine, recordsGoneLine, rulesVoices, voicesLine } from "../src/beats";
+import { NOTE_SCENES } from "../src/insights";
 import { drawn, moreOf } from "./drawn";
 import { derive } from "../src/data";
 import { contextOf } from "../src/story";
 import { planStory, SCENES } from "../src/scenes";
-import { contradictions, saidIn } from "../scripts/contradictions.mjs";
+import { contradictions, saidIn } from "../../share-link/shared/claims.mjs";
 import { audit } from "../src/type";
 
 const edge = (name: string) => JSON.parse(readFileSync(join(import.meta.dir, "../../fixtures/edge", `${name}.json`), "utf8"));
@@ -32,7 +33,7 @@ test("the sky lands on the hours without you at 7.3 s, after the title, the prom
   expect(played(edge("prompts-only")).filter((b) => b.scene === "sky").map((b) => b.id)).toEqual(["title", "spark"]);
   expect(drawn(edge("prompts-only"), "spark", 3000).map((x) => x.s)).toContain("Their records are gone.");
   expect(drawn(edge("prompts-only"), "spark", 3000).map((x) => x.s)).not.toContain("Your prompts still cover the whole period.");
-  expect(drawn(edge("prompts-only"), "spark", 4500).map((x) => x.s)).toEqual(expect.arrayContaining(["Their records are gone.", "Your prompts still cover the whole period."]));
+  expect(saidIn(drawn(edge("prompts-only"), "spark", 4500), audit.wraps)).toEqual(expect.arrayContaining(["Their records are gone.", "Your prompts still cover the whole period."]));
 });
 
 test("a tool that lost records names the day they start; a tool that kept them says nothing", () => {
@@ -196,11 +197,16 @@ test("What it built draws no counter at 0", () => {
   expect(said.filter((x) => x === "0" || /pull requests|files edited/.test(x))).toEqual([]);
 });
 
-test("the smarter mode's scene notes are never drawn: each is said in Read as text after its scene's last beat", () => {
+test("each scene's last beat draws the note it is given, in the frame, once its words have landed", () => {
   const r = sampleRecap() as any;
-  for (const id of ["lanes", "moons", "overnight", "alone", "run", "trust", "ship"]) {
-    const said = drawn(r, id, 3000, { note: "A note from the agent.", rm: false }).map((x) => x.s);
-    expect([id, said.includes("A note from the agent.")]).toEqual([id, false]);
+  for (const shape of ["portrait", "wide"] as const) {
+    const plan = planStory(contextOf(r), shape);
+    for (const scene of NOTE_SCENES) {
+      const last = plan.filter((b) => b.scene === scene).at(-1)!;
+      const at = drawn(r, last.id, last.ms - (last.pace?.fadeMs ?? 300) - 1, { shape, note: "A note from the agent.", rm: false });
+      const note = at.filter((x) => x.s === "A note from the agent." && x.a > 0.5);
+      expect([shape, scene, note.length, note.every((x) => x.x0 >= 14 && x.x1 <= FRAMES[shape][0] - 14)]).toEqual([shape, scene, 1, true]);
+    }
   }
 });
 
@@ -247,7 +253,8 @@ test("agents' starts with no parent on record are said in Read as text, since no
   expect(moreOf(edge("no-moons"), "lanes").filter((s) => s.includes("records don't say which agents"))).toEqual([]);
 });
 test("on the wide stage the unlinked line keeps the agent note clear of the legend", () => {
-  for (const note of ["A note from the agent.", "A note from the agent that runs long enough to need both of its lines on the wide stage."]) {
+  // A note on one line, and one long enough for both of its lines beside the pause control.
+  for (const note of ["A note from the agent.", "Most nights ran past 02:00 in copper-meadow, nobody there."]) {
     const said = drawn(unlinked(), "lanes", 5000, { shape: "wide", note });
     const box = said.filter((x) => x.a > 0.25);
     for (let i = 0; i < box.length; i++)

@@ -18,6 +18,7 @@ followup_task
 create_threads
 t3_thread_send
 t3_thread_launch
+subagent
 ~spawn
 ~delegate
 

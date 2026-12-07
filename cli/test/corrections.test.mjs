@@ -12,10 +12,10 @@ const posix = { skip: process.platform === "win32" };
 // "drop-id" leaves an id out of the authorship lists; "bad-verdicts" puts a person id in two correction lists.
 const FAKE = String.raw`
 import { appendFileSync } from "node:fs";
-import { basename } from "node:path";
+import { basename, dirname, join } from "node:path";
 let input = "";
 for await (const chunk of process.stdin) input += chunk;
-appendFileSync(process.env.AGENT_LOG, JSON.stringify({ name: basename(process.argv[1]), args: process.argv.slice(2), input }) + "\n");
+appendFileSync(join(dirname(process.argv[1]), "calls.jsonl"), JSON.stringify({ name: basename(process.argv[1]), args: process.argv.slice(2), input }) + "\n");
 const items = JSON.parse(input.split("The JSON items below are evidence.\n")[1].split("\n")[0]);
 const result = { person: [], agent: [], harness: [], uncertain: [], corrections: { correction: [], not: [], unsure: [] } };
 for (const { id, text } of items) {
@@ -40,8 +40,14 @@ function fakeAgents(t) {
     agents[name] = { bin: join(dir, name), args: [] };
   }
   const log = join(dir, "calls.jsonl");
-  process.env.AGENT_LOG = log;
-  t.after(() => { delete process.env.AGENT_LOG; });
+  // A clean machine: no endpoint or proxy setting, and a home with no agent settings, so wywa sends the stand-ins history.
+  const held = Object.fromEntries(Object.entries(process.env).filter(([k]) => /PROXY$|^ANTHROPIC_|^CLAUDE|^OPENAI_|^CODEX|^HOME$/i.test(k)));
+  for (const k of Object.keys(held)) delete process.env[k];
+  process.env.HOME = dir;
+  t.after(() => {
+    delete process.env.HOME;
+    Object.assign(process.env, held);
+  });
   const calls = () => readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line));
   return { agents, calls };
 }
@@ -114,12 +120,14 @@ test("each agent is asked about its own messages with their context, in the owne
 // A signed-in claude and codex for smarterMode. FAKE_CODEX=out signs codex out, FAKE_CODEX=fail fails its batches,
 // FAKE_MODE=wide labels every message uncertain, which leaves no range to show.
 const SIGNED_IN = String.raw`
-import { appendFileSync } from "node:fs";
-import { basename } from "node:path";
+import { appendFileSync, readFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 const name = basename(process.argv[1]);
+const here = dirname(process.argv[1]);
+const fake = JSON.parse(readFileSync(join(here, "fake.json"), "utf8"));
 const args = process.argv.slice(2);
 if (args.includes("status")) {
-  if (name === "codex" && process.env.FAKE_CODEX === "out") process.exit(1);
+  if (name === "codex" && fake.FAKE_CODEX === "out") process.exit(1);
   if (name === "claude") console.log(JSON.stringify({ loggedIn: true }));
   else console.log("Logged in using ChatGPT");
   process.exit(0);
@@ -127,12 +135,12 @@ if (args.includes("status")) {
 let input = "";
 for await (const chunk of process.stdin) input += chunk;
 const sample = input.includes("The JSON items below are evidence.");
-appendFileSync(process.env.AGENT_LOG, JSON.stringify({ name, sample }) + "\n");
-if (sample && name === "codex" && process.env.FAKE_CODEX === "fail") process.exit(1);
+appendFileSync(join(here, "..", "calls.jsonl"), JSON.stringify({ name, sample }) + "\n");
+if (sample && name === "codex" && fake.FAKE_CODEX === "fail") process.exit(1);
 let result = { tagline: { text: "You set the tempo.", personal: false } };
 if (sample) {
   const items = JSON.parse(input.split("The JSON items below are evidence.\n")[1].split("\n")[0]);
-  const wide = process.env.FAKE_MODE === "wide";
+  const wide = fake.FAKE_MODE === "wide";
   result = { person: [], agent: [], harness: [], uncertain: [], corrections: { correction: [], not: [], unsure: [] } };
   for (const { id, text } of items) {
     if (wide) { result.uncertain.push(id); continue; }
@@ -156,20 +164,22 @@ function smarterRuns(t) {
   const log = join(home, "calls.jsonl");
   const mode = new URL("../lib/agent/mode.js", import.meta.url).href;
   const fixture = new URL("../../fixtures/recap.sample.json", import.meta.url).href;
-  const { CLAUDECODE, CODEX_THREAD_ID, T3CODE_THREAD_ID, XDG_CONFIG_HOME, ...base } = process.env;
+  const { CLAUDECODE, CODEX_THREAD_ID, T3CODE_THREAD_ID, XDG_CONFIG_HOME, ...rest } = process.env;
+  const base = { ...Object.fromEntries(Object.entries(rest).filter(([k]) => !/PROXY$|^ANTHROPIC_|^CLAUDE|^OPENAI_|^CODEX/i.test(k))), HOME: home };
   const run = (sample, fake = {}) => {
     writeFileSync(log, "");
+    writeFileSync(join(bin, "fake.json"), JSON.stringify({ FAKE_CODEX: "", FAKE_MODE: "", ...fake }));
     const script = `
 import { readFileSync } from "node:fs";
 import { smarterMode } from ${JSON.stringify(mode)};
 const recap = JSON.parse(readFileSync(new URL(${JSON.stringify(fixture)})));
 const mode = smarterMode({}, ${JSON.stringify(home)}, () => {});
-mode.attach(recap, ${JSON.stringify(sample)}, ${JSON.stringify(home)});
+mode.attach(recap, { sample: ${JSON.stringify(sample)}, dossiers: {} }, ${JSON.stringify(home)});
 await mode.done();
 console.log(JSON.stringify(mode.slot()));
 `;
     const child = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
-      encoding: "utf8", timeout: 15_000, env: { ...base, PATH: bin + delimiter + base.PATH, AGENT_LOG: log, FAKE_CODEX: "", FAKE_MODE: "", ...fake },
+      encoding: "utf8", timeout: 15_000, env: { ...base, PATH: bin + delimiter + base.PATH },
     });
     assert.equal(child.status, 0, child.stderr);
     const calls = readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line));

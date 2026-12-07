@@ -158,15 +158,15 @@ fn recap_matches_hand_counts() {
     expect(
         "/sources",
         json!([
-            {"id": "claude-code", "homes": 1, "sessions": 5, "promptsFrom": "2026-03-01", "sessionsFrom": "2026-03-02", "retentionDays": 45, "lastActivity": "2026-03-03"},
-            {"id": "codex", "homes": 1, "sessions": 2, "promptsFrom": "2026-03-03", "sessionsFrom": "2026-03-03", "lastActivity": "2026-03-04"},
-            {"id": "t3", "homes": 1, "sessions": 2, "promptsFrom": "2026-03-02", "sessionsFrom": "2026-03-02", "lastActivity": "2026-03-05"}
+            {"id": "claude-code", "homes": 1, "sessions": 5, "promptsFrom": "2026-03-01", "sessionsFrom": "2026-03-02", "agentWorkFrom": "2026-03-02", "retentionDays": 45, "lastActivity": "2026-03-03"},
+            {"id": "codex", "homes": 1, "sessions": 2, "promptsFrom": "2026-03-03", "sessionsFrom": "2026-03-03", "agentWorkFrom": "2026-03-03", "lastActivity": "2026-03-04"},
+            {"id": "t3", "homes": 1, "sessions": 2, "promptsFrom": "2026-03-02", "sessionsFrom": "2026-03-02", "agentWorkFrom": "2026-03-02", "lastActivity": "2026-03-05"}
         ]),
     );
     expect(
         "/totals",
         json!({
-            "prompts": 13, "sessions": 7, "subagentSessions": 2, "agentStartedSessions": 5, "toolCalls": 18,
+            "prompts": 13, "sessions": 7, "subagentSessions": 2, "agentStartedSessions": 4, "scriptedSessions": 1, "toolCalls": 18,
             "tokens": {"input": 4244, "output": 1032, "cacheRead": 50000, "cacheWrite": 1360, "reasoning": 133},
             "activeDays": 5, "projects": 2
         }),
@@ -199,21 +199,23 @@ fn recap_matches_hand_counts() {
     expect("/rhythm/firstPrompt/at", json!("2026-03-01T22:30:00+00:00"));
 
     expect("/agentWork/presenceWindowMinutes", json!(5));
-    expect("/agentWork/minutes", json!(60));
+    expect("/agentWork/minutes", json!(56));
     expect("/agentWork/minutesAlone", json!(35));
     expect("/agentWork/minutesAloneOvernight", json!(0));
-    expect("/agentWork/minutesSummed", json!(67));
+    expect("/agentWork/minutesSummed", json!(63));
     let work: Vec<(u64, u64)> =
         at(&r, "/agentWork/byDay").as_array().unwrap().iter().map(|d| (d["minutes"].as_u64().unwrap(), d["minutesAlone"].as_u64().unwrap())).collect();
-    assert_eq!(work, [(0, 0), (33, 15), (27, 20), (0, 0), (0, 0), (0, 0), (0, 0)]);
+    assert_eq!(work, [(0, 0), (29, 15), (27, 20), (0, 0), (0, 0), (0, 0), (0, 0)]);
     expect("/agentWork/aloneByWeekdayHour", grid(&[(0, 9, 1), (0, 10, 14), (1, 9, 19), (1, 12, 1)]));
     expect(
         "/agentWork/longestRun",
-        json!({"minutes": 20, "minutesAlone": 15, "toolCalls": 2, "source": "codex", "startedAt": "2026-03-03T09:10:06+00:00", "endedAt": "2026-03-03T09:30:20+00:00", "toolKinds": ["agent", "agent"], "projectLabel": "tidepool"}),
+        json!({"minutes": 20, "minutesAlone": 15, "toolCalls": 2, "source": "codex", "startedAt": "2026-03-03T09:10:07+00:00", "endedAt": "2026-03-03T09:30:20+00:00", "toolKinds": ["agent", "agent"], "projectLabel": "tidepool",
+            "toolMix": [{"kind": "agent", "calls": 2}], "endedBy": "quiet", "minutesAloneOvernight": 0, "maxParallel": 3, "route": "codex"}),
     );
+    expect("/agentWork/runs/endedBy", json!({"prompt": 3, "stop": 2, "quiet": 9}));
     expect("/agentWork/medianRunMinutes", json!(0.4));
     expect("/timeline/months/0/sources/t3", json!({
-        "agentMinutes": 33, "presentMinutes": 18, "longestRunMinutes": 10,
+        "agentMinutes": 29, "presentMinutes": 14, "longestRunMinutes": 10,
         "longestRunStartedAt": "2026-03-02T10:20:00+00:00", "maxParallel": 1, "activeDays": 3
     }));
 
@@ -226,23 +228,23 @@ fn recap_matches_hand_counts() {
         }),
     );
 
-    expect("/fleet/peakParallel", json!({"sessions": 3, "at": "2026-03-03T09:30:04+00:00", "sessionIds": [0, 2, 3]}));
+    expect("/fleet/peakParallel", json!({"sessions": 3, "at": "2026-03-03T09:30:04+00:00", "sessionIds": [0, 2, 3], "scripted": 0}));
     expect("/fleet/maxParallelByDay", days(&[0, 2, 3, 0, 0, 0, 0]));
     expect("/fleet/subagentsSpawned", json!(2));
     expect("/fleet/deepestDelegation", json!(2));
     expect(
         "/fleet/peakDay",
-        json!({"date": "2026-03-03", "total": 6, "startedByPerson": 1, "startedByAgents": 5, "sessions": [
+        json!({"date": "2026-03-03", "total": 6, "startedByPerson": 1, "startedByAgents": 4, "startedByScript": 1, "startedByUnknown": 0, "sessions": [
             {"id": 0, "start": "2026-03-03T09:00:01+00:00", "end": "2026-03-03T09:40:10+00:00", "source": "codex", "kind": "session", "startedBy": "person", "decidedBy": "rules"},
             {"id": 1, "start": "2026-03-03T09:10:08+00:00", "end": "2026-03-03T09:10:40+00:00", "source": "codex", "kind": "subagent", "startedBy": "agent", "parent": 0, "decidedBy": "structure"},
             {"id": 2, "start": "2026-03-03T09:30:03+00:00", "end": "2026-03-03T09:31:00+00:00", "source": "claude-code", "kind": "session", "startedBy": "agent", "parent": 0, "decidedBy": "structure"},
             {"id": 3, "start": "2026-03-03T09:30:04+00:00", "end": "2026-03-03T09:32:00+00:00", "source": "claude-code", "kind": "session", "startedBy": "agent", "decidedBy": "rules"},
             {"id": 4, "start": "2026-03-03T09:40:30+00:00", "end": "2026-03-03T09:41:00+00:00", "source": "claude-code", "kind": "session", "startedBy": "agent", "parent": 0, "decidedBy": "structure"},
-            {"id": 5, "start": "2026-03-03T12:00:01+00:00", "end": "2026-03-03T12:00:10+00:00", "source": "codex", "kind": "session", "startedBy": "agent", "decidedBy": "rules"}
+            {"id": 5, "start": "2026-03-03T12:00:01+00:00", "end": "2026-03-03T12:00:10+00:00", "source": "codex", "kind": "session", "startedBy": "script", "decidedBy": "structure"}
         ]}),
     );
 
-    expect("/voices", json!({"person": 7, "agent": 8, "uncertain": 0, "appRecordShare": 0.4667}));
+    expect("/voices", json!({"person": 7, "agent": 7, "uncertain": 0, "appRecordShare": 0.5}));
     expect(
         "/projects",
         json!([
@@ -250,13 +252,13 @@ fn recap_matches_hand_counts() {
                 "sources": ["claude-code", "codex"],
                 "stack": ["typescript"], "toolMix": [{"kind":"shell","calls":3},{"kind":"agent","calls":3},{"kind":"read","calls":1},{"kind":"edit","calls":1},{"kind":"search","calls":1}],
                 "shipping": {"commitsByAgents":1,"pullRequestsOpened":1,"testRuns":1,"filesEdited":2}},
-            {"label": "moonbase", "sessions": 2, "prompts": 5, "minutes": 33, "minutesAlone": 15, "firstActivity": "2026-03-02", "lastActivity": "2026-03-02",
+            {"label": "moonbase", "sessions": 2, "prompts": 5, "minutes": 29, "minutesAlone": 15, "firstActivity": "2026-03-02", "lastActivity": "2026-03-02",
                 "sources": ["claude-code"],
                 "stack": ["rust"], "toolMix": [{"kind":"shell","calls":4},{"kind":"edit","calls":2},{"kind":"read","calls":1},{"kind":"search","calls":1},{"kind":"agent","calls":1}],
-                "shipping": {"commitsByAgents":1,"pullRequestsOpened":1,"testRuns":2,"filesEdited":2}}
+                "shipping": {"commitsByAgents":0,"pullRequestsOpened":0,"testRuns":1,"filesEdited":1}}
         ]),
     );
-    expect("/shipping", json!({"commitsByAgents": 2, "pullRequestsOpened": 2, "testRuns": 3, "filesEdited": 4}));
+    expect("/shipping", json!({"commitsByAgents": 1, "pullRequestsOpened": 1, "testRuns": 2, "filesEdited": 3}));
 
     expect("/archetype/id", json!("polyglot"));
     expect("/archetype/evidence", json!([{"label": "Model families", "value": "claude, gpt"}, {"label": "Sources in steady use", "value": "2"}]));
@@ -279,14 +281,15 @@ fn rules_alone_without_the_app_record() {
     let expect = |ptr: &str, want: Value| assert_eq!(at(&r, ptr), &want, "{ptr}");
     expect("/engine/homesFound", json!(2));
     expect("/totals/prompts", json!(13));
-    expect("/totals/agentStartedSessions", json!(5));
+    expect("/totals/agentStartedSessions", json!(4));
+    expect("/totals/scriptedSessions", json!(1));
     expect("/coverage/promptsWithoutSession", json!(4));
     let by_day: Vec<u64> = at(&r, "/rhythm/promptsByDay").as_array().unwrap().iter().map(|d| d["prompts"].as_u64().unwrap()).collect();
     assert_eq!(by_day, [2, 8, 2, 1, 0, 0, 0], "session 1111's seven prompts by the rules; no T3 prompts");
     expect("/agentWork/minutesAlone", json!(28));
     let work: Vec<u64> = at(&r, "/agentWork/byDay").as_array().unwrap().iter().map(|d| d["minutesAlone"].as_u64().unwrap()).collect();
     assert_eq!(&work[..3], [0, 8, 20]);
-    expect("/voices", json!({"person": 9, "agent": 7, "uncertain": 1, "appRecordShare": 0.0}));
+    expect("/voices", json!({"person": 9, "agent": 6, "uncertain": 1, "appRecordShare": 0.0}));
     expect("/trust/corrections/rate", json!(0.2222));
     assert!(at(&r, "/sources").as_array().unwrap().iter().all(|s| s["id"] != "t3"));
 }
@@ -313,7 +316,7 @@ fn classification_names_the_tier_for_every_session() {
             row("22222222", "session", "agent", "app-record", "orchestrator brief", json!("agent"), 1, [1, 1, 0]),
             row("33333333", "session", "person", "rules", "no agent rule matched", Value::Null, 2, [2, 0, 0]),
             row("44444444", "subagent", "agent", "structure", "subagent source", Value::Null, 0, [0, 1, 0]),
-            row("55555555", "session", "agent", "rules", "script client", Value::Null, 0, [0, 1, 0]),
+            row("55555555", "session", "script", "structure", "script client", Value::Null, 0, [0, 0, 0]),
             row("66666666", "session", "agent", "structure", "first message sent by another agent", Value::Null, 0, [0, 1, 0]),
             row("77777777", "session", "agent", "structure", "first message sent by another agent", Value::Null, 0, [0, 1, 0]),
             row("88888888", "session", "agent", "rules", "opened just after an agent's message tool call", Value::Null, 0, [0, 1, 0]),
@@ -383,7 +386,7 @@ fn codex_on_windows() {
     assert_eq!(at(&r, "/shipping"), &json!({"commitsByAgents": 3, "pullRequestsOpened": 1, "testRuns": 3, "filesEdited": 0}));
     let mut labels: Vec<&str> = at(&r, "/projects").as_array().unwrap().iter().map(|p| p["label"].as_str().unwrap()).collect();
     labels.sort();
-    assert_eq!((labels, at(&r, "/totals/projects")), (vec!["tidepool", "tmp"], &json!(2)), "both Windows temp folders are tmp");
+    assert_eq!((labels, at(&r, "/totals/projects")), (vec!["tidepool"], &json!(1)), "Windows temp folders are excluded from named projects");
     assert!(!text.contains("CANARY") && !text.contains("Users"), "no marker and no Windows path in the recap");
 }
 

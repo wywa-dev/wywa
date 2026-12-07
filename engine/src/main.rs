@@ -1,13 +1,19 @@
 mod analysis;
+mod antigravity;
 mod archetype;
+mod behaviour;
+mod dossier;
 mod authorship;
 mod claude;
 mod codex;
+mod cursor;
 mod event;
+mod gemini_cli;
 mod history;
 mod homes;
 mod json;
 mod model;
+mod opencode;
 mod pi;
 mod project;
 mod recap;
@@ -49,6 +55,8 @@ struct Args {
     threads: Option<usize>,
     quiet: bool,
     sample: Vec<SourceId>,
+    /// The person routes Pi sessions by model family: each goes to the agent whose family every call named.
+    pi_family: bool,
 }
 
 #[cfg(not(windows))]
@@ -121,6 +129,7 @@ fn parse_args() -> Result<Args, String> {
         threads: None,
         quiet: false,
         sample: Vec::new(),
+        pi_family: false,
     };
     let date = |s: Option<String>| -> Result<NaiveDate, String> {
         let s = s.ok_or("missing date")?;
@@ -148,6 +157,12 @@ fn parse_args() -> Result<Args, String> {
                 Some("codex") => SourceId::Codex,
                 _ => return Err("--sample-agent needs claude or codex".into()),
             }),
+            "--pi-route" => a.pi_family = match it.next().as_deref() {
+                Some("family") => true,
+                // No Pi record names the server a call reached, so under direct no Pi session proves its route.
+                Some("direct" | "off") => false,
+                _ => return Err("--pi-route needs direct, family or off".into()),
+            },
             _ => return Err(format!("unknown flag {flag}\n{USAGE}")),
         }
     }
@@ -236,6 +251,7 @@ fn main() -> ExitCode {
     let future_cutoff = (chrono::Utc::now() + chrono::TimeDelta::days(1)).timestamp_millis();
     let read_to = to_ms.min(future_cutoff);
     let home_dir = PathBuf::from(home());
+    let isolated_home = env_dir("WYWO_TEST_HOME").is_some();
     let found = homes::find(&homes::Search {
         home: &home_dir,
         claude_config_dir: env_dir("CLAUDE_CONFIG_DIR"),
@@ -248,6 +264,8 @@ fn main() -> ExitCode {
         pi_dirs: &args.pi,
         t3_db: args.t3_db.as_deref(),
         t3_home: env_dir("T3CODE_HOME"),
+        xdg_data_home: (!isolated_home).then(|| env_dir("XDG_DATA_HOME")).flatten(),
+        appdata: (!isolated_home).then(|| env_dir("APPDATA")).flatten(),
         only_dirs: args.only_dirs,
     });
 
@@ -257,6 +275,20 @@ fn main() -> ExitCode {
             let t = Instant::now();
             (t3::read(&p, from_ms, read_to), t.elapsed())
         })
+    });
+    let oc_thread = found.opencode.clone().map(|p| {
+        std::thread::spawn(move || opencode::read(&p, from_ms, read_to))
+    });
+    let ag_paths = found.antigravity.clone();
+    let ag_thread = (!ag_paths.is_empty()).then(|| {
+        std::thread::spawn(move || antigravity::read(&ag_paths, from_ms, read_to))
+    });
+    let cur_thread = found.cursor.clone().map(|p| {
+        std::thread::spawn(move || cursor::read(&p, from_ms, read_to))
+    });
+    let gem_paths = found.gemini_cli.clone();
+    let gem_thread = (!gem_paths.is_empty()).then(|| {
+        std::thread::spawn(move || gemini_cli::read(&gem_paths, from_ms, read_to))
     });
 
     let jobs = scan::discover(&found.homes, from_ms);
@@ -290,12 +322,50 @@ fn main() -> ExitCode {
     } else {
         (Some(join_t3(t3_thread)), None)
     };
-    let scans = scan::scan_all(&jobs, from_ms, read_to, future_cutoff, &args.sample, app_before_scan.as_ref().and_then(|(app, _, _)| app.as_ref()));
+    let scans = scan::scan_all(&jobs, from_ms, read_to, future_cutoff, &args.sample, args.pi_family, app_before_scan.as_ref().and_then(|(app, _, _)| app.as_ref()));
     let unreadable_files = scans.unreadable + unreadable_history;
     if !scans.excluded.is_empty() {
         hist_entries.retain(|h| !scans.excluded.contains(&(h.source, h.session.clone())));
     }
-    let sessions = scans.sessions;
+    let mut sessions = scans.sessions;
+    let oc = oc_thread.and_then(|h| h.join().ok());
+    let (oc_bytes, oc_files, oc_home, oc_skipped, oc_truncated, oc_warning) = match oc {
+        Some(r) => {
+            let has = (!r.sessions.is_empty()) as u64;
+            sessions.extend(r.sessions);
+            (r.bytes, r.files, has, r.skipped_records, r.truncated_records, r.warning)
+        }
+        None => (0, 0, 0, 0, 0, None),
+    };
+    let ag = ag_thread.and_then(|h| h.join().ok());
+    let (ag_bytes, ag_files, ag_home, ag_skipped) = match ag {
+        Some(r) => {
+            let has = (!r.sessions.is_empty()) as u64;
+            sessions.extend(r.sessions);
+            (r.bytes, r.files, has, r.skipped_records)
+        }
+        None => (0, 0, 0, 0),
+    };
+    let cur = cur_thread.and_then(|h| h.join().ok());
+    let (cur_bytes, cur_files, cur_home, cur_skipped, cur_warning) = match cur {
+        Some(r) => {
+            let has = (!r.sessions.is_empty()) as u64;
+            sessions.extend(r.sessions);
+            (r.bytes, r.files, has, r.skipped_records, r.warning)
+        }
+        None => (0, 0, 0, 0, None),
+    };
+    let gem = gem_thread.and_then(|h| h.join().ok());
+    let (gem_bytes, gem_files, gem_home, gem_skipped) = match gem {
+        Some(r) => {
+            let has = (!r.sessions.is_empty()) as u64;
+            sessions.extend(r.sessions);
+            (r.bytes, r.files, has, r.skipped_records)
+        }
+        None => (0, 0, 0, 0),
+    };
+    let skipped_records = oc_skipped + ag_skipped + cur_skipped + gem_skipped;
+    let truncated_records = oc_truncated;
     let t_scan = t0.elapsed();
 
     let (mut app, t3_ms, t3_error) = app_before_scan.unwrap_or_else(|| join_t3(t3_after_scan));
@@ -310,21 +380,36 @@ fn main() -> ExitCode {
     let outcome = authorship::decide(authorship::Input { sessions: &sessions, history: hist_entries, app: app.as_ref() });
     let t_decide = t0.elapsed();
 
-    let bytes_on_disk = scans.bytes + hist_bytes;
-    let n_files = scans.files + hist_files;
-    let homes_found = found.homes.len() as u64 + app.is_some() as u64;
+    let bytes_on_disk = scans.bytes + hist_bytes + oc_bytes + ag_bytes + cur_bytes + gem_bytes;
+    let n_files = scans.files + hist_files + oc_files + ag_files + cur_files + gem_files;
+    let homes_found = found.homes.len() as u64 + oc_home + ag_home + cur_home + gem_home + app.is_some() as u64;
+    let mut home_counts = [0u64; SourceId::ALL.len()];
+    let mut retentions = [None; SourceId::ALL.len()];
+    for s in SourceId::ALL {
+        home_counts[s as usize] = found.count(s);
+        retentions[s as usize] = found.retention_days(s);
+    }
+    home_counts[SourceId::OpenCode as usize] = oc_home;
+    home_counts[SourceId::Antigravity as usize] = ag_home;
+    home_counts[SourceId::Cursor as usize] = cur_home;
+    home_counts[SourceId::GeminiCli as usize] = gem_home;
+    let empty_worktrees = std::collections::HashMap::new();
     let (recap, extra) = analysis::build(analysis::Input {
         sessions: &sessions,
         decisions: &outcome.decisions,
         orphan_prompts: &outcome.orphan_prompts,
+        orphan_folders: &outcome.orphan_folders,
         from: args.from,
         to: args.to,
         home: home(),
         engine: recap::Engine { version: env!("CARGO_PKG_VERSION").into(), scan_ms: 0, bytes_read: bytes_on_disk, files_read: n_files, homes_found },
-        homes: [found.count(SourceId::ClaudeCode), found.count(SourceId::Codex), found.count(SourceId::Pi)],
-        retention_days: [found.retention_days(SourceId::ClaudeCode), found.retention_days(SourceId::Codex), found.retention_days(SourceId::Pi)],
+        homes: home_counts,
+        retention_days: retentions,
         app_record: app.is_some(),
+        worktree_roots: app.as_ref().map_or(&empty_worktrees, |a| &a.worktree_roots),
         presence_window_minutes: analysis::PRESENCE_WINDOW_MINUTES,
+        skipped_records,
+        truncated_records,
     });
     let t_analysis = t0.elapsed();
     let mut recap = recap;
@@ -335,9 +420,11 @@ fn main() -> ExitCode {
         struct ScanOutput<'a> {
             recap: &'a recap::Recap,
             sample: Vec<sample::Snippet>,
+            dossiers: Vec<dossier::Dossier>,
         }
         let rows = sample.finish(found.t3.as_deref().zip(app.as_ref()), &sessions, &args.sample);
-        serde_json::to_vec(&ScanOutput { recap: &recap, sample: rows })
+        let dossiers = dossier::dossiers(&sessions, &outcome.decisions, &extra.behaviour, &args.sample, args.pi_family, &mut time::Clock::default());
+        serde_json::to_vec(&ScanOutput { recap: &recap, sample: rows, dossiers })
     } else {
         serde_json::to_vec_pretty(&recap)
     }.expect("recap serialises");
@@ -356,11 +443,23 @@ fn main() -> ExitCode {
     if let Some(e) = &t3_error {
         eprintln!("T3 Code's record was not read: {e}");
     }
+    if let Some(e) = &oc_warning {
+        eprintln!("{e}");
+    }
+    if let Some(e) = &cur_warning {
+        eprintln!("{e}");
+    }
     if scans.future > 0 {
         eprintln!("skipped {} future records (dated more than 24 hours after scan start)", scans.future);
     }
     if unreadable_files > 0 {
         eprintln!("skipped {unreadable_files} unreadable files");
+    }
+    if skipped_records > 0 {
+        eprintln!("skipped {skipped_records} oversized records (marked coverage partial)");
+    }
+    if truncated_records > 0 {
+        eprintln!("truncated {truncated_records} oversized text records at adapter cap");
     }
     if args.quiet {
         return ExitCode::SUCCESS;
@@ -370,10 +469,11 @@ fn main() -> ExitCode {
     let lines: u64 = sessions.iter().map(|s| s.counts.lines).sum();
     let bad: u64 = sessions.iter().map(|s| s.counts.bad).sum();
     eprintln!(
-        "homes: claude-code {}  codex {}  pi {}  t3 {}   files {n_files}  on disk {:.2} GB  decoded {:.2} GB  lines {lines}  unreadable lines {bad}",
+        "homes: claude-code {}  codex {}  pi {}  oh-my-pi {}  t3 {}   files {n_files}  on disk {:.2} GB  decoded {:.2} GB  lines {lines}  unreadable lines {bad}",
         found.count(SourceId::ClaudeCode),
         found.count(SourceId::Codex),
         found.count(SourceId::Pi),
+        found.count(SourceId::OhMyPi),
         app.is_some() as u8,
         bytes_on_disk as f64 / 1e9,
         decoded as f64 / 1e9

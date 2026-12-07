@@ -50,3 +50,8 @@ insert into orchestration_v2_projection_messages values
 insert into orchestration_v2_projection_turn_items values
   ('i1', 't-main', 'r-main', 'p-main', 'run_interrupt_request', '2026-03-02T10:05:20Z', '{"message":"Stopped by user","startedAt":"2026-03-02T10:05:20Z"}'),
   ('i2', 't-main', 'r-main', 'p-main', 'run_interrupt_request', '2026-03-02T10:50:00Z', '{"message":"Superseded by a newer request","startedAt":"2026-03-02T10:50:00Z"}');
+
+create table projection_projects (project_id text primary key, workspace_root text not null);
+create table projection_threads (thread_id text primary key, project_id text not null, worktree_path text, deleted_at text);
+insert into projection_projects values ('proj-moonbase', '/Users/test/code/moonbase');
+insert into projection_threads values ('t-child', 'proj-moonbase', '/Users/test/.t3/worktrees/moonbase/task-7', null);

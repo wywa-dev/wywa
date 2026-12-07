@@ -15,6 +15,8 @@ Update on pull request #* which T3 Code is watching
 Delegated task node:
 Delegated task * reached a terminal state
 Delegated tasks * reached terminal states
+<codex_delegation>
+<openbot-developer-instructions>
 
 [brief-prefix]
 # A message that starts with one of these, and whose first line contains a word from
@@ -97,6 +99,7 @@ Task
 spawn_agent
 delegate_task
 subagent_spawn
+subagent
 
 [numbers]
 # A message longer than this is a brief, not something typed.

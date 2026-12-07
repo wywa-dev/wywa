@@ -86,6 +86,98 @@ pub fn prompt_blocks(mut kept: Vec<&str>, has_image: bool, quoted: bool) -> Type
     }
 }
 
+/// Strips Pi `<skill name="...">...</skill>` expansions so skill docs do not trip word-limit brief rules.
+pub fn strip_pi_skills(text: &str) -> Option<String> {
+    let (before, mut rest) = text.split_once("<skill name=\"")?;
+    let mut typed = before.to_owned();
+    loop {
+        let Some((_, after)) = rest.split_once("</skill>") else {
+            return None;
+        };
+        match after.split_once("<skill name=\"") {
+            Some((between, next)) => {
+                typed.push_str(between);
+                rest = next;
+            }
+            None => {
+                typed.push_str(after);
+                return Some(typed);
+            }
+        }
+    }
+}
+
+/// Chat-relay wrapper metadata (e.g. OpenClaw) carrying a person's relayed messages.
+/// Requires the heading on line 0 (no leading blank lines) immediately followed by a fenced
+/// JSON block whose body parses as a JSON object.
+pub fn chat_relay(text: &str) -> bool {
+    let rest = text.trim_start_matches([' ', '\t']);
+    let Some(after_head) = rest
+        .strip_prefix("Conversation info (untrusted metadata):")
+        .or_else(|| rest.strip_prefix("Sender (untrusted metadata):"))
+    else {
+        return false;
+    };
+    let Some(after_nl) = after_head
+        .strip_prefix('\n')
+        .or_else(|| after_head.strip_prefix("\r\n"))
+    else {
+        return false;
+    };
+    let after_ws = after_nl.trim_start_matches([' ', '\t']);
+    let Some(body) = after_ws
+        .strip_prefix("```json\n")
+        .or_else(|| after_ws.strip_prefix("```json\r\n"))
+    else {
+        return false;
+    };
+    let mut json_buf = String::new();
+    let mut closed = false;
+    for line in body.lines() {
+        if line.trim() == "```" {
+            closed = true;
+            break;
+        }
+        json_buf.push_str(line);
+        json_buf.push('\n');
+    }
+    if !closed {
+        return false;
+    }
+    serde_json::from_str::<serde_json::Value>(&json_buf)
+        .ok()
+        .is_some_and(|v| v.is_object())
+}
+
+/// Built-in Codex local slash command that never calls the model.
+pub fn is_codex_local_command(text: &str, c: &ClientRules) -> bool {
+    let t = text.trim();
+    if let Some(rest) = t.strip_prefix('/') {
+        let name = rest.split_whitespace().next().unwrap_or("");
+        if !name.contains('/') && c.is_local_command(name) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Unmistakable truncated CodexBar PTY status-probe fragment (`tus`, `atus`, `tatus`, `status/status`).
+pub fn is_codex_probe_fragment(text: &str) -> bool {
+    matches!(
+        text.trim().to_ascii_lowercase().as_str(),
+        "tus" | "atus" | "tatus" | "status/status"
+    )
+}
+
+/// Short words that CodexBar PTY probes can also emit, but which are valid ordinary prompts
+/// when part of a real conversation with responses or tool calls.
+pub fn is_codex_ambiguous_probe(text: &str) -> bool {
+    matches!(
+        text.trim().to_ascii_lowercase().as_str(),
+        "s" | "us" | "status" | "auth"
+    )
+}
+
 /// A Claude Code `history.jsonl` entry's `display`: a slash command shows
 /// as `/name args`, a shell line as `!command`.
 pub fn classify_history_display<'a>(display: &'a str, c: &ClientRules) -> Typed<'a> {
@@ -113,7 +205,7 @@ pub fn classify_history_display<'a>(display: &'a str, c: &ClientRules) -> Typed<
 pub fn machine_reason(text: &str) -> Option<&'static str> {
     let c = &ruleset::get().common;
     let t = text.trim_start();
-    if c.harness.iter().any(|h| h.matches(t)) {
+    if c.harness.iter().any(|h| h.matches(t)) || is_openclaw_dispatch(t) {
         return Some("harness template");
     }
     if is_delegation_brief(t) {
@@ -133,6 +225,54 @@ pub fn machine_reason(text: &str) -> Option<&'static str> {
         return Some("agent formatting");
     }
     None
+}
+
+/// Automated OpenClaw task dispatch:
+/// - `[Wed 2026-03-18 18:25 GMT]` followed by `# Task:`, `## Task:`, `PRIORITY TASK`, or a
+///   structured markdown heading (`# ...` / `## ...` with another `\n## ` section); or
+/// - `# Task:` / `## Task:` (optionally opening-quoted) paired with a structured `\n## ` section.
+/// Plain timestamped chat messages (`[Mon 2026-03-09 10:00 GMT] fix the parser`) stay human.
+fn is_openclaw_dispatch(t: &str) -> bool {
+    let mut after_ts = None;
+    if let Some(rest) = t.strip_prefix('[') {
+        if let Some((header, tail)) = rest.split_once(']') {
+            let mut parts = header.split_whitespace();
+            let day = parts.next().unwrap_or("");
+            let date = parts.next().unwrap_or("").as_bytes();
+            let time = parts.next().unwrap_or("").as_bytes();
+            let valid_day = matches!(day, "Mon" | "Tue" | "Wed" | "Thu" | "Fri" | "Sat" | "Sun");
+            let valid_date = date.len() == 10
+                && date[4] == b'-'
+                && date[7] == b'-'
+                && date[0..4].iter().all(u8::is_ascii_digit)
+                && date[5..7].iter().all(u8::is_ascii_digit)
+                && date[8..10].iter().all(u8::is_ascii_digit);
+            let valid_time = time.len() >= 5
+                && time[2] == b':'
+                && time[0..2].iter().all(u8::is_ascii_digit)
+                && time[3..5].iter().all(u8::is_ascii_digit);
+            if valid_day && valid_date && valid_time {
+                after_ts = Some(tail.trim_start());
+            }
+        }
+    }
+    if let Some(after) = after_ts {
+        let task = after
+            .strip_prefix("##")
+            .or_else(|| after.strip_prefix('#'))
+            .map(str::trim_start)
+            .is_some_and(|s| s.starts_with("Task:"));
+        if task || after.starts_with("PRIORITY TASK") || (after.starts_with('#') && after.contains("\n## ")) {
+            return true;
+        }
+        return false;
+    }
+    let body = t.strip_prefix('"').map_or(t, str::trim_start);
+    let after_hash = body
+        .strip_prefix("##")
+        .or_else(|| body.strip_prefix('#'))
+        .map(str::trim_start);
+    after_hash.is_some_and(|s| s.starts_with("Task:")) && body.contains("\n## ")
 }
 
 /// `#12`, `PR #12` or `PR#12` at the start, followed by a word break.
@@ -166,12 +306,55 @@ pub fn is_delegation_brief(text: &str) -> bool {
         && c.brief_first_line.iter().any(|w| first_line.contains(w.as_str()))
 }
 
-/// The repository name in a git remote URL.
+/// The repository name in a git remote URL (display label).
 pub fn repo_name(url: &str) -> Option<String> {
     let last = url.trim_end_matches('/').rsplit(['/', ':']).next()?;
     let name = last.strip_suffix(".git").unwrap_or(last);
     let ok = !name.is_empty() && name.len() <= 64 && name.bytes().all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c));
     ok.then(|| name.to_string())
+}
+
+/// Canonical repository identity from a git remote URL (host + owner/path, lowercased,
+/// without `.git`), so `https://github.com/org-a/api.git` and `git@github.com:org-a/api.git`
+/// share one key while `org-b/api.git` stays distinct.
+pub fn repo_key(url: &str) -> Option<String> {
+    let raw = url.trim();
+    if raw.is_empty() || repo_name(raw).is_none() {
+        return None;
+    }
+    let no_scheme = raw
+        .split_once("://")
+        .map(|(_, rest)| rest)
+        .unwrap_or(raw);
+    let no_user = match no_scheme.split_once('@') {
+        Some((user, rest)) if !user.contains('/') && !user.contains(':') => rest,
+        _ => no_scheme,
+    };
+    // Convert SCP-style `host:owner/repo` (colon before first slash) to `host/owner/repo`.
+    let normalized = match no_user.split_once(':') {
+        Some((host, path)) if !host.contains('/') && !path.is_empty() && !path.chars().next().is_some_and(|c| c.is_ascii_digit()) => {
+            format!("{host}/{path}")
+        }
+        _ => no_user.to_string(),
+    };
+    let trimmed = normalized.trim_end_matches('/');
+    let stripped = trimmed.strip_suffix(".git").unwrap_or(trimmed);
+    let key = match stripped.split_once('/') {
+        Some((host, path)) => {
+            let host_low = host.to_ascii_lowercase();
+            let host_only = host_low.split(':').next().unwrap_or(&host_low);
+            if matches!(
+                host_only,
+                "github.com" | "gitlab.com" | "bitbucket.org" | "dev.azure.com" | "ssh.dev.azure.com"
+            ) {
+                format!("{host_low}/{}", path.to_ascii_lowercase())
+            } else {
+                format!("{host_low}/{path}")
+            }
+        }
+        None => stripped.to_ascii_lowercase(),
+    };
+    (!key.is_empty()).then_some(key)
 }
 
 /// Identifies a message for the loop rule: the same text, word for word,
@@ -211,8 +394,26 @@ pub fn is_start_tool(name: &str) -> bool {
     ruleset::get().common.start_tools.iter().any(|t| t == last)
 }
 
+fn mcp_tool_tail(lower: &str) -> &str {
+    if let Some((_, tail)) = lower.rsplit_once("__") {
+        tail
+    } else if let Some(rest) = lower.strip_prefix("mcp_") {
+        rest.split_once('_').map_or(lower, |(_, tail)| tail)
+    } else {
+        lower
+    }
+}
+
 pub fn is_spawn_tool(name: &str) -> bool {
-    ruleset::get().common.spawn_tools.iter().any(|t| name == t || name.strip_suffix(t.as_str()).is_some_and(|p| p.ends_with("__")))
+    let lower = name.to_ascii_lowercase();
+    let tool = mcp_tool_tail(&lower);
+    ruleset::get().common.spawn_tools.iter().any(|t| tool.eq_ignore_ascii_case(t))
+}
+
+/// T3 Code's `pull_request_create` MCP tool under any client's MCP prefix.
+pub fn is_pr_tool(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    mcp_tool_tail(&lower) == "pull_request_create"
 }
 
 /// Identifies a message by its opening, so text an agent sent can be
@@ -301,6 +502,28 @@ pub fn normalize(text: &str) -> String {
         out.extend(c.to_lowercase());
     }
     out
+}
+
+pub fn digest(text: &str) -> u64 {
+    let n = normalize(text);
+    if n.is_empty() {
+        0
+    } else {
+        hash(n.as_bytes()) | 1
+    }
+}
+
+pub fn never_ran(result: &str) -> bool {
+    const RAN: [&str; 4] = ["exit code", "exited with code", "exit status", "wall time"];
+    const NEVER: [&str; 18] = [
+        "doesn't want to proceed", "does not want to proceed", "tool use was rejected",
+        "rejected by user", "rejected by the user", "user rejected", "declined",
+        "has been denied", "was denied", "denied this tool", "permission to use",
+        "not allowed", "blocked", "interrupted by user", "aborted by user",
+        "aborted", "cancelled", "canceled",
+    ];
+    let t = result.to_lowercase();
+    !RAN.iter().any(|m| t.contains(m)) && NEVER.iter().any(|m| t.contains(m))
 }
 
 pub fn word_count(text: &str) -> usize {
@@ -456,7 +679,26 @@ mod tests {
         assert!(is_message_tool("mcp__t3-code__t3_worktree_handoff"));
         assert!(!is_message_tool("Read"));
         assert!(!is_message_tool("Bash"));
-        assert!(is_spawn_tool("Agent") && is_spawn_tool("mcp__t3-code__delegate_task") && !is_spawn_tool("Read"));
+        assert!(
+            is_spawn_tool("Agent")
+                && is_spawn_tool("Task")
+                && is_spawn_tool("task")
+                && is_spawn_tool("mcp__t3-code__delegate_task")
+                && is_spawn_tool("mcp_t3-code_delegate_task")
+                && is_spawn_tool("subagent_spawn")
+                && is_spawn_tool("subagent")
+                && !is_spawn_tool("bg_task")
+                && !is_spawn_tool("followup_task")
+                && !is_spawn_tool("mcp__t3-code__followup_task")
+                && !is_spawn_tool("mcp_t3-code_followup_task")
+                && !is_spawn_tool("Read")
+        );
+        assert!(
+            is_pr_tool("pull_request_create")
+                && is_pr_tool("mcp__t3-code__pull_request_create")
+                && is_pr_tool("mcp_t3-code_pull_request_create")
+                && !is_pr_tool("mcp__t3-code__pull_request_list")
+        );
         let sent = "Please rebase the branch onto main and push it, then tell me when checks pass.";
         assert_eq!(fingerprint(sent), fingerprint(&format!("  {}  ", sent.to_uppercase())));
         assert_eq!(fingerprint("continue"), None);
@@ -466,10 +708,26 @@ mod tests {
     }
 
     #[test]
-    fn repo_names() {
+    fn repo_names_and_keys() {
         assert_eq!(repo_name("https://github.com/someone/moonbase.git").as_deref(), Some("moonbase"));
         assert_eq!(repo_name("git@github.com:someone/tide-pool").as_deref(), Some("tide-pool"));
         assert_eq!(repo_name(""), None);
+        assert_eq!(
+            repo_key("https://github.com/org-a/api.git"),
+            repo_key("git@github.com:org-a/api.git"),
+        );
+        assert_ne!(
+            repo_key("https://github.com/org-a/api.git"),
+            repo_key("https://github.com/org-b/api.git"),
+        );
+    }
+
+    #[test]
+    fn chat_relay_requires_line_zero_and_valid_json_object() {
+        assert!(chat_relay("Conversation info (untrusted metadata):\n```json\n{\"chat\":\"c1\"}\n```\nhello"));
+        assert!(!chat_relay("\nConversation info (untrusted metadata):\n```json\n{\"chat\":\"c1\"}\n```\nhello"));
+        assert!(!chat_relay("Sender (untrusted metadata):\n```json\n{not json}\n```\nhello"));
+        assert!(!chat_relay("Sender (untrusted metadata):\n```json\n[1,2]\n```\nhello"));
     }
 
     #[test]

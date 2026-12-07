@@ -23,6 +23,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 pub enum Start {
     Person,
     Agent,
+    Script,
     Unknown,
 }
 
@@ -31,6 +32,7 @@ impl Start {
         match self {
             Start::Person => "person",
             Start::Agent => "agent",
+            Start::Script => "script",
             Start::Unknown => "unknown",
         }
     }
@@ -59,17 +61,27 @@ pub enum PromptSource {
     Claude,
     Codex,
     Pi,
+    OhMyPi,
+    OpenCode,
+    Antigravity,
+    Cursor,
+    GeminiCli,
     T3,
 }
 
 impl PromptSource {
-    pub const ALL: [Self; 4] = [Self::Claude, Self::Codex, Self::Pi, Self::T3];
+    pub const ALL: [Self; 9] = [Self::Claude, Self::Codex, Self::Pi, Self::OhMyPi, Self::OpenCode, Self::Antigravity, Self::Cursor, Self::GeminiCli, Self::T3];
 
     pub fn id(self) -> &'static str {
         match self {
             Self::Claude => "claude-code",
             Self::Codex => "codex",
             Self::Pi => "pi",
+            Self::OhMyPi => "oh-my-pi",
+            Self::OpenCode => "opencode",
+            Self::Antigravity => "antigravity",
+            Self::Cursor => "cursor",
+            Self::GeminiCli => "gemini-cli",
             Self::T3 => "t3",
         }
     }
@@ -79,6 +91,11 @@ impl PromptSource {
             SourceId::ClaudeCode => PromptSource::Claude,
             SourceId::Codex => PromptSource::Codex,
             SourceId::Pi => PromptSource::Pi,
+            SourceId::OhMyPi => PromptSource::OhMyPi,
+            SourceId::OpenCode => PromptSource::OpenCode,
+            SourceId::Antigravity => PromptSource::Antigravity,
+            SourceId::Cursor => PromptSource::Cursor,
+            SourceId::GeminiCli => PromptSource::GeminiCli,
         }
     }
 }
@@ -115,10 +132,14 @@ pub struct Decision {
 }
 
 impl Decision {
-    /// What every surface means by a session started by agents: an agent, a harness or a script started it,
-    /// so every subagent and every session with a known parent, as the story's lanes and moons count it.
+    /// What every surface means by a session started by agents: another agent or harness started it,
+    /// including subagents and sessions with a known parent, but excluding scripted batch runs.
     pub fn started_by_agents(&self) -> bool {
-        self.subagent || self.start == Start::Agent || self.parent.is_some()
+        self.subagent || self.start == Start::Agent || (self.start != Start::Script && self.parent.is_some())
+    }
+
+    pub fn is_scripted(&self) -> bool {
+        !self.subagent && self.start == Start::Script
     }
 }
 
@@ -141,6 +162,8 @@ pub struct Outcome {
     pub decisions: Vec<Decision>,
     /// The person's prompts whose session record is gone or was never on disk.
     pub orphan_prompts: Vec<Prompt>,
+    /// Of those from prompt history, when each was sent and the folder it was sent in, where the history says.
+    pub orphan_folders: Vec<(Ms, String)>,
     pub stats: Stats,
 }
 
@@ -192,8 +215,9 @@ impl Sent {
     }
 
     /// How long before `at` another session's agent last called a message tool.
+    /// Accepts at most 1 s of clock skew so a session opened before an unrelated tool call is not blamed on it.
     fn call_gap(&self, at: Ms, not: usize) -> Option<Ms> {
-        let end = self.calls.partition_point(|(t, _)| *t <= at + self.skew);
+        let end = self.calls.partition_point(|(t, _)| *t <= at + 1000);
         self.calls[..end].iter().rev().find(|(_, i)| *i != not).map(|(t, _)| at - t)
     }
 
@@ -233,18 +257,31 @@ fn templates<'a>(groups: impl Iterator<Item = &'a [Msg]>) -> HashSet<u64> {
     sessions.into_iter().filter(|(_, c)| *c >= n).map(|(f, _)| f).collect()
 }
 
+fn interactive_tool_exempt(source: SourceId, subagent: bool, rule: &str) -> bool {
+    !subagent
+        && matches!(source, SourceId::OpenCode | SourceId::Antigravity | SourceId::Cursor | SourceId::GeminiCli)
+        && matches!(rule, "over the word limit" | "agent formatting")
+}
+
+fn chat_relay_exempt(m: &Msg, rule: &str) -> bool {
+    m.chat_relay && matches!(rule, "over the word limit" | "agent formatting" | "template")
+}
+
 /// What the rules say one message is, given who started its session.
-fn message_rule(m: &Msg, sent: &Sent, tpl: &HashSet<u64>, me: Option<usize>) -> Option<&'static str> {
+fn message_rule(m: &Msg, sent: &Sent, tpl: &HashSet<u64>, me: Option<usize>, source: SourceId, subagent: bool) -> Option<&'static str> {
     if m.quoted {
         return None;
     }
     if sent.of_message(m, me).is_some() {
         return Some("sent by another agent");
     }
-    if let Some(r) = m.machine {
-        return Some(r);
+    let rule = m
+        .machine
+        .or_else(|| m.template.filter(|t| tpl.contains(t)).map(|_| "template"))?;
+    if interactive_tool_exempt(source, subagent, rule) || chat_relay_exempt(m, rule) {
+        return None;
     }
-    m.template.filter(|t| tpl.contains(t)).map(|_| "template")
+    Some(rule)
 }
 
 pub struct Input<'a> {
@@ -272,9 +309,14 @@ pub fn decide(input: Input) -> Outcome {
     }
 
     let mut hist_groups: BTreeMap<(SourceId, String), Vec<Msg>> = BTreeMap::new();
+    let mut hist_folders: HashMap<(SourceId, String), String> = HashMap::new();
     for e in history {
+        if let Some(folder) = e.project {
+            hist_folders.entry((e.source, e.session.clone())).or_insert(folder);
+        }
         hist_groups.entry((e.source, e.session)).or_default().push(e.msg);
     }
+    let mut orphan_folders: Vec<(Ms, String)> = Vec::new();
     for v in hist_groups.values_mut() {
         v.sort_by_key(|m| m.ts);
     }
@@ -293,52 +335,116 @@ pub fn decide(input: Input) -> Outcome {
         let live: Vec<&Msg> = s.msgs.iter().enumerate().filter(|(j, _)| !dup[i][*j]).map(|(_, m)| m).collect();
         let first = live.iter().find(|m| !m.sidechain).copied();
         let mut parent = None;
+        let dont_ask_multi_turn = s.origin == Origin::Scripted
+            && s.origin_rule == Some("dontAsk")
+            && live
+                .iter()
+                .any(|m| {
+                    !m.sidechain
+                        && !first.is_some_and(|f| std::ptr::eq(f, *m))
+                        && message_rule(m, &sent, &tpl, Some(i), s.source, false).is_none()
+                });
         let (start, tier, rule) = if s.origin == Origin::Subagent {
             parent = s.parent.as_deref().and_then(|p| by_id.get(p).copied()).filter(|p| *p != i);
             (Start::Agent, Tier::Structure, s.origin_rule.unwrap_or("subagent"))
-        } else if s.origin == Origin::Fork {
-            (Start::Person, Tier::Structure, "Pi fork")
+        } else if s.origin == Origin::Scripted && !dont_ask_multi_turn {
+            (Start::Script, Tier::Structure, s.origin_rule.unwrap_or("script client"))
+        } else if s.origin == Origin::Fork && !first.is_some_and(|m| !m.quoted && m.machine == Some("harness template")) {
+            (Start::Person, Tier::Structure, s.origin_rule.unwrap_or("Pi fork"))
         } else if let Some(sender) = first.and_then(|m| sent.of_first(m, &s.first.alt, Some(i))) {
             parent = Some(sender);
             (Start::Agent, Tier::Structure, "first message sent by another agent")
-        } else if first.and_then(|m| sent.call_gap(m.ts, i)).is_some_and(|g| g <= sent.start_window) {
+        } else if first.is_some_and(|m| m.chat_relay) {
+            let m = first.unwrap();
+            match m
+                .machine
+                .filter(|_| !m.quoted)
+                .or_else(|| m.template.filter(|t| !m.quoted && tpl.contains(t)).map(|_| "template"))
+                .filter(|r| !chat_relay_exempt(m, r))
+            {
+                Some(r) => (Start::Agent, Tier::Rules, r),
+                None => (Start::Person, Tier::Rules, "chat relay"),
+            }
+        } else if first.and_then(|m| sent.call_gap(m.ts, i)).is_some_and(|g| g >= -1000 && g <= sent.start_window) {
             (Start::Agent, Tier::Rules, "opened just after an agent's message tool call")
-        } else if s.origin == Origin::Scripted {
-            (Start::Agent, Tier::Rules, s.origin_rule.unwrap_or("script client"))
         } else if let Some(m) = first {
-            match m.machine.filter(|_| !m.quoted).or_else(|| m.template.filter(|t| tpl.contains(t)).map(|_| "template")) {
+            let sub = s.origin == Origin::Subagent;
+            match m
+                .machine
+                .filter(|_| !m.quoted)
+                .or_else(|| m.template.filter(|t| !m.quoted && tpl.contains(t)).map(|_| "template"))
+                .filter(|r| !interactive_tool_exempt(s.source, sub, r))
+            {
                 Some(r) => (Start::Agent, Tier::Rules, r),
                 None => (Start::Person, Tier::Rules, "no agent rule matched"),
             }
+        } else if !live.is_empty() {
+            (Start::Agent, Tier::Structure, "sidechain session")
         } else {
             (Start::Unknown, Tier::Rules, "no message")
         };
         let mut voices: VoiceCounts = [0; 3];
         let mut prompts = Vec::new();
+        let is_sub = s.origin == Origin::Subagent;
+        let top_interactive = !is_sub && s.origin != Origin::Scripted;
+        let (followups_total, followups_unmatched) = if start == Start::Agent && top_interactive {
+            let mut total = 0usize;
+            let mut unmatched = 0usize;
+            for m in &live {
+                if m.sidechain || first.is_some_and(|f| std::ptr::eq(f, *m)) {
+                    continue;
+                }
+                total += 1;
+                if message_rule(m, &sent, &tpl, Some(i), s.source, is_sub).is_none() {
+                    unmatched += 1;
+                }
+            }
+            (total, unmatched)
+        } else {
+            (0, 0)
+        };
+        let (start, rule) = if start == Start::Agent
+            && top_interactive
+            && rule == "over the word limit"
+            && followups_unmatched >= 10
+            && followups_unmatched * 100 >= followups_total * 85
+        {
+            (Start::Person, "multi-turn conversation")
+        } else {
+            (start, rule)
+        };
+        let person_followups = start == Start::Agent && top_interactive && followups_unmatched >= 3;
         let mut interruptions = if start == Start::Person { s.interruptions.clone() } else { Vec::new() };
-        for m in &live {
-            let v = match start {
-                _ if m.sidechain => 1,
-                Start::Unknown => 2,
-                Start::Agent if first.is_some_and(|f| std::ptr::eq(f, *m)) => 1,
-                Start::Agent => {
-                    if message_rule(m, &sent, &tpl, Some(i)).is_some() {
-                        1
-                    } else {
-                        2
+        if start != Start::Script {
+            for m in &live {
+                let v = match start {
+                    _ if m.sidechain => 1,
+                    Start::Script => unreachable!(),
+                    Start::Unknown => 2,
+                    Start::Agent if first.is_some_and(|f| std::ptr::eq(f, *m)) => 1,
+                    Start::Agent => {
+                        if message_rule(m, &sent, &tpl, Some(i), s.source, is_sub).is_some() {
+                            1
+                        } else if person_followups {
+                            interruptions.extend(s.abort_before.get(&m.key));
+                            prompts.push(Prompt { ts: m.ts, correction: m.correction, source: PromptSource::of(s.source) });
+                            0
+                        } else {
+                            2
+                        }
                     }
-                }
-                Start::Person => {
-                    if message_rule(m, &sent, &tpl, Some(i)).is_some() {
-                        1
-                    } else {
-                        interruptions.extend(s.abort_before.get(&m.key));
-                        prompts.push(Prompt { ts: m.ts, correction: m.correction, source: PromptSource::of(s.source) });
-                        0
+                    Start::Person => {
+                        if message_rule(m, &sent, &tpl, Some(i), s.source, is_sub).is_some() {
+                            1
+                        } else {
+                            interruptions.extend(s.abort_before.get(&m.key));
+                            prompts.push(Prompt { ts: m.ts, correction: m.correction, source: PromptSource::of(s.source) });
+                            0
+                        }
                     }
-                }
-            };
-            voices[v] += 1;
+                };
+                voices[v] += 1;
+            }
         }
         decisions.push(Decision {
             subagent: s.origin == Origin::Subagent,
@@ -362,20 +468,36 @@ pub fn decide(input: Input) -> Outcome {
     let mut matched: HashSet<&str> = HashSet::new();
     if let Some(app) = app {
         for (i, s) in ss.iter().enumerate() {
-            let Some((key, rec)) = app.sessions.get_key_value(s.id.to_ascii_lowercase().as_str()) else { continue };
+            let found = if s.source == SourceId::OpenCode {
+                app.sessions.get_key_value(s.id.as_str())
+            } else {
+                app.sessions
+                    .get_key_value(s.id.as_str())
+                    .or_else(|| app.sessions.get_key_value(s.id.to_ascii_lowercase().as_str()))
+            };
+            let Some((key, rec)) = found else { continue };
             matched.insert(key.as_str());
             if rec.started_by == Who::System {
                 stats.app_sessions_imported += 1;
+                if rec.subagent {
+                    let d = &mut decisions[i];
+                    d.subagent = true;
+                    d.start = Start::Agent;
+                    if let Some(p) = rec.parent.as_deref().and_then(|p| by_id.get(p).copied()).filter(|p| *p != i) {
+                        d.parent = Some(p);
+                    }
+                }
                 continue;
             }
             stats.app_sessions_matched += 1;
             let d = &mut decisions[i];
-            d.start = if rec.started_by == Who::Person { Start::Person } else { Start::Agent };
+            d.subagent |= rec.subagent;
+            d.start = if rec.started_by == Who::Person && !d.subagent { Start::Person } else { Start::Agent };
             d.tier = Tier::AppRecord;
             d.rule = "app record";
             if let Some(p) = rec.parent.as_deref().and_then(|p| by_id.get(p).copied()).filter(|p| *p != i) {
                 d.parent = Some(p);
-            } else if s.source == SourceId::Pi && rec.started_by == Who::Person && !d.subagent {
+            } else if s.source.is_pi_family() && rec.started_by == Who::Person && !d.subagent {
                 d.parent = None;
             }
             d.prompts = rec
@@ -443,7 +565,7 @@ pub fn decide(input: Input) -> Outcome {
         }
         let repeats = crate::ruleset::get().common.loop_repeats;
         let rule_of = |m: &Msg| -> Option<&'static str> {
-            message_rule(m, &sent, &tpl, None).or_else(|| m.loop_key.filter(|k| !m.quoted && loops[k] >= repeats).map(|_| "loop"))
+            message_rule(m, &sent, &tpl, None, *source, false).or_else(|| m.loop_key.filter(|k| !m.quoted && loops[k] >= repeats).map(|_| "loop"))
         };
         if let Some(r) = rule_of(first) {
             *stats.history_dropped.entry(r).or_insert(0) += open.len() as u64;
@@ -455,12 +577,15 @@ pub fn decide(input: Input) -> Outcome {
                 None => {
                     stats.history_prompts += 1;
                     orphan_prompts.push(Prompt { ts: m.ts, correction: m.correction, source: PromptSource::of(*source) });
+                    if let Some(folder) = hist_folders.get(&(*source, sid.clone())) {
+                        orphan_folders.push((m.ts, folder.clone()));
+                    }
                 }
             }
         }
     }
     orphan_prompts.sort_by_key(|p| p.ts);
-    Outcome { decisions, orphan_prompts, stats }
+    Outcome { decisions, orphan_prompts, orphan_folders, stats }
 }
 
 /// Rules alone scored against the app record, over the sessions it has.
@@ -499,8 +624,8 @@ pub fn score(decisions: &[Decision]) -> Score {
         match (d.rules_start, truth) {
             (Start::Person, Start::Person) => sc.tp += 1,
             (Start::Person, _) => sc.fp += 1,
-            (Start::Agent, Start::Person) => sc.fn_ += 1,
-            (Start::Agent, _) => sc.tn += 1,
+            (Start::Agent | Start::Script, Start::Person) => sc.fn_ += 1,
+            (Start::Agent | Start::Script, _) => sc.tn += 1,
             (Start::Unknown, Start::Person) => sc.unknown_person += 1,
             (Start::Unknown, _) => sc.unknown_agent += 1,
         }
@@ -553,7 +678,7 @@ mod tests {
             child.emit(Event::Prompt { ts: 2, key: 1, text: task, quoted: false });
             let sessions = [sender.finish(0).unwrap(), child.finish(0).unwrap()];
             let mut app = AppRecord::default();
-            app.sessions.insert("child".into(), T3Session { started_by: Who::Person, parent: None, messages: vec![], stops: vec![] });
+            app.sessions.insert("child".into(), T3Session { started_by: Who::Person, subagent: false, parent: None, messages: vec![], stops: vec![] });
             let result = decide(Input { sessions: &sessions, history: vec![], app: Some(&app) });
             let child = &result.decisions[1];
             assert_eq!(child.start, Start::Person);
@@ -569,5 +694,261 @@ mod tests {
         assert!(decision(false, Start::Person, Some(0)).started_by_agents(), "a known parent, though T3 says the person");
         assert!(!decision(false, Start::Person, None).started_by_agents());
         assert!(!decision(false, Start::Unknown, None).started_by_agents());
+    }
+
+    #[test]
+    fn pi_skill_expansions_and_negative_call_gaps_stay_person_started() {
+        use crate::event::{Event, Sink};
+        use crate::session::SessionAcc;
+        let big_skill = format!("<skill name=\"lint\">{}</skill>\nrun this", "word ".repeat(450));
+        let mut pi = SessionAcc::new(SourceId::Pi, "pi-skill-1".into(), 0, 100_000);
+        pi.emit(Event::Prompt { ts: 10_000, key: 1, text: &big_skill, quoted: false });
+        pi.emit(Event::Prompt { ts: 20_000, key: 2, text: "looks good, continue", quoted: false });
+
+        let mut human = SessionAcc::new(SourceId::Codex, "human-early".into(), 0, 100_000);
+        human.emit(Event::Prompt { ts: 50_000, key: 3, text: "fix the build", quoted: false });
+        human.emit(Event::Prompt { ts: 60_000, key: 4, text: "try again", quoted: false });
+
+        // Another session calls a spawn tool 3.8 s AFTER human opened.
+        let mut caller = SessionAcc::new(SourceId::Codex, "caller".into(), 0, 100_000);
+        caller.emit(Event::Prompt { ts: 40_000, key: 5, text: "start worker", quoted: false });
+        caller.emit(Event::ToolCall { ts: 53_800, name: "spawn_agent", done: false });
+
+        let sessions = [pi.finish(0).unwrap(), human.finish(0).unwrap(), caller.finish(0).unwrap()];
+        let out = decide(Input { sessions: &sessions, history: vec![], app: None });
+        assert_eq!(out.decisions[0].start, Start::Person);
+        assert_eq!(out.decisions[0].voices, [2, 0, 0]);
+        assert_eq!(out.decisions[1].start, Start::Person);
+        assert_eq!(out.decisions[1].voices, [2, 0, 0]);
+    }
+
+    #[test]
+    fn multi_turn_human_followups_resolve_instead_of_uncertain() {
+        use crate::event::{Event, Sink};
+        use crate::session::SessionAcc;
+        let long_doc = "spec ".repeat(500);
+        let mut s = SessionAcc::new(SourceId::Pi, "pi-long-doc".into(), 0, 500_000);
+        s.emit(Event::Prompt { ts: 1_000, key: 1, text: &long_doc, quoted: false });
+        for k in 2..=12u64 {
+            s.emit(Event::Prompt { ts: (k as i64) * 10_000, key: k, text: "next step please", quoted: false });
+        }
+        let mut handed = SessionAcc::new(SourceId::Codex, "handed".into(), 0, 500_000);
+        handed.emit(Event::Prompt { ts: 1_000, key: 100, text: "Act as the worker agent.\n\nDo the build.", quoted: false });
+        for k in 101..=104u64 {
+            handed.emit(Event::Prompt { ts: ((k - 100) as i64) * 10_000, key: k, text: "adjust that margin", quoted: false });
+        }
+        let sessions = [s.finish(0).unwrap(), handed.finish(0).unwrap()];
+        let out = decide(Input { sessions: &sessions, history: vec![], app: None });
+        assert_eq!(out.decisions[0].start, Start::Person);
+        assert_eq!(out.decisions[0].voices[2], 0);
+        assert_eq!(out.decisions[1].start, Start::Agent);
+        assert_eq!(out.decisions[1].voices, [4, 1, 0]);
+    }
+
+    #[test]
+    fn claude_dont_ask_requires_programmatic_entrypoint_and_preserves_interactive_cli() {
+        use crate::session::SessionAcc;
+        // interactive cli with permissionMode=dontAsk must keep its prompt.
+        let mut st_cli = crate::claude::State::default();
+        let mut cli = SessionAcc::new(SourceId::ClaudeCode, "cli-dontask".into(), 0, i64::MAX);
+        let cli_line = br#"{"type":"user","timestamp":"2026-05-10T10:00:00.000Z","entrypoint":"cli","permissionMode":"dontAsk","uuid":"u1","message":{"role":"user","content":"fix the parser"}}"#;
+        assert!(crate::claude::line(cli_line, &mut st_cli, &mut cli));
+
+        // Programmatic sdk-cli with permissionMode=dontAsk is scripted.
+        let mut st_sdk = crate::claude::State::default();
+        let mut sdk = SessionAcc::new(SourceId::ClaudeCode, "eval-batch-1".into(), 0, i64::MAX);
+        let sdk_line = br#"{"type":"user","timestamp":"2026-05-10T10:00:00.000Z","entrypoint":"sdk-cli","permissionMode":"dontAsk","uuid":"u2","message":{"role":"user","content":"run eval task 42"}}"#;
+        assert!(crate::claude::line(sdk_line, &mut st_sdk, &mut sdk));
+
+        // Programmatic entrypoint with explicit human origin stays interactive.
+        let mut st_hum = crate::claude::State::default();
+        let mut hum = SessionAcc::new(SourceId::ClaudeCode, "t3-human".into(), 0, i64::MAX);
+        let hum_line = br#"{"type":"user","timestamp":"2026-05-10T10:00:00.000Z","entrypoint":"t3-code","permissionMode":"dontAsk","origin":{"kind":"human"},"uuid":"u3","message":{"role":"user","content":"check tests"}}"#;
+        assert!(crate::claude::line(hum_line, &mut st_hum, &mut hum));
+
+        let sessions = [cli.finish(0).unwrap(), sdk.finish(0).unwrap(), hum.finish(0).unwrap()];
+        let out = decide(Input { sessions: &sessions, history: vec![], app: None });
+        assert_eq!(out.decisions[0].start, Start::Person);
+        assert!(!out.decisions[0].is_scripted());
+        assert_eq!(out.decisions[0].prompts.len(), 1);
+        assert_eq!(out.decisions[0].voices, [1, 0, 0]);
+
+        assert_eq!(out.decisions[1].start, Start::Script);
+        assert!(out.decisions[1].is_scripted());
+        assert!(!out.decisions[1].started_by_agents());
+        assert_eq!(out.decisions[1].voices, [0, 0, 0]);
+        assert!(out.decisions[1].prompts.is_empty());
+
+        assert_eq!(out.decisions[2].start, Start::Person);
+        assert_eq!(out.decisions[2].prompts.len(), 1);
+    }
+
+    #[test]
+    fn pi_relay_envelope_requires_message_boundary_and_never_flips_agent_start() {
+        use crate::event::{Event, Sink};
+        use crate::session::SessionAcc;
+        // Pi session starting with long agent brief + later message
+        // quoting "Sender (untrusted metadata):" must stay Start::Agent.
+        let long_brief = "brief ".repeat(450);
+        let mut quoted_later = SessionAcc::new(SourceId::Pi, "pi-quoted-later".into(), 0, 100_000);
+        quoted_later.emit(Event::Prompt { ts: 10_000, key: 1, text: &long_brief, quoted: false });
+        quoted_later.emit(Event::Prompt {
+            ts: 20_000,
+            key: 2,
+            text: "Look at this log:\nSender (untrusted metadata):\n{\"id\":\"u1\"}",
+            quoted: false,
+        });
+
+        // Genuine OpenClaw relay at line 0 with fenced JSON envelope stays Start::Person.
+        let relay_msg = format!(
+            "Conversation info (untrusted metadata):\n```json\n{{\"chat\":\"c1\"}}\n```\n{}",
+            "details ".repeat(450)
+        );
+        let mut genuine_relay = SessionAcc::new(SourceId::Pi, "pi-relay".into(), 0, 100_000);
+        genuine_relay.emit(Event::Prompt { ts: 30_000, key: 3, text: &relay_msg, quoted: false });
+
+        let sessions = [quoted_later.finish(0).unwrap(), genuine_relay.finish(0).unwrap()];
+        let out = decide(Input { sessions: &sessions, history: vec![], app: None });
+        assert_eq!(out.decisions[0].start, Start::Agent, "mid-thread quoted heading must not flip session start");
+        assert_eq!(out.decisions[1].start, Start::Person, "complete line-0 fenced envelope stays person-started");
+    }
+
+    #[test]
+    fn opencode_and_antigravity_keep_long_human_briefs_while_flagging_structural_dispatches() {
+        use crate::event::{Event, Sink};
+        use crate::session::SessionAcc;
+        let mut dispatch = SessionAcc::new(SourceId::OpenCode, "oc-task".into(), 0, 100_000);
+        dispatch.emit(Event::Prompt {
+            ts: 10_000,
+            key: 1,
+            text: "[Thu 2026-03-26 15:15 GMT] # Task: fix: per-subcommand --help",
+            quoted: false,
+        });
+
+        let mut dispatch_ts = SessionAcc::new(SourceId::OpenCode, "oc-ts".into(), 0, 100_000);
+        dispatch_ts.emit(Event::Prompt {
+            ts: 11_000,
+            key: 11,
+            text: "[Wed 2026-03-18 18:25 GMT] PRIORITY TASK — Do NOT respond to heartbeats until done.",
+            quoted: false,
+        });
+
+        let mut dispatch_md = SessionAcc::new(SourceId::OpenCode, "oc-md".into(), 0, 100_000);
+        dispatch_md.emit(Event::Prompt {
+            ts: 12_000,
+            key: 12,
+            text: "\"\n## Task: Verify queue\n\n## Description\nCheck pending jobs.",
+            quoted: false,
+        });
+
+        let long_brief = "brief ".repeat(450);
+        let mut long_oc = SessionAcc::new(SourceId::OpenCode, "oc-long".into(), 0, 100_000);
+        long_oc.emit(Event::Prompt { ts: 15_000, key: 2, text: &long_brief, quoted: false });
+
+        let mut long_ag = SessionAcc::new(SourceId::Antigravity, "ag-long".into(), 0, 100_000);
+        long_ag.emit(Event::Prompt { ts: 16_000, key: 5, text: &long_brief, quoted: false });
+
+        let mut harness_ag = SessionAcc::new(SourceId::Antigravity, "ag-harness".into(), 0, 100_000);
+        harness_ag.emit(Event::Prompt {
+            ts: 17_000,
+            key: 6,
+            text: "<openbot-developer-instructions>\nRun the suite.",
+            quoted: false,
+        });
+
+        let mut two_turn_dontask = SessionAcc::new(SourceId::ClaudeCode, "cl-da-2t".into(), 0, 100_000);
+        two_turn_dontask.emit(Event::Session {
+            id: Some("cl-da-2t"),
+            parent: None,
+            cwd: None,
+            origin: Some((Origin::Scripted, "dontAsk")),
+        });
+        two_turn_dontask.emit(Event::Prompt { ts: 18_000, key: 7, text: "fix the typo", quoted: false });
+        two_turn_dontask.emit(Event::Prompt { ts: 19_000, key: 8, text: "now run tests", quoted: false });
+
+        let mut human = SessionAcc::new(SourceId::OpenCode, "oc-human".into(), 0, 100_000);
+        human.emit(Event::Prompt { ts: 20_000, key: 3, text: "[Mon 2026-03-09 10:00 GMT] fix the chart tooltip", quoted: false });
+
+        let mut sub = SessionAcc::new(SourceId::OpenCode, "oc-sub".into(), 0, 100_000);
+        sub.emit(Event::Session { id: None, parent: Some("oc-human"), cwd: None, origin: Some((Origin::Subagent, "OpenCode subagent")) });
+        sub.emit(Event::Prompt { ts: 25_000, key: 4, text: "check the build", quoted: false });
+
+        let sessions = [
+            dispatch.finish(0).unwrap(),
+            dispatch_ts.finish(0).unwrap(),
+            dispatch_md.finish(0).unwrap(),
+            long_oc.finish(0).unwrap(),
+            long_ag.finish(0).unwrap(),
+            harness_ag.finish(0).unwrap(),
+            two_turn_dontask.finish(0).unwrap(),
+            human.finish(0).unwrap(),
+            sub.finish(0).unwrap(),
+        ];
+        let out = decide(Input { sessions: &sessions, history: vec![], app: None });
+        assert_eq!(out.decisions[0].start, Start::Agent, "timestamped # Task: stays agent-started");
+        assert_eq!(out.decisions[1].start, Start::Agent, "timestamped OpenClaw priority dispatch stays agent-started");
+        assert_eq!(out.decisions[2].start, Start::Agent, "quoted ## Task: with ## section stays agent-started");
+        assert_eq!(out.decisions[3].start, Start::Person, "ordinary long OpenCode prompt stays person-started");
+        assert_eq!(out.decisions[3].voices, [1, 0, 0]);
+        assert_eq!(out.decisions[4].start, Start::Person, "ordinary long Antigravity prompt stays person-started");
+        assert_eq!(out.decisions[4].voices, [1, 0, 0]);
+        assert_eq!(out.decisions[5].start, Start::Agent, "structural harness wrapper in Antigravity stays agent-started");
+        assert_eq!(out.decisions[6].start, Start::Person, "2-turn dontAsk session with 1 human follow-up stays person-started");
+        assert_eq!(out.decisions[7].start, Start::Person);
+        assert_eq!(out.decisions[7].voices, [1, 0, 0]);
+        assert_eq!(out.decisions[8].start, Start::Agent);
+        assert!(out.decisions[8].subagent);
+    }
+
+    #[test]
+    fn root_level_claude_agent_files_link_parent_and_sidechain_only_sessions_start_as_agent() {
+        use crate::event::{Event, Sink};
+        use crate::session::SessionAcc;
+        let mut parent = SessionAcc::new(SourceId::ClaudeCode, "11111111-2222-3333-4444-555555555555".into(), 0, i64::MAX);
+        parent.emit(Event::Prompt { ts: 10_000, key: 1, text: "check the module", quoted: false });
+
+        let mut st = crate::claude::State::default();
+        let mut child = SessionAcc::new(SourceId::ClaudeCode, "agent-a1b2c3d4".into(), 0, i64::MAX);
+        crate::claude::start(true, None, "agent-a1b2c3d4", &mut st, &mut child);
+        let line = br#"{"type":"user","timestamp":"2026-05-10T10:00:05.000Z","isSidechain":true,"sessionId":"11111111-2222-3333-4444-555555555555","uuid":"u2","message":{"role":"user","content":"inspect module"}}"#;
+        assert!(crate::claude::line(line, &mut st, &mut child));
+
+        let mut side = SessionAcc::new(SourceId::ClaudeCode, "side-only".into(), 0, i64::MAX);
+        side.emit(Event::Relayed { ts: 20_000, key: 3, text: "background task" });
+
+        let sessions = [parent.finish(0).unwrap(), child.finish(0).unwrap(), side.finish(0).unwrap()];
+        let out = decide(Input { sessions: &sessions, history: vec![], app: None });
+        assert!(out.decisions[1].subagent);
+        assert_eq!(out.decisions[1].parent, Some(0));
+        assert_eq!(out.decisions[2].start, Start::Agent);
+        assert_eq!(out.decisions[2].rule, "sidechain session");
+    }
+
+    #[test]
+    fn mixed_case_opencode_t3_session_ids_match_once_without_double_counting() {
+        use crate::event::{Event, Sink};
+        use crate::session::SessionAcc;
+        use crate::t3::{T3Msg, T3Session};
+        for sid in ["ses_lower123", "ses_MixedCase456"] {
+            let mut oc = SessionAcc::new(SourceId::OpenCode, sid.into(), 0, i64::MAX);
+            oc.emit(Event::Prompt { ts: 10_000, key: 1, text: "implement chart", quoted: false });
+            let sessions = [oc.finish(0).unwrap()];
+            let mut app = AppRecord::default();
+            app.sessions.insert(
+                sid.into(),
+                T3Session {
+                    started_by: Who::Person,
+                    subagent: false,
+                    parent: None,
+                    messages: vec![T3Msg { rowid: 1, ts: 10_000, who: Who::Person, correction: false }],
+                    stops: vec![],
+                },
+            );
+            let out = decide(Input { sessions: &sessions, history: vec![], app: Some(&app) });
+            assert_eq!(out.stats.app_sessions_matched, 1, "{sid}");
+            assert_eq!(out.stats.app_sessions_off_disk, 0, "{sid}");
+            assert_eq!(out.decisions[0].prompts.len(), 1, "{sid}");
+            assert!(out.orphan_prompts.is_empty(), "{sid}");
+        }
     }
 }

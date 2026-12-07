@@ -9,7 +9,7 @@
 // keeps current, so every host serves the same page without reading a file or running a bundler.
 
 import { POST_UPLOAD_PROMISE } from "../shared/post.mjs";
-import { ARCHETYPE_NAMES, GITHUB_URL, stat } from "./copy.mjs";
+import { ARCHETYPE_NAMES, GITHUB_URL, SMARTER_MODE_PROMISE, stat } from "./copy.mjs";
 import { CARD, CARD_INFO, DISPLAY_FONTS, MARKS, SKY_JS } from "./home.gen.mjs";
 import { FONT_FILE, LOOK } from "./look.gen.mjs";
 import { cspHash, esc, FAVICON_LINKS, keepBrandWhole, rgb } from "./page.mjs";
@@ -26,7 +26,7 @@ const SOURCES = "Claude Code, Codex, T3 Code and Pi";
  * The words, as the owner chose them on 3 December. The headline's last line is the brand phrase,
  * set in warm italic. The promise keeps its three facts (SPEC, The privacy promise): it reads only
  * this machine, a link uploads only what the person approves, and the smarter mode asks only their
- * own Claude or Codex.
+ * own Claude or Codex, in the words of the README and terminal.
  */
 export const HERO = {
   h1: ["The world your agents built", LOOK.brand.name],
@@ -34,7 +34,7 @@ export const HERO = {
 };
 export const DEEP = {
   h2: "We don’t want your prompts.",
-  lines: ["It reads only files already on your machine, and nothing leaves it by default.", POST_UPLOAD_PROMISE, "Ask for a full share link and it uploads only what you approve.", "Turn on the smarter mode and it asks only your own Claude or Codex, never a service you don’t already use."],
+  lines: ["It reads only files already on your machine, and nothing leaves it by default.", POST_UPLOAD_PROMISE, "Ask for a full share link and it uploads only what you approve.", SMARTER_MODE_PROMISE],
   close: "Keep your history local.",
 };
 

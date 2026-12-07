@@ -53,6 +53,10 @@ pub struct Coverage {
     pub agent_work_from: String,
     pub partial: bool,
     pub prompts_without_session: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub skipped_records: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub truncated_records: Option<u64>,
 }
 
 #[derive(Serialize)]
@@ -63,6 +67,8 @@ pub struct SourceSummary {
     pub sessions: u64,
     pub prompts_from: String,
     pub sessions_from: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_work_from: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub retention_days: Option<u64>,
     pub last_activity: String,
@@ -85,6 +91,7 @@ pub struct Totals {
     pub sessions: u64,
     pub subagent_sessions: u64,
     pub agent_started_sessions: u64,
+    pub scripted_sessions: u64,
     pub tool_calls: u64,
     pub tokens: TokenCounts,
     pub active_days: u64,
@@ -107,12 +114,30 @@ pub struct ModelUsage {
 pub struct Timeline {
     pub months: Vec<TimelineMonth>,
     pub generations: Vec<ModelGeneration>,
+    pub chapters: Vec<PromptChapter>,
+}
+
+/// One month of prompts, from session records and prompt history alike, and the projects most of them went to.
+#[derive(Serialize)]
+pub struct PromptChapter {
+    pub month: String,
+    pub prompts: u64,
+    /// PERSONAL. At most three, most prompts first.
+    pub projects: Vec<ChapterProject>,
+}
+
+#[derive(Serialize)]
+pub struct ChapterProject {
+    pub label: String,
+    pub prompts: u64,
 }
 
 #[derive(Serialize)]
 pub struct TimelineMonth {
     pub month: String,
     pub all: TimelineRow,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub comparable: Option<TimelineRow>,
     pub sources: BTreeMap<&'static str, TimelineRow>,
 }
 
@@ -125,6 +150,11 @@ pub struct TimelineRow {
     pub longest_run_started_at: Option<String>,
     pub max_parallel: u64,
     pub active_days: u64,
+    /// The `all` row only: agent-work minutes outside the presence window, and prompts sent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub alone_minutes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prompts: Option<u64>,
 }
 
 #[derive(Serialize)]
@@ -178,6 +208,83 @@ pub struct LongestRun {
     pub ended_at: Option<String>,
     pub tool_kinds: Vec<&'static str>,
     pub project_label: String,
+    pub tool_mix: Vec<ToolUse>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ended_by: Option<&'static str>,
+    pub minutes_alone_overnight: u64,
+    pub max_parallel: u64,
+    /// The agent whose own sessions made up the run, when they passed its route's allowlist.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub route: Option<&'static str>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunBin {
+    /// Runs shorter than this many minutes and at least the bin before's; absent for the last bin.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub under_minutes: Option<u64>,
+    pub runs: u64,
+    pub minutes: u64,
+    pub minutes_alone: u64,
+}
+
+#[derive(Default, Serialize)]
+pub struct RunEnds {
+    pub prompt: u64,
+    pub stop: u64,
+    pub quiet: u64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunStats {
+    pub count: u64,
+    pub median_minutes: f64,
+    pub p90_minutes: f64,
+    pub bins: Vec<RunBin>,
+    pub ended_by: RunEnds,
+    pub median_stopped_minutes: f64,
+    /// Runs of a minute or more with the person away for more than half of them.
+    pub mostly_alone: u64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnattendedStretch {
+    pub started_at: String,
+    pub ended_at: String,
+    pub minutes: u64,
+    pub minutes_overnight: u64,
+    /// Sessions and subagents that worked in it.
+    pub sessions: u64,
+    pub max_parallel: u64,
+    pub tool_calls: u64,
+    pub tool_mix: Vec<ToolUse>,
+    /// PERSONAL. The project its sessions worked in longest, or empty.
+    pub project_label: String,
+    /// The agent whose own sessions made up all of it, when every one passed that route's allowlist.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub route: Option<&'static str>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Unattended {
+    pub stretches: u64,
+    pub minutes: u64,
+    pub minutes_overnight: u64,
+    pub median_minutes: f64,
+    /// The longest, at most 12.
+    pub longest: Vec<UnattendedStretch>,
+}
+
+#[derive(Serialize)]
+pub struct StandoutRuns {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unattended: Option<LongestRun>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub overnight: Option<LongestRun>,
 }
 
 #[derive(Serialize)]
@@ -192,6 +299,10 @@ pub struct AgentWork {
     pub alone_by_weekday_hour: Vec<Vec<u64>>,
     pub longest_run: LongestRun,
     pub median_run_minutes: f64,
+    pub runs: RunStats,
+    pub standout_runs: StandoutRuns,
+    pub tool_mix: Vec<ToolUse>,
+    pub unattended: Unattended,
 }
 
 #[derive(Serialize)]
@@ -214,6 +325,7 @@ pub struct PeakParallel {
     pub sessions: u64,
     pub at: String,
     pub session_ids: Vec<u64>,
+    pub scripted: u64,
 }
 
 #[derive(Serialize)]
@@ -237,6 +349,8 @@ pub struct PeakDay {
     pub total: u64,
     pub started_by_person: u64,
     pub started_by_agents: u64,
+    pub started_by_script: u64,
+    pub started_by_unknown: u64,
     pub sessions: Vec<FleetSession>,
 }
 
@@ -248,6 +362,8 @@ pub struct Fleet {
     pub subagents_spawned: u64,
     pub deepest_delegation: u64,
     pub peak_day: PeakDay,
+    pub sessions_by_day: Vec<u64>,
+    pub agent_started_by_day: Vec<u64>,
 }
 
 #[derive(Serialize)]
@@ -263,6 +379,8 @@ pub struct Voices {
 #[serde(rename_all = "camelCase")]
 pub struct ProjectUsage {
     pub label: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
     pub sessions: u64,
     pub prompts: u64,
     pub minutes: u64,

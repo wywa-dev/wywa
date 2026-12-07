@@ -81,9 +81,8 @@ test("the home page's promise keeps the SPEC's privacy promises, and the README 
     assert.ok(readFileSync(join(REPO, path), "utf8").split(/\r?\n/).includes(`> ${SMARTER_MODE_PROMISE}`), `${path} quotes SMARTER_MODE_PROMISE word for word`);
   }
   assert.ok(readFileSync(join(REPO, "cli/lib/agent/consent.js"), "utf8").includes(`const PROMISE = ${JSON.stringify(SMARTER_MODE_PROMISE)};`), "cli/lib/agent/consent.js quotes it word for word");
-  const homeLine = /under "We don't want your prompts\.": "([^"]+)"/.exec(spec)?.[1];
-  assert.ok(homeLine, "docs/SPEC.md quotes the home page's smarter-mode line");
-  assert.equal(plain(DEEP.lines[3]), homeLine, "the home page's smarter-mode line is the one docs/SPEC.md quotes");
+  assert.match(spec, /The README, the terminal and the home page quote this text word for word\./);
+  assert.equal(DEEP.lines[3], SMARTER_MODE_PROMISE, "the home page's smarter-mode line is the promise, word for word");
   assert.equal(plain(DEEP.h2), "We don't want your prompts.");
   const text = DEEP.lines.join(" ");
   assert.match(text, /only files already on your machine/, "it reads only this machine");
@@ -91,7 +90,7 @@ test("the home page's promise keeps the SPEC's privacy promises, and the README 
   assert.ok(spec.includes(DEEP.lines[1]), "the SPEC states what posting uploads");
   assert.ok(readFileSync(join(REPO, "README.md"), "utf8").includes(DEEP.lines[1]), "the README states what posting uploads");
   assert.match(text, /full share link and it uploads only what you approve/, "a link uploads only what the person approves");
-  assert.match(text, /only your own Claude or Codex/, "the smarter mode asks only their own agent");
+  assert.match(text, /your own claude or codex/, "the smarter mode asks only their own agent");
 });
 
 test("the fonts load from /a/ under content-hashed names, preloaded, as woff2 cached for a year", () =>

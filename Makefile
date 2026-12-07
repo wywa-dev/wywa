@@ -138,6 +138,12 @@ check-story-rest: home
 
 check-cli: home
 	$(call T,300) node --test cli/test/*.test.mjs
+	# What each agent is sent, end to end (cli/scripts/measure/canary.mjs): two synthetic people's homes, stand-in agents.
+	cd engine && $(CARGO) build --release --locked
+	$(call T,300) bun cli/scripts/measure/gen-history.ts --out "$(OUT)/canary-home" --persona more-hands
+	$(call T,300) bun cli/scripts/measure/gen-history.ts --out "$(OUT)/canary-other" --persona night-leash --seed 7
+	$(call T,300) bun cli/scripts/measure/gen-history.ts --out "$(OUT)/canary-siblings" --persona siblings
+	HOME="$(OUT)/canary-home" $(call T,900) node cli/scripts/measure/canary.mjs --engine "$(ENGINE_BIN)" --home "$(OUT)/canary-home" --other "$(OUT)/canary-other" --siblings "$(OUT)/canary-siblings" --pi engine/fixtures/pi --out "$(OUT)/canary"
 
 check-link: home
 	$(call T,300) node scripts/link-media.mjs "$(OUT)/link-media"

@@ -4,6 +4,7 @@ import type { Shape } from "../src/beats";
 import { canvasName, Narrator, newWords, sayOf, textOf, type Told } from "../src/access";
 import { planStory } from "../src/scenes";
 import { contextOf, tellerOf, textsOf, timelineOf } from "../src/story";
+import { synthesize } from "../../share-link/shared/synthesis.mjs";
 import { itemsOf, phrases, settledAt, spoken } from "../src/words";
 import { syntheticInsights } from "../scripts/insights-fixture";
 import { yearRecaps } from "../scripts/year-fixtures";
@@ -29,9 +30,12 @@ function planFor(recap: unknown, shape: Shape) {
 function teller(recap: unknown, shape: Shape, rm: boolean, o: { hide?: boolean; notes?: boolean } = {}) {
   const plan = planFor(recap, shape);
   const timeline = timelineOf(plan);
-  const drawn = textsOf(timeline);
-  if (o.notes) drawn.notesBy.fill(syntheticInsights(recap, "access-test"));
-  return { plan, told: tellerOf(plan, blankContext(), () => ({ hidePersonal: !!o.hide, reducedMotion: rm }), timeline, drawn) };
+  const drawn = textsOf(timeline, synthesize(recap));
+  if (o.notes) drawn.fromStart(syntheticInsights(recap, "access-test"));
+  const told = tellerOf(plan, blankContext(), () => ({ hidePersonal: !!o.hide, reducedMotion: rm }), timeline, drawn);
+  /** The scene note beat `bi` draws, on its scene's last beat. */
+  const noteOf = (bi: number) => drawn.envOf(bi, blankContext(), { hidePersonal: !!o.hide, reducedMotion: rm }).note ?? null;
+  return { plan, told, noteOf };
 }
 
 /** The accessible text with beat `bi` on screen: the region's scenes so far, as one string. */
@@ -70,18 +74,18 @@ test("live announcements carry final values only, once per beat, and nothing whi
   const bad: string[] = [];
   for (const { name, recap } of cases.slice(0, 20))
     for (const rm of [false, true]) {
-      const { plan, told } = teller(recap, "portrait", rm);
+      const { plan, told, noteOf } = teller(recap, "portrait", rm);
       const said1 = narrate(told);
       if (said1.map((x) => x.bi).join() !== plan.map((_, bi) => bi).filter((bi) => sayOf(told, bi).length).join()) bad.push(`${name}${rm ? " rm" : ""}: beats said ${said1.map((x) => plan[x.bi].id).join(",")}`);
       for (const { bi, t, say } of said1) {
         const p = plan[bi];
         if (say !== spoken(sayOf(told, bi))) bad.push(`${name} ${p.id}: said ${JSON.stringify(say)}`);
-        const now = said(p.beat, t - told.beats[bi].start, rm);
-        const final = said(p.beat, settledAt(p.ms), false);
+        const now = said(p.beat, t - told.beats[bi].start, rm, noteOf(bi));
+        const final = said(p.beat, settledAt(p.ms), false, noteOf(bi));
         for (const s of final) if (/\d/.test(s) && !now.includes(s)) bad.push(`${name} ${p.id}${rm ? " rm" : ""}: said at ${t - told.beats[bi].start} ms before ${JSON.stringify(s)} was drawn`);
         for (let k = 0; k < t - told.beats[bi].start; k += 100)
           // Only the frame's words count up; the lines said only in the text version (`Told.more`) are never drawn.
-          for (const s of said(p.beat, k, rm)) if (/\d/.test(s) && !final.some((f) => holds(f, s)) && holds(spoken(newWords(told, bi)), s)) bad.push(`${name} ${p.id}: said a count on its way up, ${JSON.stringify(s)}`);
+          for (const s of said(p.beat, k, rm, noteOf(bi))) if (/\d/.test(s) && !final.some((f) => holds(f, s)) && holds(spoken(newWords(told, bi)), s)) bad.push(`${name} ${p.id}: said a count on its way up, ${JSON.stringify(s)}`);
       }
       if (narrate(told, false).length) bad.push(`${name}: spoke while paused`);
     }
@@ -117,32 +121,39 @@ test("built again at another shape, the narrator goes on without saying a beat t
 
 const labels = (recap: any) => [...new Set([...(recap.projects ?? []).map((p: any) => p.label), recap.agentWork?.longestRun?.projectLabel])].filter((l) => typeof l === "string" && l.length >= 3);
 
-test("hide personal text reaches the words: no project's name, its stand-in instead", () => {
+test("hide personal text reaches the words: no project's name, its stand-in instead, and the rules' own scene notes", () => {
   const recap = sampleRecap();
-  const all = (hide: boolean) => {
-    const { told } = teller(recap, "portrait", false, { hide });
+  const all = (hide: boolean, notes = false) => {
+    const { told } = teller(recap, "portrait", false, { hide, notes });
     return told.beats.flatMap((_, bi) => told.words(bi)).join("\n");
   };
   const names = labels(recap);
   expect(names.length).toBeGreaterThan(0);
   expect(names.filter((l) => all(false).includes(l)).length).toBeGreaterThan(0);
   expect(names.filter((l) => all(true).includes(l))).toEqual([]);
+  const agent = Object.values(syntheticInsights(recap, "access-test").scenes).flatMap((x) => (x?.text ? [x.text] : []));
+  expect(agent.filter((l) => all(false, true).includes(l)).length).toBe(agent.length);
+  expect([agent.filter((l) => all(true, true).includes(l)), names.filter((l) => all(true, true).includes(l))]).toEqual([[], []]);
   expect(all(true)).toContain("Project A");
 });
 
-test("the smarter mode's scene notes reach the text version after their scene, and never a frame's words", () => {
+test("the smarter mode's scene notes are drawn on their scenes' last beats, so Read as text says each there and only there", () => {
   const recap = sampleRecap();
   const notes = syntheticInsights(recap, "access-test");
-  const { told } = teller(recap, "portrait", false, { notes: true });
-  const words = told.beats.flatMap((_, bi) => told.words(bi)).join("\n");
-  const text = textOf(told).flatMap((s) => [s.title, ...s.beats.flat()]).join("\n");
-  const lines = Object.values(notes.scenes).map((x) => (typeof x === "string" ? x : x?.text)).filter((x): x is string => !!x);
-  expect(lines.length).toBeGreaterThan(0);
-  // A note that only repeats numbers its scene has said stays in the drawer, so the text says each count once.
-  expect(lines.filter((l) => !text.includes(l))).toEqual(["At the peak, 21 agents worked at once.", "You stopped an agent mid-turn 61 times."]);
-  expect(lines.filter((l) => words.includes(l))).toEqual([]);
-  const { told: plain } = teller(recap, "portrait", false);
-  expect(lines.filter((l) => textOf(plain).flatMap((s) => s.beats.flat()).join("\n").includes(l))).toEqual([]);
+  for (const rm of [false, true]) {
+    const { told } = teller(recap, "portrait", rm, { notes: true });
+    const lines = Object.entries(notes.scenes).filter(([, x]) => x?.text) as [string, { text: string }][];
+    expect(lines.length).toBeGreaterThan(0);
+    for (const [scene, { text }] of lines) {
+      const last = told.beats.findLastIndex((b) => b.scene === scene);
+      const at = told.beats.flatMap((_, bi) => (told.words(bi).some((w) => w.includes(text)) ? [told.beats[bi].id] : []));
+      expect([scene, rm, at]).toEqual([scene, rm, [told.beats[last].id]]);
+      expect([scene, textOf(told, last, last).flatMap((s) => s.beats.flat()).some((l) => l.includes(text))]).toEqual([scene, true]);
+    }
+    const { told: plain } = teller(recap, "portrait", rm);
+    const text = textOf(plain).flatMap((s) => s.beats.flat()).join("\n");
+    expect(lines.filter(([, x]) => text.includes(x.text))).toEqual([]);
+  }
 });
 test("the text up to a beat is the story's first scenes, and adding beats from there gives the same text", () => {
   const { told } = teller(sampleRecap(), "portrait", false);
@@ -172,7 +183,7 @@ test("a line said, then made untrue by Hide personal text or notes turned off, i
   const recap = sampleRecap();
   const plan = planStory(contextOf(recap as never), "portrait");
   const timeline = timelineOf(plan);
-  const drawn = textsOf(timeline);
+  const drawn = textsOf(timeline, synthesize(recap));
   const o = { hidePersonal: false, reducedMotion: false };
   const told = tellerOf(plan, blankContext(), () => o, timeline, drawn);
   const sayBeat = (n: Narrator, id: string) => {
@@ -190,10 +201,10 @@ test("a line said, then made untrue by Hide personal text or notes turned off, i
   o.hidePersonal = false;
   o.reducedMotion = false;
   const notes = syntheticInsights(recap, "stale-test");
-  drawn.notesBy.fill(notes);
+  drawn.fromStart(notes);
   const off = new Narrator(told);
   expect(sayBeat(off, "trust")).toContain("14–22% of your messages corrected an agent");
-  drawn.notesBy.fill(null);
+  drawn.fromStart(null);
   expect(off.stale()).toBe(true);
 });
 

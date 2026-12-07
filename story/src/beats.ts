@@ -3,6 +3,7 @@ import type { Data } from "./data";
 import type { Figure, Fleet } from "./fleet";
 import * as F from "./format";
 import type { SampledCorrections, SampledVoices } from "./insights";
+import type { Synthesis } from "../../share-link/shared/synthesis.mjs";
 import { LOOK } from "./palette";
 import { clamp } from "./util";
 import { yearOf } from "./year";
@@ -40,6 +41,8 @@ export interface Env {
   ctx: CanvasRenderingContext2D;
   hide: boolean;
   rm: boolean;
+  /** The scene's note, given only to the scene's last beat: the rules' own, or the smarter mode's in its place. */
+  note?: string | null;
   /** The agent's tagline, in place of the archetype's, on the name beat. */
   tagline?: string | null;
   /** The smarter mode's sampled range for the fleet's Two voices line, in place of the rules' range. */
@@ -71,6 +74,7 @@ export const SOURCE_NAMES: Record<string, string> = {
   "claude-code": "Claude Code",
   codex: "Codex",
   pi: "Pi",
+  "oh-my-pi": "Oh My Pi",
   t3: "T3 Code",
   opencode: "OpenCode",
   antigravity: "Antigravity",
@@ -102,6 +106,8 @@ export interface Context {
   d: Data;
   fleet: Fleet;
   fig: Figure;
+  /** The year's thread and what follows from it: each scene's note, the run Scene 3 shows, the portrait and habits. */
+  syn: Synthesis;
 }
 
 /** The one or two numbers the card carries, the ones every share surface leads with (share-link/shared/lead.mjs). */

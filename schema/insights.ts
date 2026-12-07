@@ -69,15 +69,35 @@ export interface SampledCorrections {
   highPct: number;
 }
 
+/** What a pattern is about: how the person sets a task up, steers it, corrects it, hands it on, or what changed. */
+export type PatternKind = "scopes" | "steers" | "corrects" | "delegates" | "changed";
+
+/**
+ * One way the person works with their agents, as their own agent read it in the sessions it had already received.
+ * PERSONAL when personal is true. `route` is the CLI that read those sessions and wrote this.
+ */
+export interface AgentPattern {
+  kind: PatternKind;
+  title: string;
+  body: string;
+  personal: boolean;
+  route: AgentCli;
+}
+
 /** Private story data. Share files only read the recap. */
 export interface AgentInsights {
-  schema: 1;
+  schema: 2;
   tier: 0 | 1;
   /** Apply notes only when the current page has a `wywo-recap` hash and it matches. */
   recap: InsightsRecap;
+  /**
+   * The thread the notes follow (share-link/shared/synthesis.mjs). The story takes an agent's scene notes only when
+   * this is the thread its own rules found for the recap, so no telling follows two threads.
+   */
+  threadId: string;
   /** Null leaves the rules' tagline in place. */
   tagline: AgentLine | null;
-  /** Null leaves the rules' line in place. The scenes that carry a note, in story order; Two voices is a line in the fleet. */
+  /** Null leaves the rules' note in place, scene by scene, in story order; Two voices is a line in the fleet. */
   scenes: {
     sky: AgentLine | null;
     clock: AgentLine | null;
@@ -85,11 +105,14 @@ export interface AgentInsights {
     fleet: AgentLine | null;
     trust: AgentLine | null;
     built: AgentLine | null;
+    constellation: AgentLine | null;
   };
+  /** The Detail View's opening in the agent's words, two or three sentences. Null leaves the rules' portrait. */
+  portrait: AgentLine | null;
+  /** At most 8, at most 4 from each agent. */
+  patterns: AgentPattern[];
   /** PERSONAL. Only populated when project details were allowed. Labels are at most 120 characters. */
   projectSummaries: { label: string; summary: string }[];
-  /** Entries with `personal: true` are PERSONAL. */
-  insights: { title: string; body: string; personal: boolean }[];
   /**
    * Null keeps the rules' voices line. A sample range is omitted when no CLI
    * returned a complete set of labels or the range is wider than 15

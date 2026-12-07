@@ -1,8 +1,11 @@
 // Seeded synthetic Claude Code history: sessions as JSONL files with mtimes set
 // to each session's last record, the way real histories sit on disk.
 // bun cli/scripts/measure/gen-history.ts --out DIR --prompts N [--pad BYTES] [--seed S]
+// bun cli/scripts/measure/gen-history.ts --out DIR --persona NAME [--seed S]
+//   one made-up person's year (personas.ts) as DIR/claude and DIR/codex, for --claude-dir and --codex-dir
 import { mkdirSync, writeFileSync, utimesSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { PERSONA_NAMES, writePersona } from "./personas";
 
 const arg = (k: string, d: string) => {
   const i = process.argv.indexOf(`--${k}`);
@@ -10,6 +13,12 @@ const arg = (k: string, d: string) => {
 };
 const out = arg("out", "");
 if (!out) throw new Error("--out DIR");
+const persona = arg("persona", "");
+if (persona) {
+  if (!PERSONA_NAMES.includes(persona)) throw new Error(`--persona wants one of ${PERSONA_NAMES.join(", ")}`);
+  console.log(JSON.stringify({ out, persona, ...writePersona(out, persona, Number(arg("seed", "20261203"))) }));
+  process.exit(0);
+}
 const total = Number(arg("prompts", "600"));
 const pad = Number(arg("pad", "0"));
 let seed = Number(arg("seed", "20261122")) >>> 0;

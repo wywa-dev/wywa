@@ -3,7 +3,7 @@
 // count of agents. story/scripts/check.ts runs it over every generated recap; the verify skill's story drive runs
 // it over the page the command wrote. Plain JavaScript, so bun and node both load it.
 
-import { ratioText, runText, yearOf } from "../../share-link/shared/year.mjs";
+import { ratioText, runText, yearOf } from "./year.mjs";
 
 /** Words that make a line a claim about time alone, the night, the fleet, delegation, records or trust. */
 const TOPICAL = /alone|without you|no word from you|throughout|while you slept|while you were away|latest night|at once|at a time|overlap|started by|agents started|chain|subagent|records|step in|stepping in|stepped in|correction|interruption|overnight|tool calls|shipped|grew|held steady|eased off|hour you were there|^hours in |^[\d.]+ h in /i;
@@ -39,10 +39,17 @@ const COVER_NOTE = /^(Agent work|Time alone|Interruptions) since (\d{1,2} [A-Z][
 
 /** The Dispatcher's evidence: whole sessions agents started, as a share of whole sessions. */
 const WHOLE = /^Whole sessions agents started: (\d+)%\.?$/;
+/**
+ * The same share in a sentence, the one share of sessions agents started on every surface: "Agents started 73% of the
+ * sessions themselves.", "other agents started 73% of the whole sessions", "73% of sessions were started by another agent".
+ */
+const SHARE = /\b(?:other )?agents started (\d+)% of (?:the )?(?:whole )?sessions\b|\b(\d+)% of (?:the )?(?:whole )?sessions were started by (?:another agent|other agents|agents)\b/i;
+/** A share above 0 says agents started some; 0% of the whole sessions says nothing of the subagents they started. */
+const share = (m) => ({ ...(Number(m[1] ?? m[2]) > 0 && { started: "some" }), wholeShare: `${m[1] ?? m[2]}%` });
 
 /** Lines that give one count of sessions agents started in the other count's words. */
 const MISWORDED = [
-  [(line) => /\bwhole sessions?\b/i.test(line) && !WHOLE.test(line), "says whole sessions, the words of the Dispatcher's share alone"],
+  [(line) => /\bwhole sessions?\b/i.test(line) && !WHOLE.test(line) && !SHARE.test(line), "says whole sessions, the words of the Dispatcher's share alone"],
   [(line) => /\bstarted by (other )?agents?\b.*: \d+%$/i.test(line), `gives a share in the words of the lanes and moons, which count every subagent; the Dispatcher's share is "Whole sessions agents started"`],
 ];
 
@@ -115,6 +122,7 @@ const smallHours = (h, half) => half === "a.m." && (Number(h) === 12 || Number(h
  * (copy/archetypes.json, engine/src/archetype.rs) has a row, so the name a year ends on is held to that year.
  */
 const LINES = [
+  [SHARE, share],
   [/^while you were away$/, {}],
   [/^of those .+, without you\.$/, { alone: "some" }],
   [/^of them without you\. You were there throughout\.$/, { alone: "none" }],
@@ -270,6 +278,7 @@ const ONE = /^(one|1|a single)$/i;
  * scenes and to the recap like any other line. A note that matches none of them claims nothing.
  */
 const AGENT = [
+  [SHARE, share],
   [/\b(never|not once|not an hour)\b.*\b(alone|without you|on their own)\b|\b(every|each) hour they worked\b|\balways with you\b|\bnever left them\b/i, { alone: "none" }],
   [/\b(alone|without you|no word from you|on their own|unattended)\b/i, { alone: "some" }],
   [/\b(nothing|none|no time|no work)\b[^.]*\bovernight\b|\bnever\b[^.]*\b(overnight|while you slept|after midnight)\b/i, { overnight: "none" }],
@@ -558,6 +567,6 @@ export function contradictions(lines, recap, { agent = [] } = {}) {
   }
   for (const [line, why] of misworded) out.push(`words: ${JSON.stringify(line)} ${why}`);
   for (const line of capStated(all, recap)) out.push(`cap: ${JSON.stringify(line)} gives the sessions drawn as the busiest day's count; the recap counts ${recap.fleet.peakDay.total}`);
-  for (const line of unclassified) if (!misworded.some(([l]) => l === line) && !never.includes(line)) out.push(`unclassified claim: ${JSON.stringify(line)} (add it to story/scripts/contradictions.mjs)`);
+  for (const line of unclassified) if (!misworded.some(([l]) => l === line) && !never.includes(line)) out.push(`unclassified claim: ${JSON.stringify(line)} (add it to share-link/shared/claims.mjs)`);
   return out;
 }

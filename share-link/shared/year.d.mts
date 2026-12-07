@@ -1,4 +1,4 @@
-export const YEAR_RULE: { minActiveDays: number; minPresentMinutes: number; currentFromDay: number; minMonths: number; change: number; maxMarks: number };
+export const YEAR_RULE: { minActiveDays: number; minPresentMinutes: number; steadyActiveDays: number; steadyPresentMinutes: number; currentFromDay: number; minMonths: number; change: number; maxMarks: number };
 export type Trend = "grew" | "steady" | "eased";
 export interface YearMonth {
   /** YYYY-MM. */
@@ -25,6 +25,8 @@ export interface YearWindow {
   last: YearMonth;
   trend: Trend;
   generations: YearGeneration[];
+  comparableSources?: string[];
+  expiredSources?: string[];
 }
 export function trendOf(first: number, last: number): Trend;
 export function ratioText(r: number): string;

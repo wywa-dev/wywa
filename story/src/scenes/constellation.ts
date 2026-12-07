@@ -7,7 +7,7 @@ import { C_DIM, C_INK, COOL_A, COOL_B, LOOK, ROLE, WARM_A, WARM_B, hex, mix, typ
 import * as T from "../type";
 import * as Col from "../column";
 import { allocate, clamp, clamp01, easeInOutCubic, easeOutCubic, hashString, lerp, ramp, smooth } from "../util";
-import { held, paceOf, type Pace } from "../pace";
+import { held, paceOf, withNote, type Pace } from "../pace";
 import { QUIET_LIGHT, blendLight, copyPoints, lightAtEnd, type PlannedBeat, type Prior } from "./plan";
 
 const TAU = Math.PI * 2;
@@ -33,7 +33,7 @@ const SUPPORT_AT = 1250;
 export function constellationPace(f: Facts): { join: Pace; name: Pace } {
   return {
     join: paceOf(JOIN_MS, 1620, ["Your constellation.", f.provenance], 0),
-    name: paceOf(NAME_MS, SUPPORT_AT + 520, [f.name, f.tagline, f.support], TEXT_FADE),
+    name: withNote(paceOf(NAME_MS, SUPPORT_AT + 520, [f.name, f.tagline, f.support], TEXT_FADE)),
   };
 }
 const TRAVEL_MS = 820;
@@ -615,7 +615,7 @@ function drawJoin(ctx: CanvasRenderingContext2D, L: Layout, t: number, fade: num
   L.prov.lines.forEach((l, k) => T.text(ctx, l, L.x, L.prov.y + k * L.prov.size * 1.28, { size: L.prov.size, weight: 400, alpha: pa, color: C_DIM, align: L.align, rise: 8 }));
 }
 
-function drawName(ctx: CanvasRenderingContext2D, L: Layout, t: number, fade: number, rm: boolean, agentTag: string | null | undefined) {
+function drawName(ctx: CanvasRenderingContext2D, L: Layout, t: number, fade: number, rm: boolean, agentTag: string | null | undefined, note: string | null | undefined) {
   const at = (s: number, ms = 560) => fade * ramp(t, rm ? Math.min(s, RM_AT) : s, rm ? 400 : ms, smooth);
   const slide = rm ? 1 : ramp(t, 0, 500, easeInOutCubic);
   T.text(ctx, "Your constellation.", L.x, lerp(L.titleJoinY, L.titleNameY, slide), { size: L.titleSize, weight: 400, alpha: fade * (1 - ramp(t, 300, 500, smooth)), align: L.align });
@@ -635,6 +635,8 @@ function drawName(ctx: CanvasRenderingContext2D, L: Layout, t: number, fade: num
     T.joined(`${r.label}: ${r.value}`, [r.label, r.value]);
   });
   if (L.support) Col.support(ctx, L.wide ? "wide" : "portrait", L.support, L.tag.y + (tag.lines.length - 1) * tag.size * 1.3, at(SUPPORT_AT, 520));
+  // The scene's note, at the foot, as every scene's.
+  Col.note(ctx, L.wide ? "wide" : "portrait", null, null, at(SUPPORT_AT, 520), note ?? null);
 }
 
 // ───────────────────────── the scene
@@ -668,7 +670,7 @@ export function constellation(c: Context, shape: Shape, prior: Prior) {
     textFadeMs: TEXT_FADE,
     fill: (t, o, rm) => scene.fill(JOIN_MS + clamp(t, 0, NAME_MS), o, rm),
     light: (t, rm) => scene.light(JOIN_MS + clamp(t, 0, NAME_MS), rm),
-    text: ({ ctx, rm, tagline }, t, fade) => drawName(ctx, rm ? layouts.reduced : layouts.normal, Math.min(t, NAME_MS), fade, rm, tagline),
+    text: ({ ctx, rm, tagline, note }, t, fade) => drawName(ctx, rm ? layouts.reduced : layouts.normal, Math.min(t, NAME_MS), fade, rm, tagline, note),
     more: () => facts.evidence.slice(1).map((e) => `${e.label}: ${e.value}.`),
   };
   const plan: PlannedBeat[] = [

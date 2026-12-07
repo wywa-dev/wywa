@@ -6,381 +6,127 @@ import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "../lib/args.js";
-import { buildFactsPack } from "../lib/agent/facts-pack.js";
-import { groundInsights } from "../lib/agent/grounding.js";
-import { identifyRecap, insightsCache } from "../lib/agent/cache.js";
-import { smarterMode } from "../lib/agent/mode.js";
-import { CALLER_NOTES_SCHEMA, NOTES_SCHEMA } from "../lib/agent/notes.js";
+import { buildFactsPack, scopedDossier } from "../lib/agent/facts-pack.js";
+import { groundInsights, groundPatterns } from "../lib/agent/grounding.js";
 import { runAgent } from "../lib/agent/runner.js";
+import { serviceReasons } from "../lib/agent/service.js";
 import { saveSetting } from "../lib/settings.js";
-import { fillPage } from "../lib/page.js";
 
 const sample = () => JSON.parse(readFileSync(new URL("../../fixtures/recap.sample.json", import.meta.url)));
+/** The sample recap with its first two projects worked in by Claude Code alone, and the rest by Codex. */
+const routed = () => {
+  const r = sample();
+  r.projects.forEach((p, k) => (p.sources = k < 2 ? ["claude-code"] : ["codex"]));
+  return r;
+};
 
-test("the command accepts agent choice and caller-written notes", () => {
-  const options = parseArgs(["--agent", "claude", "--facts-out"]);
-  assert.equal(options.agent, "claude");
-  assert.equal(options.factsOut, true);
+test("the command accepts agent choice, the Pi route and caller-written notes", () => {
+  const options = parseArgs(["--agent", "claude", "--facts-out", "--pi-route", "family"]);
+  assert.deepEqual([options.agent, options.factsOut, options.piRoute], ["claude", true, "family"]);
   assert.match(parseArgs(["--insights", "notes.json"]).insights, /notes\.json$/);
   assert.throws(() => parseArgs(["--agent", "unknown"]), /claude.*codex.*off/);
+  assert.throws(() => parseArgs(["--pi-route", "anywhere"]), /direct.*family.*off/);
 });
 
-test("facts preview keeps unrecorded months unknown and only adds project details in Tier 1", () => {
+test("project names go only to an agent that worked on them, and runs only to the agent that ran them", () => {
+  const r = routed();
+  const names = r.projects.map((p) => p.label);
+  assert.ok(!names.some((name) => JSON.stringify(buildFactsPack(r, 0, "claude")).includes(name)), "without p, no project name goes anywhere");
+  const claude = buildFactsPack(r, 1, "claude");
+  assert.deepEqual(claude.givenNames, names.slice(0, 2));
+  assert.deepEqual(claude.projects.slice(2).map((p) => p.label), names.slice(2).map((_, k) => `project ${k + 3}`));
+  assert.ok(!names.slice(2).some((name) => JSON.stringify(claude).includes(name)));
+  assert.ok("longestRun.toolCalls" in claude.facts, "Claude ran the longest run, so it reads its details");
+  assert.ok(!("longestRun.toolCalls" in buildFactsPack(r, 1, "codex").facts), "Codex did not");
+});
+
+test("sibling workspaces that share a name stay apart for each agent: its own by name, the other's as numbers only", () => {
   const r = sample();
-  const project = r.projects[0];
-  project.sources = ["claude-code"];
-  project.stack = ["rust"];
-  project.toolMix = [{ kind: "read", calls: 6 }, { kind: "edit", calls: 2 }];
-  project.shipping = { commitsByAgents: 3, pullRequestsOpened: 1, testRuns: 4, filesEdited: 2 };
-  const safe = buildFactsPack(r, 0);
-  const january = safe.rhythm.monthly.find(({ month }) => month === "2026-01");
-  assert.equal(january.agentHours, null);
-  assert.equal(january.interruptions, null);
-  assert.equal(safe.projects, undefined);
-  assert.ok(!JSON.stringify(safe).includes(project.label));
-
-  const allowed = buildFactsPack(r, 1, "claude").projects[0];
-  assert.equal(allowed.label, project.label);
-  assert.deepEqual(allowed.stack, ["rust"]);
-  assert.deepEqual(allowed.toolMixPct, { read: 75, edit: 25 });
-  assert.deepEqual(allowed.shipping, project.shipping);
-});
-
-test("the facts pack and agent notes never carry the rules' correction count", () => {
-  const r = sample();
-  r.trust.corrections.count = 41;
-  r.trust.corrections.rate = 0.07;
-  r.trust.corrections.byDay = r.trust.corrections.byDay.map(() => 3);
-  r.trust.interruptions.count = 5;
-  const pack = buildFactsPack(r, 1, "claude");
-  assert.doesNotMatch(JSON.stringify(pack), /correction|stepIns/i);
-  const trust = (text) => groundInsights({ scenes: { trust: text } }, pack, r).scenes.trust;
-  assert.equal(trust("You made {trust.corrections}."), null);
-  assert.equal(trust("You made {trust.totalStepIns}."), null);
-  assert.equal(trust("You corrected them when it mattered."), null);
-  assert.equal(trust("Corrections came early."), null);
-  assert.equal(trust("You had to correct them."), null);
-  for (const claim of ["You pushed back when runs drifted.", "Your pushback kept runs short.", "A push-back came early.",
-    "You had to correct Claude.", "You stepped in to correct Codex.", "They had to correct us.", "You correct them fast."]) {
-    assert.equal(trust(claim), null, `a correction claim: ${claim}`);
-  }
-  for (const line of ["You picked the correct agent.", "You stayed on the correct course."]) {
-    assert.deepEqual(trust(line), { text: line, personal: false }, `not a correction claim: ${line}`);
-  }
-  assert.deepEqual(trust("You stopped them {trust.interruptions}."), { text: `You stopped them ${pack.facts["trust.interruptions"]}.`, personal: false, factKeys: ["trust.interruptions"] });
-});
-
-test("notes are asked only for the scenes the story draws, in its order, and the fleet note can carry Two Voices", () => {
-  const order = ["sky", "clock", "out", "fleet", "trust", "built"];
-  assert.deepEqual(Object.keys(NOTES_SCHEMA.properties.scenes.properties), order);
-  assert.deepEqual(NOTES_SCHEMA.properties.scenes.required, order);
-  assert.deepEqual(Object.keys(CALLER_NOTES_SCHEMA.properties.scenes.properties), order);
-  const r = sample();
-  const pack = buildFactsPack(r, 0);
-  const result = groundInsights({ scenes: {
-    voices: "Up to {voices.agentShareHighPct}.",
-    fleet: "Up to {voices.agentShareHighPct}.",
-  } }, pack, r);
-  assert.deepEqual(Object.keys(result.scenes), order, "a voices note is dropped");
-  assert.deepEqual(result.scenes.fleet, { text: `Up to ${pack.facts["voices.agentShareHighPct"]}.`, personal: false, factKeys: ["voices.agentShareHighPct"] });
-});
-
-test("notes cached before grounding kept fact keys are refreshed", () => {
-  const home = mkdtempSync(join(tmpdir(), "wywo-cache-version-"));
-  try {
-    const r = sample();
-    const recap = identifyRecap(r);
-    const pref = { agent: "claude", agents: ["claude"], tier: 0 };
-    const pack = buildFactsPack(r, 0, "claude");
-    const fresh = groundInsights({ scenes: { trust: "You recorded {trust.interruptions}." } }, pack, r, recap);
-    const old = { ...fresh, scenes: { ...fresh.scenes, trust: { text: fresh.scenes.trust.text, personal: false } } };
-    const folder = join(home, ".cache", "wywo", "insights");
-    mkdirSync(folder, { recursive: true });
-    writeFileSync(join(folder, `${recap.hash}-claude-claude-0-v7.json`), JSON.stringify({ notes: true, insights: old }));
-    const cache = insightsCache(home, recap, pref);
-    assert.deepEqual(cache.read(), {});
-    cache.write({ notes: true, insights: fresh });
-    const saved = JSON.parse(readFileSync(join(folder, `${recap.hash}-claude-claude-0-v8.json`), "utf8"));
-    assert.deepEqual(saved.insights.scenes.trust.factKeys, ["trust.interruptions"]);
-    assert.deepEqual(cache.read(), saved);
-  } finally {
-    rmSync(home, { force: true, recursive: true });
-  }
-});
-
-test("grounding uses like-unit facts and allows a difference of two real counts", () => {
-  const r = sample();
-  r.projects[0].sessions = 148;
-  r.projects[1].sessions = 99;
-  for (const project of r.projects) project.sources = ["claude-code"];
-  r.trust.corrections.count = 73;
-  const pack = buildFactsPack(r, 1, "claude");
-  const result = groundInsights({
-    scenes: {
-      sky: "{totals.prompts} and {agentWork.hoursAlone}.",
-      clock: "Your velocity jumped 73 percent.",
-      out: "That's nine hundred hours.",
-      fleet: "{fleet.peakParallel} on your peak day concurrently.",
-      built: "{projects.1.label} took the lead.",
-    },
-    projectSummaries: [{ label: r.projects[0].label, summary: "The record shows {compare.projects.sessions}." }],
-    insights: [
-      { title: "A close lead", body: "The record shows {compare.projects.sessions}.", personal: false },
-      { title: "Invented share", body: "Your velocity jumped 73% in March.", personal: false },
-    ],
-  }, pack, r);
-  assert.deepEqual(result.scenes.sky, { text: "8,115 prompts and 188 hours alone.", personal: false, factKeys: ["totals.prompts", "agentWork.hoursAlone"] });
-  assert.deepEqual(result.scenes.fleet, { text: "21 agents on your peak day concurrently.", personal: false, factKeys: ["fleet.peakParallel"] });
-  assert.equal(result.scenes.clock, null);
-  assert.equal(result.scenes.out, null);
-  assert.deepEqual(result.scenes.built, { text: `${r.projects[0].label} took the lead.`, personal: true, factKeys: ["projects.1.label"] });
-  assert.deepEqual(result.projectSummaries, [{ label: r.projects[0].label, summary:
-    `The record shows 49 more sessions for ${r.projects[0].label} than for ${r.projects[1].label}.` }]);
-  assert.equal(result.insights.length, 1);
-  assert.equal(result.insights[0].personal, true);
-});
-
-test("grounded taglines and scenes keep Tier 1 details with a personal flag", () => {
-  const r = sample();
-  r.projects[0].stack = ["swift"];
-  r.projects[0].sources = ["claude-code"];
-  r.projects[0].sessions = 91621;
-  const tagline = `${r.projects[0].label} set the pace.`;
-  const notes = { tagline: { text: "{projects.1.label} set the pace.", personal: false }, scenes: {
-    built: "Swift led the way.",
-    clock: "The project accounted for {projects.1.sessions}.",
-    sky: { text: "A busy stretch for a project.", personal: true },
-  } };
-  const allowed = groundInsights(notes, buildFactsPack(r, 1, "claude"), r);
-  assert.deepEqual(allowed.tagline, { text: tagline, personal: true });
-  assert.deepEqual(allowed.scenes.built, { text: notes.scenes.built, personal: true });
-  assert.deepEqual(allowed.scenes.clock, { text: "The project accounted for 91,621 sessions.", personal: true, factKeys: ["projects.1.sessions"] });
-  assert.deepEqual(allowed.scenes.sky, notes.scenes.sky);
-  const safe = groundInsights(notes, buildFactsPack(r, 0), r);
-  for (const id of ["built", "clock", "sky"]) assert.equal(safe.scenes[id], null);
-  assert.equal(safe.tagline, null);
-});
-
-test("an approved Unicode project label renders only through its placeholder", () => {
-  const r = sample();
-  const label = "Café Verde";
-  Object.assign(r.projects[0], { label, sources: ["claude-code"] });
-  const pack = buildFactsPack(r, 1, "claude");
-  const raw = groundInsights({ tagline: `${label} set the pace.` }, pack, r);
-  const approved = groundInsights({ tagline: "{projects.1.label} set the pace." }, pack, r);
-  assert.equal(raw.tagline, null);
-  assert.deepEqual(approved.tagline, { text: `${label} set the pace.`, personal: true });
-});
-
-test("project summaries accept a 120-character label and drop longer labels", () => {
-  const r = sample();
-  const labels = ["a".repeat(120), "b".repeat(121)];
-  r.projects = labels.map((label, i) => ({ ...r.projects[i], label, sources: ["claude-code"] }));
-  const projectSummaries = labels.map((label) => ({ label, summary: "It was a busy project." }));
-  const notes = groundInsights({ projectSummaries }, buildFactsPack(r, 1, "claude"), r);
-  assert.deepEqual(notes.projectSummaries, [projectSummaries[0]]);
-});
-
-test("line templates reject raw quantities and unknown placeholders", () => {
-  const r = sample();
-  const pack = buildFactsPack(r, 0);
-  for (const text of [
-    "3x", "Threefold growth.", "A third of your hours.", "A quarter of your work.",
-    "One in five prompts.", "A fortnight of work.", "A week straight.", "A full day.",
-    "Hundreds of prompts.", "Dozens of runs.", "Thousands of hours.", "The eleventh month.",
-    "Work peaked at 7pm.", "Worked past 3am.", "21 prompts.", "1,213 hours alone.", "Fell 94%.",
-    "Three days straight.", "Three evenings straight.", "21 Fridays.", "A night in a row.",
-    "Few prompts.", "Many agents.", "Most sessions.", "Half the time.", "Work began at am.",
-    "Your busiest day was 14 December.", "Twice as many prompts in March as in June.",
-    "Half your hours came on Tuesdays.", "July brought {totals.prompts}.",
-    "Work peaked at {rhythm.busiestPromptHour} pm.", "{fleet.peakParallel} prompts.",
-    "{toString}", "{totals.madeUp}", "{{totals.prompts}}",
-  ]) {
-    assert.equal(groundInsights({ scenes: { clock: text } }, pack, r).scenes.clock, null, text);
-  }
-});
-
-test("templates reject disguised quantities, frequency and misleading fact endings", () => {
-  const r = sample();
-  const pack = buildFactsPack(r, 0);
-  for (const text of [
-    ...["couple", "handful", "gross", "pair", "trio", "bunch", "ton", "myriad", "zillion"].map((word) => `A ${word} of prompts.`),
-    "You stayed in single digits.", "Umpteen changes.", "Countless prompts.", "Nearly all prompts.",
-    "Almost done.", "The majority came late.", "The bulk of the work.", "None of your prompts.",
-    "All week long.", "Every night.", "Nightly work.", "Every other day.", "Over the weekend.",
-    "At midnight.", "At noon.", "On Christmas.", "Era IV.", "Mark VII.", "Era Ⅲ.",
-    "Trois nuits.", "Drei Nächte.", "Tres noches.", "你三天.", "Quattro giorni.", "Dez noites.",
-    "Quinze cambios.", "Zwanzig runs.", "Cien edits.", "Mille prompts.", "Um milhão.",
-    "Thir-teen changes.", "Twen ty edits.", "Twentyfour prompts.", "Twenty-four prompts.", "The th-ir-d day.",
-    ...["per day", "every week", "each day", "a day", "an hour", "faster", "slower",
-      "more", "less", "longer", "shorter", "higher", "lower", "sessions"].map((suffix) => `{agentWork.hoursAlone} ${suffix}.`),
-    "{compare.weekdayToWeekendPrompts} faster.", "{agentWork.hoursAlone}, per day.",
-  ]) {
-    assert.equal(groundInsights({ tagline: text }, pack, r).tagline, null, text);
-  }
-});
-
-test("duration and count claims need facts", () => {
-  const r = sample();
-  const pack = buildFactsPack(r, 0);
-  for (const text of [
-    "Your agents worked around the clock.", "They worked year-round.", "For weeks on end.",
-    "A solid month of work.", "A long night of work.", "It was a long week.", "They worked long hours.",
-    "The run was hours long.", "The run was hours-long.", "They worked for a long time.",
-    "In the spring.", "This summer.", "Autumn brought changes.", "In the fall.", "Fall was busy.",
-    "The fall season was busy.", "Through fall.", "Work continued into winter.",
-    "A hat-trick of launches.", "A lone agent.", "A solo night.", "An army of agents.", "A fleet of agents.",
-  ]) {
-    assert.equal(groundInsights({ tagline: text }, pack, r).tagline, null, text);
-  }
-});
-
-test("placeholders give exact values without approximations around them", () => {
-  const r = sample();
-  const pack = buildFactsPack(r, 0);
-  const fact = "{totals.prompts}";
-  for (const qualifier of [
-    "over", "more than", "under", "fewer than", "less than", "at least", "roughly", "about", "around",
-  ]) {
-    for (const text of [`${qualifier} ${fact}.`, `${fact}, ${qualifier}.`]) {
-      assert.equal(groundInsights({ tagline: text }, pack, r).tagline, null, text);
-    }
-  }
-  for (const suffix of ["or so", "and counting"]) {
-    const text = `${fact} ${suffix}.`;
-    assert.equal(groundInsights({ tagline: text }, pack, r).tagline, null, text);
-  }
-  const exact = groundInsights({ tagline: `${fact} across the year.` }, pack, r);
-  assert.deepEqual(exact.tagline, { text: "8,115 prompts across the year.", personal: false });
-});
-
-test("taglines keep figurative long and ordinary uses of fleet, alone and fall", () => {
-  const r = sample();
-  const pack = buildFactsPack(r, 0);
-  for (const text of [
-    "Your agents kept going after you left.",
-    "The work followed a long arc.", "Your fleet got to work.", "The agents worked alone.",
-    "Prompts began to fall as work wrapped up.", "The fall in prompts stood out.", "You thought about the work.",
-  ]) {
-    assert.deepEqual(groundInsights({ tagline: text }, pack, r).tagline, { text, personal: false }, text);
-  }
-});
-
-test("the Long Leash can use its own name in the tagline", () => {
-  const r = sample();
-  r.archetype.id = "free-rein";
-  const pack = buildFactsPack(r, 0);
-  for (const text of ["The long leash let your agents roam.", "The Long Leash let your agents roam."]) {
-    assert.deepEqual(groundInsights({ tagline: text }, pack, r).tagline, { text, personal: false }, text);
-  }
-});
-
-test("the Foreman drops taglines that name another archetype in any case", () => {
-  const r = sample();
-  r.archetype.id = "foreman";
-  const pack = buildFactsPack(r, 0);
-  for (const text of [
-    "The long leash let your agents roam.", "The Long Leash let your agents roam.",
-    "The LONG LEASH let your agents roam.", "You kept the hawk flying.",
-  ]) {
-    assert.equal(groundInsights({ tagline: text }, pack, r).tagline, null, text);
-  }
-});
-
-test("a facts pack names models only from the receiving route", () => {
-  const r = sample();
-  r.models = [
-    { id: "claude-sonnet-4-6", sources: ["claude-code"] },
-    { id: "gpt-5.3-codex", sources: ["codex"] },
-    { id: "claude-opus-pi", sources: ["pi"] },
-    { id: "gpt-oss-test", sources: [] },
-    { id: "legacy-unproven" },
+  r.projects = [
+    { ...r.projects[0], label: "WorkspaceApp", group: "WorkspaceApp", sources: ["claude-code"], stack: ["html", "typescript"], prompts: 0, sessions: 2 },
+    { ...r.projects[1], label: "WorkspaceApp", group: "WorkspaceApp", sources: ["codex"], stack: ["javascript", "python"], prompts: 13, sessions: 5 },
   ];
-  for (const [agent, expected] of [["claude", ["claude-sonnet-4-6"]], ["codex", ["gpt-5.3-codex"]], [undefined, []]]) {
-    const pack = buildFactsPack(r, 0, agent);
-    assert.deepEqual(pack.models.map(({ id }) => id), expected);
-    assert.equal(pack.otherModels, 5 - expected.length);
-    for (const { id } of r.models.filter(({ id }) => !expected.includes(id))) assert.ok(!JSON.stringify(pack).includes(id));
-  }
+  const claude = buildFactsPack(r, 1, "claude");
+  assert.deepEqual(claude.projects.map((p) => p.label), ["WorkspaceApp", "project 2"]);
+  assert.ok(claude.projects.every((p) => !("group" in p)), "no group goes to an agent");
+  assert.deepEqual(claude.projects[0].stack, ["html", "typescript"]);
+  assert.equal(claude.projects[1].stack, undefined);
+  assert.ok(!JSON.stringify(claude).includes("python"), "nothing of the other agent's workspace but its numbers");
+  const built = { text: `WorkspaceApp had ${claude.facts["project2.prompts"]} prompts.`, facts: ["project2.prompts"] };
+  const notes = groundInsights({ tagline: null, scenes: { built }, portrait: null, projectSummaries: [] }, claude, r);
+  assert.equal(notes.scenes.built, null, "the other workspace's numbers never go under the shared name");
 });
 
-test("fact placeholders supply the quantity, unit, date and clock format", () => {
-  const r = sample();
-  r.rhythm.busiestDay.date = "2026-12-12";
-  r.rhythm.promptsByWeekdayHour = [[0, 0, 0, 0, 0, 0, 0, 25], [], [], [], [], [5], [5]];
-  r.rhythm.promptsByDay = [{ date: "2026-03-12", prompts: 123 }, { date: "2026-04-12", prompts: 865 }, { date: "2026-06-12", prompts: 1782 }];
-  r.coverage.partial = false;
-  r.agentWork.minutes = 1200;
-  r.agentWork.minutesAlone = 600;
-  const pack = buildFactsPack(r, 0);
-  for (const [template, text] of [
-    ["Prompts peaked at {rhythm.busiestPromptHour}.", "Prompts peaked at 07:00."],
-    ["Your busiest day was {rhythm.busiestDay.date}.", "Your busiest day was 12 December 2026."],
-    ["{rhythm.monthly.2026-04.month} brought {rhythm.monthly.2026-04.prompts}.", "April 2026 brought 865 prompts."],
-    ["The record shows {compare.monthly.2026-03.2026-04.prompts}.",
-      "The record shows 742 more prompts in April 2026 than in March 2026."],
-    ["Agents worked alone for {agentWork.aloneSharePct}.", "Agents worked alone for 50% of recorded work."],
-    ["Alone time was {compare.aloneToWorked}.", "Alone time was 0.5× the total agent work."],
-    ["You sent {compare.weekdayToWeekendPrompts}.", "You sent 2.5× as many weekday prompts as weekend ones."],
-  ]) {
-    assert.deepEqual(groundInsights({ scenes: { clock: template } }, pack, r).scenes.clock, { text, personal: false, factKeys: [...template.matchAll(/\{([^}]+)\}/g)].map(([, key]) => key) });
-  }
-  assert.equal(groundInsights({ tagline: "{compare.monthly.2026-04.2026-06.prompts}" }, pack, r).tagline, null);
+test("a line stands only on the facts it cites, and the rules' line stays in place of one that fails", () => {
+  const r = routed();
+  const pack = buildFactsPack(r, 1, "claude");
+  const [own, other] = [r.projects[0].label, r.projects[3].label];
+  const audit = [];
+  const notes = groundInsights({
+    tagline: null,
+    scenes: {
+      sky: { text: `They worked ${pack.facts.alone} without you.`, facts: ["alone"] },
+      clock: { text: `You prompted most around ${pack.facts.promptHour}.`, facts: ["prompts"] },
+      trust: { text: `You prompted most around ${pack.facts.promptHour}.`, facts: ["promptHour"] },
+      out: { text: "Nearly two hundred runs, one after another.", facts: [] },
+      fleet: { text: `Most of it went to ${other}.`, facts: [] },
+      built: { text: "You said fix the flaky login test again.", facts: [] },
+    },
+    portrait: { text: `${own} took most of your prompts.`, facts: ["topPrompts"] },
+    projectSummaries: [{ label: other, text: "Busy all year.", facts: [] }, { label: own, text: "Steady work all year.", facts: [] }],
+  }, pack, r, undefined, { echo: ["please fix the flaky login test again today"], audit });
+  assert.deepEqual(notes.scenes.trust, { text: `You prompted most around ${pack.facts.promptHour}.`, personal: false });
+  for (const scene of ["sky", "clock", "out", "fleet", "built"]) assert.equal(notes.scenes[scene], null, scene);
+  assert.deepEqual(notes.portrait, { text: `${own} took most of your prompts.`, personal: true });
+  assert.deepEqual(notes.projectSummaries, [{ label: own, summary: "Steady work all year." }]);
+  assert.deepEqual(audit.filter((a) => a.why.length).map((a) => a.where), ["scenes.sky", "scenes.clock", "scenes.out", "scenes.fleet", "scenes.built"]);
+  assert.match(audit[0].why.join(), /restates .* which the scene already shows/, "a sky note does not restate the sky's own hours");
 });
 
-test("impossible claims fall back independently while prompt counts stay available", () => {
-  const r = JSON.parse(readFileSync(new URL("../../fixtures/edge/light-ten.json", import.meta.url)));
-  r.agentWork.minutesAloneOvernight = 0;
-  r.fleet.peakParallel.sessions = 1;
-  const result = groundInsights({
-    tagline: "Agents ran in parallel while you slept.",
-    scenes: { sky: "{totals.prompts} across the year.", out: "Work ran overnight.", fleet: "Your agents worked in parallel." },
-  }, buildFactsPack(r, 0), r);
-  assert.equal(result.tagline, null);
-  assert.deepEqual(result.scenes.sky, { text: "10 prompts across the year.", personal: false, factKeys: ["totals.prompts"] });
-  assert.equal(result.scenes.out, null);
-  assert.equal(result.scenes.fleet, null);
+test("a pattern cites its own dossier, and one that repeats what the person typed is dropped", () => {
+  const dossier = scopedDossier({ route: "codex", sessions: 4, prompts: 40, models: [], bursts: [], stops: [], projects: [{ id: "project.1", label: "secret-app", sessions: 4, prompts: 40 }], prompting: [],
+    episodes: [{ id: "episode.1", date: "2026-03-02", startHour: 22, minutes: 95, minutesOvernight: 40, sessions: 1, toolCalls: 30, toolMix: [], project: "secret-app", openedWith: "refactor the billing module and leave the tests green" }] }, 0);
+  assert.equal(dossier.episodes[0].project, "project 1");
+  assert.equal(dossier.facts["episode.1.minutes"], "1 h 35 min");
+  const kept = groundPatterns({ patterns: [
+    { kind: "delegates", title: "Long hand-offs", body: `You left one run for ${dossier.facts["episode.1.minutes"]} at night.`, facts: ["episode.1"] },
+    { kind: "scopes", title: "Says it again", body: "You ask to refactor the billing module and leave the tests green.", facts: ["episode.1"] },
+    { kind: "steers", title: "Uncited", body: "You check in every 20 min.", facts: ["episode.1"] },
+  ] }, dossier, routed(), { route: "codex", tier: 0, withheld: ["secret-app"] });
+  assert.deepEqual(kept.map((p) => p.kind), ["delegates"]);
 });
 
-test("the calling-agent files are safe and grounded notes fill only the private page slot", async () => {
-  const home = mkdtempSync(join(tmpdir(), "wywo-caller-test-"));
+test("history is withheld wherever an endpoint, proxy or provider setting exists", async () => {
+  const root = mkdtempSync(join(tmpdir(), "wywo-service-"));
   try {
-    const r = sample();
-    const input = join(home, "notes.json");
-    const [facts, schema] = smarterMode({ factsOut: true }, home, () => {}).attach(r, [], home);
-    const pack = JSON.parse(readFileSync(facts));
-    assert.equal(pack.projects, undefined);
-    assert.equal(pack.recap.generatedAt, r.generatedAt);
-    assert.match(pack.recap.hash, /^[a-f0-9]{64}$/);
-    const raw = {
-      recap: pack.recap,
-      tagline: "Your timing set the tempo.",
-      scenes: { built: "You made 999999 commits.", sky: "{totals.prompts} across the year." },
-      voices: { method: "agent-sample", highPct: 100 },
-    };
-    writeFileSync(input, JSON.stringify(raw));
-    const mode = smarterMode({ insights: input }, home, () => {});
-    mode.attach(r, [], home);
-    assert.deepEqual(await mode.sampleAgents(), []);
-    assert.ok(JSON.parse(readFileSync(schema)).required.includes("recap"));
-    const template = readFileSync(new URL("../../story/index.html", import.meta.url), "utf8");
-    const page = fillPage(template, { recap: r, recapIdentity: mode.recapIdentity(), insights: mode.slot() });
-    const read = (id) => JSON.parse(page.match(new RegExp(`<script id="${id}" type="application/json">([\\s\\S]*?)</script>`))[1]);
-    const notes = read("wywo-insights").data;
-    assert.deepEqual(notes.tagline, { text: "Your timing set the tempo.", personal: false });
-    assert.deepEqual(notes.recap, read("wywo-recap"));
-    assert.deepEqual(notes.recap, pack.recap);
-    assert.equal(notes.scenes.built, null);
-    assert.deepEqual(notes.scenes.sky, { text: "8,115 prompts across the year.", personal: false, factKeys: ["totals.prompts"] });
-    assert.equal(notes.voices, null);
-    assert.deepEqual(read("recap"), r);
-    const changed = structuredClone(r);
-    changed.totals.prompts++;
-    const stale = smarterMode({ insights: input }, home, () => {});
-    stale.attach(changed, [], home);
-    assert.deepEqual(stale.slot(), { state: "none" });
+    const home = join(root, "home");
+    mkdirSync(join(home, ".claude"), { recursive: true });
+    mkdirSync(join(home, ".codex"), { recursive: true });
+    const clean = { env: { HOME: home, NO_PROXY: "localhost" }, home, root, platform: "linux", proxy: async () => null };
+    writeFileSync(join(home, ".codex", "config.toml"), '[projects."/Users/x/configure-gateway"]\ntrust_level = "trusted"\n');
+    assert.deepEqual(await serviceReasons("claude", clean), []);
+    assert.deepEqual(await serviceReasons("codex", clean), [], "a project path that says gateway is no setting");
+    const cases = [
+      ["claude", { env: { ...clean.env, ANTHROPIC_BASE_URL: "http://127.0.0.1:8317" } }, /ANTHROPIC_BASE_URL is set in the environment/],
+      ["codex", { env: { ...clean.env, HTTPS_PROXY: "http://proxy:3128" } }, /HTTPS_PROXY is set/],
+      ["claude", { write: [".claude/settings.json", '{"env":{"ANTHROPIC_BEDROCK_BASE_URL":"x"}}'] }, /settings\.json sets ANTHROPIC_BEDROCK_BASE_URL/],
+      ["codex", { write: [".codex/config.toml", 'model_provider = "ollama"'] }, /config\.toml sets model_provider/],
+      ["claude", { system: ["etc/claude-code/managed-settings.json", '{"env":{"HTTP_PROXY":"x"}}'] }, /managed policy .* sets HTTP_PROXY/],
+      ["codex", { system: ["etc/hosts", "127.0.0.1 api.openai.com\n"] }, /hosts maps api\.openai\.com/],
+      ["claude", { proxy: async () => "a system proxy is on" }, /a system proxy is on/],
+    ];
+    for (const [agent, { env, write, system, proxy }, want] of cases) {
+      const files = [write && join(home, write[0]), system && join(root, system[0])].filter(Boolean);
+      for (const [file, text] of [[files[0], (write ?? system)?.[1]]].filter(([f]) => f)) {
+        mkdirSync(join(file, ".."), { recursive: true });
+        writeFileSync(file, text);
+      }
+      const why = await serviceReasons(agent, { ...clean, ...(env && { env }), ...(proxy && { proxy }) });
+      assert.match(why.join("; "), want);
+      for (const file of files) rmSync(file);
+    }
   } finally {
-    rmSync(home, { force: true, recursive: true });
+    rmSync(root, { recursive: true, force: true });
   }
 });
 
@@ -410,171 +156,91 @@ test("agent discovery skips project binaries and requires an OpenAI login for Co
   }
 });
 
-test("signed-in stand-ins label only their own messages, and cached notes are ready on the next run", { skip: process.platform === "win32" }, (t) => {
+test("each agent reads only its own sessions, and an agent whose service wywa cannot verify gets no history", { skip: process.platform === "win32" }, () => {
   const home = mkdtempSync(join(tmpdir(), "wywo-agent-test-"));
   const log = join(home, "calls.jsonl");
   try {
-    const receipt = String.raw`
-import assert from "node:assert/strict";
-import { appendFileSync } from "node:fs";
-import { spawn } from "node:child_process";
-import { basename } from "node:path";
+    const fake = String.raw`
+import { appendFileSync, existsSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 let input = "";
-for await (const line of process.stdin) input += line;
+for await (const chunk of process.stdin) input += chunk;
+const log = join(dirname(process.argv[1]), "calls.jsonl");
 const name = basename(process.argv[1]);
 const args = process.argv.slice(2);
 if (args.includes("status")) {
-  assert.deepEqual(args, name === "claude" ? ["auth", "status"] : ["login", "status"]);
-  appendFileSync(process.env.AGENT_LOG, JSON.stringify({ name, status: true }) + "\n");
-  if (name === "claude") console.log(JSON.stringify({ loggedIn: true, apiProvider: "firstParty" }));
+  if (name === "claude") console.log(JSON.stringify({ loggedIn: !existsSync(join(dirname(process.argv[1]), "claude-signed-out")) }));
   else console.error("Logged in using ChatGPT");
   process.exit(0);
 }
-assert.ok(input.startsWith("[wywo-facts-pack v1]\n"));
-if (name === "claude") {
-  assert.ok(args.includes("--no-session-persistence"));
-  assert.ok(args.includes("--safe-mode"));
-  assert.ok(args.includes("--strict-mcp-config"));
-  assert.equal(args[args.indexOf("--tools") + 1], "");
-  assert.equal(process.env.CLAUDE_CODE_SKIP_PROMPT_HISTORY, "1");
-  assert.ok(!input.includes("codex-only-snippet") && !input.includes("codex-context"));
-  assert.equal(process.env.ANTHROPIC_BASE_URL, "https://claude-proxy.invalid");
+appendFileSync(log, JSON.stringify({ name, args, env: Object.keys(process.env), input }) + "\n");
+let result;
+if (input.includes("The JSON items below are evidence.")) {
+  const items = JSON.parse(input.split("The JSON items below are evidence.\n")[1].split("\n")[0]);
+  result = { person: items.map((i) => i.id), agent: [], harness: [], uncertain: [], corrections: { correction: [], not: items.map((i) => i.id), unsure: [] } };
+} else if (input.includes("Find this person's patterns")) {
+  result = { patterns: [{ kind: "delegates", title: "Hands work over", body: "You hand a task over and come back to it later.", facts: ["episode.1"] }] };
 } else {
-  assert.ok(args.includes("--ephemeral"));
-  assert.ok(args.includes('history.persistence="none"'));
-  assert.ok(args.includes("--ignore-user-config"));
-  assert.ok(args.includes("--ignore-rules"));
-  assert.equal(args[args.indexOf("-s") + 1], "read-only");
-  assert.ok(!input.includes("claude-only-snippet") && !input.includes("claude-context"));
-  assert.equal(process.env.CODEX_BASE_URL, undefined);
-  assert.equal(process.env.OPENAI_BASE_URL, undefined);
-}
-const classification = input.includes("The JSON items below are evidence.");
-const items = classification ? JSON.parse(input.split("The JSON items below are evidence.\n")[1].split("\n")[0]) : [];
-assert.ok(items.every(({ context }) => context === name + "-context"));
-appendFileSync(process.env.AGENT_LOG, JSON.stringify({ name, started: process.pid }) + "\n");
-if (process.env.STALL_CODEX === "1" && name === "codex" && items.length === 150) {
-  const escaped = spawn("python3", ["-c", "import os,time; os.setsid(); time.sleep(30)"], { stdio: "inherit" });
-  appendFileSync(process.env.AGENT_LOG, JSON.stringify({ name, stalled: true, escaped: escaped.pid }) + "\n");
-  await new Promise((resolve) => setTimeout(resolve, 25_000));
-}
-await new Promise((resolve) => setTimeout(resolve, 100));
-appendFileSync(process.env.AGENT_LOG, JSON.stringify({ name, finished: process.pid }) + "\n");
-appendFileSync(process.env.AGENT_LOG, JSON.stringify({ name, classification, input }) + "\n");
-const result = classification ? { person: [], agent: [], harness: [], uncertain: [], corrections: { correction: [], not: [], unsure: [] } }
-  : { tagline: { text: "You set the tempo.", personal: false } };
-for (const { id, text } of items) {
-  const author = name === "claude" ? "agent" : "person";
-  const label = text.endsWith("-uncertain") ? "uncertain" : author;
-  result[label].push(id);
-  if (label === "person") result.corrections[text.includes("-fix") ? "correction" : "not"].push(id);
+  const pack = JSON.parse(input.slice(input.indexOf("{")));
+  result = { tagline: null, scenes: { clock: { text: "You were at it on " + pack.facts.activeDays + " days of the year.", facts: ["activeDays"] } }, portrait: null, projectSummaries: [] };
 }
 if (name === "claude") console.log(JSON.stringify({ structured_output: result }));
 else console.log(JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: JSON.stringify(result) } }));
 `;
     writeFileSync(join(home, "package.json"), '{"type":"module"}');
-    for (const agent of ["claude", "codex"]) writeFileSync(join(home, agent), "#!" + process.execPath + "\n" + receipt, { mode: 0o700 });
-    const { CLAUDECODE, CODEX_THREAD_ID, T3CODE_THREAD_ID, XDG_CONFIG_HOME, ...env } = process.env;
-    env.PATH = home + ":" + env.PATH;
-    env.AGENT_LOG = log;
-    env.ANTHROPIC_BASE_URL = "https://claude-proxy.invalid";
-    env.CODEX_BASE_URL = "https://codex-proxy.invalid";
-    env.OPENAI_BASE_URL = "https://openai-proxy.invalid";
+    for (const agent of ["claude", "codex"]) writeFileSync(join(home, agent), "#!" + process.execPath + "\n" + fake, { mode: 0o700 });
     const mode = new URL("../lib/agent/mode.js", import.meta.url).href;
     const fixture = new URL("../../fixtures/recap.sample.json", import.meta.url).href;
-    const run = (choice, { changedClock = false, uncertain = 0, stallCodex = false } = {}) => {
+    const dossier = (route) => ({ route, sessions: 3, prompts: 12, models: [], bursts: [], stops: [], projects: [], prompting: [],
+      episodes: [{ id: "episode.1", date: "2026-03-02", startHour: 9, minutes: 50, minutesOvernight: 0, sessions: 1, toolCalls: 9, toolMix: [], project: "", openedWith: route + "-typed-canary" }] });
+    const run = (extraEnv) => {
       const script = `
 import { readFileSync } from "node:fs";
 import { smarterMode } from ${JSON.stringify(mode)};
 const recap = JSON.parse(readFileSync(new URL(${JSON.stringify(fixture)})));
-if (${changedClock}) {
-  recap.generatedAt = "2026-11-26T01:02:03Z";
-  recap.engine.scanMs = 99999;
-}
-const updates = [];
-const mode = smarterMode(${JSON.stringify(choice)}, ${JSON.stringify(home)}, () => {
-  updates.push(mode.slot());
-});
-if (${uncertain}) recap.totals.prompts++;
-if (${stallCodex}) recap.totals.prompts += 2;
-const sampleAgents = mode.sampleAgents ? await mode.sampleAgents() : undefined;
-mode.attach(recap, Array.from({ length: 300 }, (_, id) => {
-  const agent = id < 120 ? "claude" : "codex";
-  const fix = agent === "codex" && id % 6 === 0 ? "-fix" : "";
-  return { agent, text: agent + "-only-snippet" + fix + (id < ${uncertain} ? "-uncertain" : ""), context: agent + "-context" };
-}), ${JSON.stringify(home)});
-const first = mode.slot();
+const mode = smarterMode({}, ${JSON.stringify(home)}, () => {});
+const sample = Array.from({ length: 120 }, (_, id) => ({ agent: id % 2 ? "codex" : "claude", text: (id % 2 ? "codex" : "claude") + "-only-snippet", context: "" }));
+mode.attach(recap, { sample, dossiers: { claude: ${JSON.stringify(dossier("claude"))}, codex: ${JSON.stringify(dossier("codex"))} } }, ${JSON.stringify(home)});
 await mode.done();
-console.log(JSON.stringify({ first, last: mode.slot(), updates, sampleAgents }));
+console.log(JSON.stringify(mode.slot()));
 `;
+      const { CLAUDECODE, CODEX_THREAD_ID, T3CODE_THREAD_ID, XDG_CONFIG_HOME, CLAUDE_CONFIG_DIR, CODEX_HOME, ...base } = process.env;
+      const env = Object.fromEntries(Object.entries(base).filter(([k]) => !/PROXY|^ANTHROPIC_|^OPENAI_|^CLAUDE|^CODEX/i.test(k)));
+      writeFileSync(log, "");
       const child = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
-        encoding: "utf8", env: { ...env, STALL_CODEX: stallCodex ? "1" : "0" }, timeout: stallCodex ? 24_000 : 10_000,
+        encoding: "utf8", timeout: 20_000, env: { ...env, HOME: home, PATH: home + ":" + env.PATH, SECRET_TOKEN: "do-not-pass", ...extraEnv },
       });
       assert.equal(child.status, 0, child.stderr);
-      return JSON.parse(child.stdout);
+      const calls = readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l));
+      return { slot: JSON.parse(child.stdout), calls, stderr: child.stderr };
     };
-    assert.deepEqual(run({}).last, { state: "none" });
-    assert.throws(() => readFileSync(log), { code: "ENOENT" });
-    const only = run({ agent: "codex" });
-    const events = () => readFileSync(log, "utf8").trim().split("\n").map(JSON.parse);
-    const calls = () => events().filter(({ classification }) => classification !== undefined);
-    assert.ok(calls().length && calls().every(({ name }) => name === "codex"));
-    assert.deepEqual(only.sampleAgents, ["codex"]);
-    const settings = join(home, ".config", "wywo");
-    mkdirSync(settings, { recursive: true });
-    writeFileSync(join(settings, "settings.json"), JSON.stringify({ agent: { agent: "claude", agents: ["claude", "codex"], tier: 0 } }));
-    writeFileSync(log, "");
-    const first = run({});
-    assert.deepEqual(first.sampleAgents, ["claude", "codex"]);
-    assert.equal(first.first.state, "pending");
-    assert.deepEqual(first.last.data.tagline, { text: "You set the tempo.", personal: false });
-    assert.deepEqual(first.last.data.voices, {
-      method: "agent-sample", agents: ["claude", "codex"], sampleSize: 300, uncertain: 0, lowPct: 32, highPct: 47,
-    });
-    const corrections = { method: "agent-sample", agents: ["codex"], sampleSize: 180, uncertain: 0, lowPct: 10, highPct: 20 };
-    assert.deepEqual(first.last.data.corrections, corrections, "30 of codex's 180 person messages are corrections; claude judged none");
-    assert.ok(first.updates.some(({ data }) => data && Boolean(data.voices) !== Boolean(data.tagline)));
-    assert.equal(calls().filter(({ name, classification }) => name === "claude" && classification).length, 1);
-    assert.equal(calls().filter(({ name, classification }) => name === "codex" && classification).length, 2);
-    const next = run({}, { changedClock: true });
-    assert.deepEqual(next.first, { state: "ready", data: {
-      ...first.last.data, recap: { ...first.last.data.recap, generatedAt: "2026-11-26T01:02:03Z" },
-    } });
-    assert.equal(calls().length, 4);
-    let running = 0;
-    let peak = 0;
-    for (const { started, finished } of events()) {
-      running += Number(Boolean(started)) - Number(Boolean(finished));
-      peak = Math.max(peak, running);
+    mkdirSync(join(home, ".config", "wywo"), { recursive: true });
+    writeFileSync(join(home, ".config", "wywo", "settings.json"), JSON.stringify({ agent: { agent: "claude", agents: ["claude", "codex"], tier: 0 } }));
+
+    const clean = run({});
+    for (const { name, input, args, env } of clean.calls) {
+      const other = name === "claude" ? "codex" : "claude";
+      assert.ok(!input.includes(`${other}-only-snippet`) && !input.includes(`${other}-typed-canary`), `${name} reads only its own sessions`);
+      assert.ok(!env.includes("SECRET_TOKEN"), "the child gets wywa's own environment");
+      assert.ok(name === "claude" ? args.includes("--no-session-persistence") : args.includes("--ephemeral"));
     }
-    assert.ok(peak > 0 && peak <= 3);
-    const wide = run({}, { uncertain: 45 });
-    assert.equal(wide.first.state, "pending");
-    assert.notEqual(wide.last.data.recap.hash, first.last.data.recap.hash);
-    assert.equal(wide.last.data.voices, null);
-    assert.deepEqual(wide.last.data.corrections, corrections, "a voices range too wide to show leaves the corrections range");
-    assert.equal(calls().length, 8);
-    writeFileSync(log, "");
-    const beforeDeadline = performance.now();
-    const partial = run({}, { stallCodex: true });
-    const elapsed = performance.now() - beforeDeadline;
-    const escaped = events().find(({ stalled }) => stalled)?.escaped;
-    assert.ok(escaped, "Codex starts an escaped descendant that holds its pipes");
-    assert.ok(elapsed < 20_000, `piped smarter mode took ${Math.round(elapsed)} ms`);
-    t.diagnostic(`piped smarter mode finished with escaped pipes in ${Math.round(elapsed)} ms`);
-    assert.equal(calls().filter(({ name }) => name === "codex").length, 1, "only one Codex batch returned");
-    assert.deepEqual(partial.last.data.voices, {
-      method: "agent-sample", agents: ["claude"], sampleSize: 120, uncertain: 0, lowPct: 91, highPct: 100,
-    });
-    assert.ok(!("corrections" in partial.last.data), "codex failed and claude labelled no message person");
-    const completed = calls().length;
-    assert.deepEqual(run({ agent: "off" }).last, { state: "none" });
-    assert.equal(calls().length, completed);
+    assert.deepEqual(clean.slot.data.patterns.map((p) => p.route).sort(), ["claude", "codex"]);
+    assert.match(clean.slot.data.scenes.clock.text, /^You were at it on [\d,]+ days of the year\.$/);
+
+    const held = run({ ANTHROPIC_BASE_URL: "http://127.0.0.1:8317" });
+    assert.match(held.stderr, /wywa sent claude no messages and no dossier: ANTHROPIC_BASE_URL is set in the environment/);
+    assert.equal(held.calls.filter((c) => c.name === "claude").length, 0, "the withheld writer is sent nothing");
+    assert.ok(held.calls.some((c) => c.name === "codex" && c.input.includes("codex-typed-canary")), "codex still reads its own dossier");
+    assert.ok(held.calls.some((c) => c.name === "codex" && c.input.includes("Write the notes")), "and writes the notes in claude's place");
+    assert.deepEqual(held.slot.data.patterns.map((p) => p.route), ["codex"]);
+
+    // A writer signed out is passed over as a withheld one is, and the terminal says so.
+    writeFileSync(join(home, "claude-signed-out"), "");
+    const away = run({});
+    assert.match(away.stderr, /claude is unavailable or signed out, so codex writes the notes/);
+    assert.equal(away.calls.filter((c) => c.name === "claude").length, 0);
+    assert.ok(away.calls.some((c) => c.name === "codex" && c.input.includes("Write the notes")), "codex writes the notes");
   } finally {
-    for (const row of readFileSync(log, { encoding: "utf8", flag: "a+" }).trim().split("\n").filter(Boolean)) {
-      const { escaped } = JSON.parse(row);
-      if (escaped) { try { process.kill(escaped, "SIGKILL"); } catch {} }
-    }
     rmSync(home, { force: true, recursive: true });
   }
 });

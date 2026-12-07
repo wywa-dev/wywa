@@ -141,7 +141,7 @@ fn monthly_work_splits_at_local_midnight_and_presence_counts_each_minute_once() 
     write_records(
         &history.0.join("claude/history.jsonl"),
         &[json!({
-            "display":"check the empty work day", "project":"/tmp/example", "sessionId":"expired",
+            "display":"check the empty work day", "project":"/work/example", "sessionId":"expired",
             "timestamp":1775217600000_i64
         })],
     );
@@ -149,9 +149,26 @@ fn monthly_work_splits_at_local_midnight_and_presence_counts_each_minute_once() 
     let recap = history.scan("Asia/Kolkata", "2026-03-01", "2026-05-31");
     assert_eq!(recap["totals"]["subagentSessions"], 1);
     assert_eq!(recap["coverage"]["promptsWithoutSession"], 1);
-    let months = recap["timeline"]["months"]
+    let april = recap["timeline"]["chapters"].as_array().unwrap().iter().find(|c| c["month"] == "2026-04").expect("April has a chapter");
+    assert_eq!(april["projects"], json!([{"label": "example", "prompts": 1}]), "a prompt whose transcript is gone counts toward the folder its history names");
+    assert!(recap["projects"].as_array().unwrap().iter().all(|p| p["label"] != "example"), "the projects list is the engine's own, of sessions on record");
+    let all_months = recap["timeline"]["months"]
         .as_array()
         .expect("monthly timeline");
+    let alone_sum: u64 = all_months.iter().map(|m| m["all"]["aloneMinutes"].as_u64().unwrap()).sum();
+    assert_eq!(alone_sum, recap["agentWork"]["minutesAlone"].as_u64().unwrap(), "each month's minutes alone add up to the year's");
+    let prompt_sum: u64 = all_months.iter().map(|m| m["all"]["prompts"].as_u64().unwrap()).sum();
+    assert_eq!(prompt_sum, recap["totals"]["prompts"].as_u64().unwrap(), "each month's prompts add up to the year's");
+    let months = &all_months
+        .iter()
+        .map(|m| {
+            let mut m = m.clone();
+            let all = m["all"].as_object_mut().unwrap();
+            all.remove("aloneMinutes");
+            all.remove("prompts");
+            m
+        })
+        .collect::<Vec<_>>();
     let row = |agent, present, run, start: Option<&str>, peak, days| {
         json!({
             "agentMinutes":agent, "presentMinutes":present, "longestRunMinutes":run,
@@ -220,7 +237,7 @@ fn work_keeps_its_local_date_when_a_clock_change_skips_midnight() {
 }
 
 #[test]
-fn generations_group_tiers_and_use_the_first_recording_sources_coverage() {
+fn generations_group_tiers_and_respect_non_expired_and_expired_coverage() {
     let history = History::new("generations");
     history.claude(
         1,
@@ -284,6 +301,7 @@ fn generations_group_tiers_and_use_the_first_recording_sources_coverage() {
     assert_eq!(
         recap["timeline"]["generations"],
         json!([
+            {"family":"claude","version":"5.6","label":"Claude 5.6","firstUsed":"2026-03-14","sessions":2},
             {"family":"claude","version":"4.7","label":"Claude 4.7","firstUsed":"2026-03-15","sessions":1},
             {"family":"claude","version":"5.2","label":"Claude 5.2","firstUsed":"2026-03-17","sessions":1},
             {"family":"claude","version":"5.5","label":"Claude 5.5","firstUsed":"2026-03-19","sessions":2},
@@ -291,6 +309,31 @@ fn generations_group_tiers_and_use_the_first_recording_sources_coverage() {
             {"family":"gpt","version":"5.6","label":"GPT 5.6","firstUsed":"2026-03-24","sessions":1},
         ])
     );
+
+    // An expired source in its first 14 days stays undated even if a co-used 14d source used the model later.
+    let exp = History::new("generations-expired");
+    write_records(
+        &exp.0.join("claude/history.jsonl"),
+        &[json!({"display":"older prompt","project":"/tmp/p","sessionId":"expired-0","timestamp":1769904000000_i64})],
+    );
+    exp.pi(
+        1,
+        "2026-02-20T10:00:00Z",
+        &[("2026-02-20T10:01:00Z", "gpt-6")],
+    );
+    exp.claude(
+        2,
+        false,
+        "2026-03-20T09:00:00Z",
+        &[("2026-03-20T09:01:00Z", "claude-opus-5-8")],
+    );
+    exp.pi(
+        3,
+        "2026-03-25T10:00:00Z",
+        &[("2026-03-25T10:01:00Z", "anthropic/claude-opus-5-8")],
+    );
+    let exp_recap = exp.scan("UTC", "2026-02-01", "2026-05-31");
+    assert_eq!(exp_recap["timeline"]["generations"], json!([]));
 }
 
 #[test]
@@ -423,4 +466,28 @@ fn zero_and_sub_minute_runs_have_no_monthly_start() {
             assert_eq!(row["longestRunStartedAt"], Value::Null);
         }
     }
+}
+
+#[test]
+fn sources_report_agent_work_from_only_when_work_is_recorded() {
+    let h = History::new("source-agent-work-from");
+    h.pi(
+        1,
+        "2026-03-05T10:00:00Z",
+        &[("2026-03-05T10:05:00Z", "claude-opus-5")],
+    );
+    write_records(
+        &h.0.join("claude/history.jsonl"),
+        &[json!({
+            "display": "check the expired session", "project": "/tmp/example", "sessionId": "expired-1",
+            "timestamp": 1772352000000_i64
+        })],
+    );
+    let recap = h.scan("UTC", "2026-03-01", "2026-03-31");
+    let srcs = recap["sources"].as_array().unwrap();
+    let cl = srcs.iter().find(|s| s["id"] == "claude-code").unwrap();
+    let pi = srcs.iter().find(|s| s["id"] == "pi").unwrap();
+    assert_eq!(cl["promptsFrom"], "2026-03-01");
+    assert!(cl.get("agentWorkFrom").is_none(), "prompt-only source must omit agentWorkFrom");
+    assert_eq!(pi["agentWorkFrom"], "2026-03-05");
 }

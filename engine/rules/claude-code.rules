@@ -72,4 +72,5 @@ vim
 
 [script-clients]
 # Entrypoints that mean a script, not a person, drove the session.
-sdk-cli
+# Headless Claude runs are identified by permissionMode = dontAsk in claude.rs;
+# sdk-cli is also used by interactive SDK hosts.

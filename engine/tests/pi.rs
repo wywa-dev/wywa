@@ -78,7 +78,7 @@ fn pi_fixtures_match_hand_counts_and_privacy() {
     expect("/coverage", json!({"promptsFrom": "2026-03-02", "agentWorkFrom": "2026-03-02", "partial": false, "promptsWithoutSession": 0}));
     expect(
         "/sources",
-        json!([{"id": "pi", "homes": 1, "sessions": 4, "promptsFrom": "2026-03-02", "sessionsFrom": "2026-03-02", "lastActivity": "2026-03-04"}]),
+        json!([{"id": "pi", "homes": 1, "sessions": 4, "promptsFrom": "2026-03-02", "sessionsFrom": "2026-03-02", "agentWorkFrom": "2026-03-02", "lastActivity": "2026-03-04"}]),
     );
     expect(
         "/totals",
@@ -87,6 +87,7 @@ fn pi_fixtures_match_hand_counts_and_privacy() {
             "sessions": 4,
             "subagentSessions": 0,
             "agentStartedSessions": 0,
+            "scriptedSessions": 0,
             "toolCalls": 8,
             "tokens": {"input": 2800, "output": 650, "cacheRead": 3750, "cacheWrite": 100, "reasoning": 93},
             "activeDays": 3,

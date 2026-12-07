@@ -3127,6 +3127,774 @@
     37
    ]
   ],
+  "runs": {
+   "count": 1804,
+   "medianMinutes": 9,
+   "p90Minutes": 40.5,
+   "bins": [
+    {
+     "underMinutes": 2,
+     "runs": 180,
+     "minutes": 180,
+     "minutesAlone": 95
+    },
+    {
+     "underMinutes": 10,
+     "runs": 786,
+     "minutes": 3930,
+     "minutesAlone": 2071
+    },
+    {
+     "underMinutes": 30,
+     "runs": 562,
+     "minutes": 9554,
+     "minutesAlone": 5035
+    },
+    {
+     "underMinutes": 120,
+     "runs": 250,
+     "minutes": 13750,
+     "minutesAlone": 7246
+    },
+    {
+     "runs": 26,
+     "minutes": 5200,
+     "minutesAlone": 2740
+    }
+   ],
+   "endedBy": {
+    "prompt": 1255,
+    "stop": 61,
+    "quiet": 488
+   },
+   "medianStoppedMinutes": 6.3,
+   "mostlyAlone": 843
+  },
+  "standoutRuns": {
+   "overnight": {
+    "minutes": 277,
+    "minutesAlone": 277,
+    "toolCalls": 886,
+    "source": "claude-code",
+    "startedAt": "2026-11-14T00:40:00+00:00",
+    "endedAt": "2026-11-14T05:17:00+00:00",
+    "toolKinds": [
+     "read",
+     "edit",
+     "shell",
+     "search",
+     "web",
+     "other",
+     "read",
+     "edit",
+     "shell",
+     "search",
+     "web",
+     "other",
+     "read",
+     "edit",
+     "shell",
+     "search",
+     "web",
+     "other",
+     "read",
+     "edit",
+     "shell",
+     "search",
+     "web",
+     "other",
+     "read",
+     "edit",
+     "shell",
+     "search",
+     "web",
+     "other",
+     "read",
+     "edit",
+     "shell",
+     "search",
+     "web",
+     "other",
+     "read",
+     "edit",
+     "shell",
+     "search",
+     "web",
+     "other",
+     "read",
+     "edit",
+     "shell",
+     "search",
+     "web",
+     "other",
+     "read",
+     "edit",
+     "shell",
+     "search",
+     "web",
+     "other",
+     "read",
+     "edit",
+     "shell",
+     "search",
+     "web",
+     "other",
+     "read",
+     "edit",
+     "shell",
+     "search",
+     "web",
+     "other",
+     "read",
+     "edit",
+     "shell",
+     "search",
+     "web",
+     "other",
+     "read",
+     "edit",
+     "shell",
+     "search",
+     "web",
+     "other",
+     "read",
+     "edit",
+     "shell",
+     "search",
+     "web",
+     "other",
+     "read",
+     "edit",
+     "shell",
+     "search",
+     "web",
+     "other",
+     "read",
+     "edit",
+     "shell",
+     "search",
+     "web",
+     "other",
+     "read",
+     "edit",
+     "shell",
+     "search",
+     "web",
+     "other",
+     "read",
+     "edit",
+     "shell",
+     "search",
+     "web",
+     "other",
+     "read",
+     "edit",
+     "shell",
+     "search",
+     "web",
+     "other",
+     "read",
+     "edit",
+     "shell",
+     "search",
+     "web",
+     "other",
+     "read",
+     "edit",
+     "shell",
+     "search",
+     "web",
+     "other",
+     "read",
+     "edit",
+     "shell",
+     "search",
+     "web",
+     "other",
+     "read",
+     "edit",
+     "shell",
+     "search",
+     "web",
+     "other",
+     "read",
+     "edit",
+     "shell",
+     "search",
+     "web",
+     "other",
+     "read",
+     "edit",
+     "shell",
+     "search",
+     "web",
+     "other",
+     "read",
+     "edit",
+     "shell",
+     "search",
+     "web",
+     "other",
+     "read",
+     "edit",
+     "shell",
+     "search",
+     "web",
+     "other",
+     "read",
+     "edit",
+     "shell",
+     "search",
+     "web",
+     "other",
+     "read",
+     "edit",
+     "shell",
+     "search",
+     "web",
+     "other",
+     "read",
+     "edit",
+     "shell",
+     "search",
+     "web",
+     "other",
+     "read",
+     "edit",
+     "shell",
+     "search",
+     "web",
+     "other",
+     "read",
+     "edit",
+     "shell",
+     "search",
+     "web",
+     "other",
+     "read",
+     "edit",
+     "shell",
+     "search",
+     "web",
+     "other",
+     "read",
+     "edit"
+    ],
+    "projectLabel": "quartz-basalt",
+    "toolMix": [
+     {
+      "kind": "read",
+      "calls": 328
+     },
+     {
+      "kind": "edit",
+      "calls": 204
+     },
+     {
+      "kind": "search",
+      "calls": 195
+     },
+     {
+      "kind": "shell",
+      "calls": 141
+     },
+     {
+      "kind": "web",
+      "calls": 9
+     },
+     {
+      "kind": "other",
+      "calls": 9
+     }
+    ],
+    "endedBy": "quiet",
+    "minutesAloneOvernight": 277,
+    "maxParallel": 5,
+    "route": "claude-code"
+   }
+  },
+  "unattended": {
+   "stretches": 41,
+   "minutes": 6205,
+   "minutesOvernight": 2069,
+   "medianMinutes": 110,
+   "longest": [
+    {
+     "startedAt": "2026-11-09T12:09:00+00:00",
+     "endedAt": "2026-11-10T00:18:00+00:00",
+     "minutes": 701,
+     "minutesOvernight": 234,
+     "sessions": 7,
+     "maxParallel": 7,
+     "toolCalls": 2188,
+     "toolMix": [
+      {
+       "kind": "read",
+       "calls": 810
+      },
+      {
+       "kind": "edit",
+       "calls": 503
+      },
+      {
+       "kind": "search",
+       "calls": 481
+      },
+      {
+       "kind": "shell",
+       "calls": 350
+      },
+      {
+       "kind": "web",
+       "calls": 22
+      },
+      {
+       "kind": "other",
+       "calls": 22
+      }
+     ],
+     "projectLabel": "lantern-field",
+     "route": "claude-code"
+    },
+    {
+     "startedAt": "2026-11-14T12:54:00+00:00",
+     "endedAt": "2026-11-14T20:35:00+00:00",
+     "minutes": 443,
+     "minutesOvernight": 148,
+     "sessions": 5,
+     "maxParallel": 5,
+     "toolCalls": 1212,
+     "toolMix": [
+      {
+       "kind": "read",
+       "calls": 448
+      },
+      {
+       "kind": "edit",
+       "calls": 279
+      },
+      {
+       "kind": "search",
+       "calls": 267
+      },
+      {
+       "kind": "shell",
+       "calls": 194
+      },
+      {
+       "kind": "web",
+       "calls": 12
+      },
+      {
+       "kind": "other",
+       "calls": 12
+      }
+     ],
+     "projectLabel": "quartz-basalt",
+     "route": "claude-code"
+    },
+    {
+     "startedAt": "2026-11-06T13:59:00+00:00",
+     "endedAt": "2026-11-06T19:54:00+00:00",
+     "minutes": 341,
+     "minutesOvernight": 114,
+     "sessions": 21,
+     "maxParallel": 21,
+     "toolCalls": 850,
+     "toolMix": [
+      {
+       "kind": "read",
+       "calls": 315
+      },
+      {
+       "kind": "edit",
+       "calls": 196
+      },
+      {
+       "kind": "search",
+       "calls": 187
+      },
+      {
+       "kind": "shell",
+       "calls": 136
+      },
+      {
+       "kind": "web",
+       "calls": 8
+      },
+      {
+       "kind": "other",
+       "calls": 8
+      }
+     ],
+     "projectLabel": "lantern-atlas",
+     "route": "claude-code"
+    },
+    {
+     "startedAt": "2026-11-04T10:37:00+00:00",
+     "endedAt": "2026-11-04T15:32:00+00:00",
+     "minutes": 284,
+     "minutesOvernight": 95,
+     "sessions": 7,
+     "maxParallel": 7,
+     "toolCalls": 865,
+     "toolMix": [
+      {
+       "kind": "read",
+       "calls": 320
+      },
+      {
+       "kind": "edit",
+       "calls": 199
+      },
+      {
+       "kind": "search",
+       "calls": 190
+      },
+      {
+       "kind": "shell",
+       "calls": 138
+      },
+      {
+       "kind": "web",
+       "calls": 9
+      },
+      {
+       "kind": "other",
+       "calls": 9
+      }
+     ],
+     "projectLabel": "basalt-cinder",
+     "route": "claude-code"
+    },
+    {
+     "startedAt": "2026-11-16T12:00:00+00:00",
+     "endedAt": "2026-11-16T16:17:00+00:00",
+     "minutes": 247,
+     "minutesOvernight": 82,
+     "sessions": 12,
+     "maxParallel": 12,
+     "toolCalls": 690,
+     "toolMix": [
+      {
+       "kind": "read",
+       "calls": 255
+      },
+      {
+       "kind": "edit",
+       "calls": 159
+      },
+      {
+       "kind": "search",
+       "calls": 152
+      },
+      {
+       "kind": "shell",
+       "calls": 110
+      },
+      {
+       "kind": "web",
+       "calls": 7
+      },
+      {
+       "kind": "other",
+       "calls": 7
+      }
+     ],
+     "projectLabel": "ember-ember",
+     "route": "claude-code"
+    },
+    {
+     "startedAt": "2026-11-05T12:41:00+00:00",
+     "endedAt": "2026-11-05T16:31:00+00:00",
+     "minutes": 221,
+     "minutesOvernight": 74,
+     "sessions": 9,
+     "maxParallel": 9,
+     "toolCalls": 683,
+     "toolMix": [
+      {
+       "kind": "read",
+       "calls": 253
+      },
+      {
+       "kind": "edit",
+       "calls": 157
+      },
+      {
+       "kind": "search",
+       "calls": 150
+      },
+      {
+       "kind": "shell",
+       "calls": 109
+      },
+      {
+       "kind": "web",
+       "calls": 7
+      },
+      {
+       "kind": "other",
+       "calls": 7
+      }
+     ],
+     "projectLabel": "meadow-cinder",
+     "route": "claude-code"
+    },
+    {
+     "startedAt": "2026-10-30T13:01:00+00:00",
+     "endedAt": "2026-10-30T16:31:00+00:00",
+     "minutes": 202,
+     "minutesOvernight": 67,
+     "sessions": 13,
+     "maxParallel": 13,
+     "toolCalls": 586,
+     "toolMix": [
+      {
+       "kind": "read",
+       "calls": 217
+      },
+      {
+       "kind": "edit",
+       "calls": 135
+      },
+      {
+       "kind": "search",
+       "calls": 129
+      },
+      {
+       "kind": "shell",
+       "calls": 93
+      },
+      {
+       "kind": "web",
+       "calls": 6
+      },
+      {
+       "kind": "other",
+       "calls": 6
+      }
+     ],
+     "projectLabel": "vector-meadow",
+     "route": "claude-code"
+    },
+    {
+     "startedAt": "2026-10-26T10:29:00+00:00",
+     "endedAt": "2026-10-26T13:42:00+00:00",
+     "minutes": 186,
+     "minutesOvernight": 62,
+     "sessions": 11,
+     "maxParallel": 11,
+     "toolCalls": 484,
+     "toolMix": [
+      {
+       "kind": "read",
+       "calls": 179
+      },
+      {
+       "kind": "edit",
+       "calls": 111
+      },
+      {
+       "kind": "search",
+       "calls": 107
+      },
+      {
+       "kind": "shell",
+       "calls": 77
+      },
+      {
+       "kind": "web",
+       "calls": 5
+      },
+      {
+       "kind": "other",
+       "calls": 5
+      }
+     ],
+     "projectLabel": "lantern-field",
+     "route": "claude-code"
+    },
+    {
+     "startedAt": "2026-10-29T14:16:00+00:00",
+     "endedAt": "2026-10-29T17:17:00+00:00",
+     "minutes": 174,
+     "minutesOvernight": 58,
+     "sessions": 13,
+     "maxParallel": 13,
+     "toolCalls": 495,
+     "toolMix": [
+      {
+       "kind": "read",
+       "calls": 183
+      },
+      {
+       "kind": "edit",
+       "calls": 114
+      },
+      {
+       "kind": "search",
+       "calls": 109
+      },
+      {
+       "kind": "shell",
+       "calls": 79
+      },
+      {
+       "kind": "web",
+       "calls": 5
+      },
+      {
+       "kind": "other",
+       "calls": 5
+      }
+     ],
+     "projectLabel": "quartz-basalt",
+     "route": "claude-code"
+    },
+    {
+     "startedAt": "2026-11-13T11:35:00+00:00",
+     "endedAt": "2026-11-13T14:26:00+00:00",
+     "minutes": 164,
+     "minutesOvernight": 55,
+     "sessions": 14,
+     "maxParallel": 14,
+     "toolCalls": 539,
+     "toolMix": [
+      {
+       "kind": "read",
+       "calls": 200
+      },
+      {
+       "kind": "edit",
+       "calls": 124
+      },
+      {
+       "kind": "search",
+       "calls": 119
+      },
+      {
+       "kind": "shell",
+       "calls": 86
+      },
+      {
+       "kind": "web",
+       "calls": 5
+      },
+      {
+       "kind": "other",
+       "calls": 5
+      }
+     ],
+     "projectLabel": "lantern-atlas",
+     "route": "claude-code"
+    },
+    {
+     "startedAt": "2026-11-11T10:24:00+00:00",
+     "endedAt": "2026-11-11T13:05:00+00:00",
+     "minutes": 155,
+     "minutesOvernight": 52,
+     "sessions": 5,
+     "maxParallel": 5,
+     "toolCalls": 420,
+     "toolMix": [
+      {
+       "kind": "read",
+       "calls": 156
+      },
+      {
+       "kind": "edit",
+       "calls": 97
+      },
+      {
+       "kind": "search",
+       "calls": 92
+      },
+      {
+       "kind": "shell",
+       "calls": 67
+      },
+      {
+       "kind": "web",
+       "calls": 4
+      },
+      {
+       "kind": "other",
+       "calls": 4
+      }
+     ],
+     "projectLabel": "basalt-cinder",
+     "route": "claude-code"
+    },
+    {
+     "startedAt": "2026-10-24T12:25:00+00:00",
+     "endedAt": "2026-10-24T14:59:00+00:00",
+     "minutes": 148,
+     "minutesOvernight": 49,
+     "sessions": 6,
+     "maxParallel": 6,
+     "toolCalls": 463,
+     "toolMix": [
+      {
+       "kind": "read",
+       "calls": 171
+      },
+      {
+       "kind": "edit",
+       "calls": 106
+      },
+      {
+       "kind": "search",
+       "calls": 102
+      },
+      {
+       "kind": "shell",
+       "calls": 74
+      },
+      {
+       "kind": "web",
+       "calls": 5
+      },
+      {
+       "kind": "other",
+       "calls": 5
+      }
+     ],
+     "projectLabel": "ember-ember",
+     "route": "claude-code"
+    }
+   ]
+  },
+  "toolMix": [
+   {
+    "kind": "shell",
+    "calls": 20133
+   },
+   {
+    "kind": "read",
+    "calls": 17702
+   },
+   {
+    "kind": "edit",
+    "calls": 12473
+   },
+   {
+    "kind": "search",
+    "calls": 9230
+   },
+   {
+    "kind": "agent",
+    "calls": 3426
+   },
+   {
+    "kind": "web",
+    "calls": 1839
+   },
+   {
+    "kind": "other",
+    "calls": 1565
+   }
+  ],
   "longestRun": {
    "minutes": 278,
    "minutesAlone": 153,
@@ -3336,7 +4104,37 @@
     "other",
     "other"
    ],
-   "projectLabel": "copper-lantern"
+   "projectLabel": "lantern-field",
+   "toolMix": [
+    {
+     "kind": "read",
+     "calls": 454
+    },
+    {
+     "kind": "edit",
+     "calls": 283
+    },
+    {
+     "kind": "search",
+     "calls": 270
+    },
+    {
+     "kind": "shell",
+     "calls": 197
+    },
+    {
+     "kind": "web",
+     "calls": 12
+    },
+    {
+     "kind": "other",
+     "calls": 12
+    }
+   ],
+   "endedBy": "quiet",
+   "minutesAloneOvernight": 73,
+   "maxParallel": 7,
+   "route": "claude-code"
   },
   "medianRunMinutes": 9
  },
@@ -4365,6 +5163,664 @@
    0,
    0
   ],
+  "sessionsByDay": [
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   21,
+   9,
+   14,
+   23,
+   0,
+   9,
+   6,
+   0,
+   8,
+   12,
+   6,
+   6,
+   22,
+   13,
+   4,
+   18,
+   6,
+   27,
+   0,
+   9,
+   40,
+   31,
+   10,
+   23,
+   0,
+   30,
+   19,
+   24,
+   75,
+   12,
+   0,
+   13,
+   4,
+   15,
+   10,
+   33,
+   13,
+   6,
+   25,
+   4,
+   15,
+   0,
+   18,
+   14,
+   0,
+   0
+  ],
+  "agentStartedByDay": [
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   8,
+   3,
+   6,
+   10,
+   0,
+   4,
+   3,
+   0,
+   3,
+   4,
+   3,
+   2,
+   9,
+   5,
+   2,
+   5,
+   3,
+   11,
+   0,
+   4,
+   17,
+   14,
+   4,
+   7,
+   0,
+   13,
+   8,
+   11,
+   30,
+   5,
+   0,
+   5,
+   1,
+   4,
+   4,
+   16,
+   6,
+   2,
+   11,
+   1,
+   6,
+   0,
+   7,
+   4,
+   0,
+   0
+  ],
   "subagentsSpawned": 317,
   "deepestDelegation": 4,
   "peakDay": {
@@ -5087,7 +6543,7 @@
   {
    "label": "lantern-field",
    "sessions": 147,
-   "prompts": 2895,
+   "prompts": 2897,
    "minutes": 7700,
    "minutesAlone": 4087,
    "firstActivity": "2026-06-24",
@@ -5096,7 +6552,7 @@
   {
    "label": "quartz-basalt",
    "sessions": 79,
-   "prompts": 1552,
+   "prompts": 1551,
    "minutes": 3973,
    "minutesAlone": 2037,
    "firstActivity": "2026-02-09",
@@ -5114,7 +6570,7 @@
   {
    "label": "ember-ember",
    "sessions": 35,
-   "prompts": 680,
+   "prompts": 679,
    "minutes": 2001,
    "minutesAlone": 1152,
    "firstActivity": "2026-04-10",
@@ -5123,7 +6579,7 @@
   {
    "label": "lantern-atlas",
    "sessions": 55,
-   "prompts": 1077,
+   "prompts": 1076,
    "minutes": 2332,
    "minutesAlone": 988,
    "firstActivity": "2026-07-05",
@@ -5141,7 +6597,7 @@
   {
    "label": "vector-meadow",
    "sessions": 25,
-   "prompts": 503,
+   "prompts": 504,
    "minutes": 1341,
    "minutesAlone": 714,
    "firstActivity": "2026-05-30",
@@ -5211,7 +6667,9 @@
      "longestRunMinutes": 0,
      "longestRunStartedAt": null,
      "maxParallel": 0,
-     "activeDays": 19
+     "activeDays": 19,
+     "aloneMinutes": 0,
+     "prompts": 248
     },
     "sources": {
      "claude-code": {
@@ -5220,7 +6678,9 @@
       "longestRunMinutes": 0,
       "longestRunStartedAt": null,
       "maxParallel": 0,
-      "activeDays": 19
+      "activeDays": 19,
+      "aloneMinutes": 0,
+      "prompts": 248
      },
      "codex": {
       "agentMinutes": 0,
@@ -5228,7 +6688,9 @@
       "longestRunMinutes": 0,
       "longestRunStartedAt": null,
       "maxParallel": 0,
-      "activeDays": 0
+      "activeDays": 0,
+      "aloneMinutes": 0,
+      "prompts": 0
      },
      "t3": {
       "agentMinutes": 0,
@@ -5236,7 +6698,9 @@
       "longestRunMinutes": 0,
       "longestRunStartedAt": null,
       "maxParallel": 0,
-      "activeDays": 0
+      "activeDays": 0,
+      "aloneMinutes": 0,
+      "prompts": 0
      }
     }
    },
@@ -5248,7 +6712,9 @@
      "longestRunMinutes": 0,
      "longestRunStartedAt": null,
      "maxParallel": 0,
-     "activeDays": 24
+     "activeDays": 24,
+     "aloneMinutes": 0,
+     "prompts": 425
     },
     "sources": {
      "claude-code": {
@@ -5257,7 +6723,9 @@
       "longestRunMinutes": 0,
       "longestRunStartedAt": null,
       "maxParallel": 0,
-      "activeDays": 24
+      "activeDays": 24,
+      "aloneMinutes": 0,
+      "prompts": 425
      },
      "codex": {
       "agentMinutes": 0,
@@ -5265,7 +6733,9 @@
       "longestRunMinutes": 0,
       "longestRunStartedAt": null,
       "maxParallel": 0,
-      "activeDays": 0
+      "activeDays": 0,
+      "aloneMinutes": 0,
+      "prompts": 0
      },
      "t3": {
       "agentMinutes": 0,
@@ -5273,7 +6743,9 @@
       "longestRunMinutes": 0,
       "longestRunStartedAt": null,
       "maxParallel": 0,
-      "activeDays": 0
+      "activeDays": 0,
+      "aloneMinutes": 0,
+      "prompts": 0
      }
     }
    },
@@ -5285,7 +6757,9 @@
      "longestRunMinutes": 0,
      "longestRunStartedAt": null,
      "maxParallel": 0,
-     "activeDays": 25
+     "activeDays": 25,
+     "aloneMinutes": 0,
+     "prompts": 590
     },
     "sources": {
      "claude-code": {
@@ -5294,7 +6768,9 @@
       "longestRunMinutes": 0,
       "longestRunStartedAt": null,
       "maxParallel": 0,
-      "activeDays": 25
+      "activeDays": 25,
+      "aloneMinutes": 0,
+      "prompts": 590
      },
      "codex": {
       "agentMinutes": 0,
@@ -5302,7 +6778,9 @@
       "longestRunMinutes": 0,
       "longestRunStartedAt": null,
       "maxParallel": 0,
-      "activeDays": 0
+      "activeDays": 0,
+      "aloneMinutes": 0,
+      "prompts": 0
      },
      "t3": {
       "agentMinutes": 0,
@@ -5310,7 +6788,9 @@
       "longestRunMinutes": 0,
       "longestRunStartedAt": null,
       "maxParallel": 0,
-      "activeDays": 0
+      "activeDays": 0,
+      "aloneMinutes": 0,
+      "prompts": 0
      }
     }
    },
@@ -5322,7 +6802,9 @@
      "longestRunMinutes": 0,
      "longestRunStartedAt": null,
      "maxParallel": 0,
-     "activeDays": 24
+     "activeDays": 24,
+     "aloneMinutes": 0,
+     "prompts": 493
     },
     "sources": {
      "claude-code": {
@@ -5331,7 +6813,9 @@
       "longestRunMinutes": 0,
       "longestRunStartedAt": null,
       "maxParallel": 0,
-      "activeDays": 24
+      "activeDays": 24,
+      "aloneMinutes": 0,
+      "prompts": 493
      },
      "codex": {
       "agentMinutes": 0,
@@ -5339,7 +6823,9 @@
       "longestRunMinutes": 0,
       "longestRunStartedAt": null,
       "maxParallel": 0,
-      "activeDays": 0
+      "activeDays": 0,
+      "aloneMinutes": 0,
+      "prompts": 0
      },
      "t3": {
       "agentMinutes": 0,
@@ -5347,7 +6833,9 @@
       "longestRunMinutes": 0,
       "longestRunStartedAt": null,
       "maxParallel": 0,
-      "activeDays": 0
+      "activeDays": 0,
+      "aloneMinutes": 0,
+      "prompts": 0
      }
     }
    },
@@ -5359,7 +6847,9 @@
      "longestRunMinutes": 0,
      "longestRunStartedAt": null,
      "maxParallel": 0,
-     "activeDays": 25
+     "activeDays": 25,
+     "aloneMinutes": 0,
+     "prompts": 646
     },
     "sources": {
      "claude-code": {
@@ -5368,7 +6858,9 @@
       "longestRunMinutes": 0,
       "longestRunStartedAt": null,
       "maxParallel": 0,
-      "activeDays": 25
+      "activeDays": 25,
+      "aloneMinutes": 0,
+      "prompts": 646
      },
      "codex": {
       "agentMinutes": 0,
@@ -5376,7 +6868,9 @@
       "longestRunMinutes": 0,
       "longestRunStartedAt": null,
       "maxParallel": 0,
-      "activeDays": 0
+      "activeDays": 0,
+      "aloneMinutes": 0,
+      "prompts": 0
      },
      "t3": {
       "agentMinutes": 0,
@@ -5384,7 +6878,9 @@
       "longestRunMinutes": 0,
       "longestRunStartedAt": null,
       "maxParallel": 0,
-      "activeDays": 0
+      "activeDays": 0,
+      "aloneMinutes": 0,
+      "prompts": 0
      }
     }
    },
@@ -5396,7 +6892,9 @@
      "longestRunMinutes": 0,
      "longestRunStartedAt": null,
      "maxParallel": 0,
-     "activeDays": 25
+     "activeDays": 25,
+     "aloneMinutes": 0,
+     "prompts": 759
     },
     "sources": {
      "claude-code": {
@@ -5405,7 +6903,9 @@
       "longestRunMinutes": 0,
       "longestRunStartedAt": null,
       "maxParallel": 0,
-      "activeDays": 25
+      "activeDays": 25,
+      "aloneMinutes": 0,
+      "prompts": 759
      },
      "codex": {
       "agentMinutes": 0,
@@ -5413,7 +6913,9 @@
       "longestRunMinutes": 0,
       "longestRunStartedAt": null,
       "maxParallel": 0,
-      "activeDays": 0
+      "activeDays": 0,
+      "aloneMinutes": 0,
+      "prompts": 0
      },
      "t3": {
       "agentMinutes": 0,
@@ -5421,7 +6923,9 @@
       "longestRunMinutes": 0,
       "longestRunStartedAt": null,
       "maxParallel": 0,
-      "activeDays": 0
+      "activeDays": 0,
+      "aloneMinutes": 0,
+      "prompts": 0
      }
     }
    },
@@ -5433,7 +6937,9 @@
      "longestRunMinutes": 0,
      "longestRunStartedAt": null,
      "maxParallel": 0,
-     "activeDays": 23
+     "activeDays": 23,
+     "aloneMinutes": 0,
+     "prompts": 934
     },
     "sources": {
      "claude-code": {
@@ -5442,7 +6948,9 @@
       "longestRunMinutes": 0,
       "longestRunStartedAt": null,
       "maxParallel": 0,
-      "activeDays": 23
+      "activeDays": 23,
+      "aloneMinutes": 0,
+      "prompts": 934
      },
      "codex": {
       "agentMinutes": 0,
@@ -5450,7 +6958,9 @@
       "longestRunMinutes": 0,
       "longestRunStartedAt": null,
       "maxParallel": 0,
-      "activeDays": 0
+      "activeDays": 0,
+      "aloneMinutes": 0,
+      "prompts": 0
      },
      "t3": {
       "agentMinutes": 0,
@@ -5458,7 +6968,9 @@
       "longestRunMinutes": 0,
       "longestRunStartedAt": null,
       "maxParallel": 0,
-      "activeDays": 0
+      "activeDays": 0,
+      "aloneMinutes": 0,
+      "prompts": 0
      }
     }
    },
@@ -5470,7 +6982,9 @@
      "longestRunMinutes": 0,
      "longestRunStartedAt": null,
      "maxParallel": 0,
-     "activeDays": 25
+     "activeDays": 25,
+     "aloneMinutes": 0,
+     "prompts": 849
     },
     "sources": {
      "claude-code": {
@@ -5479,7 +6993,9 @@
       "longestRunMinutes": 0,
       "longestRunStartedAt": null,
       "maxParallel": 0,
-      "activeDays": 25
+      "activeDays": 25,
+      "aloneMinutes": 0,
+      "prompts": 849
      },
      "codex": {
       "agentMinutes": 0,
@@ -5487,7 +7003,9 @@
       "longestRunMinutes": 0,
       "longestRunStartedAt": null,
       "maxParallel": 0,
-      "activeDays": 0
+      "activeDays": 0,
+      "aloneMinutes": 0,
+      "prompts": 0
      },
      "t3": {
       "agentMinutes": 0,
@@ -5495,7 +7013,9 @@
       "longestRunMinutes": 0,
       "longestRunStartedAt": null,
       "maxParallel": 0,
-      "activeDays": 0
+      "activeDays": 0,
+      "aloneMinutes": 0,
+      "prompts": 0
      }
     }
    },
@@ -5507,7 +7027,9 @@
      "longestRunMinutes": 0,
      "longestRunStartedAt": null,
      "maxParallel": 0,
-     "activeDays": 23
+     "activeDays": 23,
+     "aloneMinutes": 0,
+     "prompts": 1109
     },
     "sources": {
      "claude-code": {
@@ -5516,7 +7038,9 @@
       "longestRunMinutes": 0,
       "longestRunStartedAt": null,
       "maxParallel": 0,
-      "activeDays": 23
+      "activeDays": 23,
+      "aloneMinutes": 0,
+      "prompts": 1109
      },
      "codex": {
       "agentMinutes": 0,
@@ -5524,7 +7048,9 @@
       "longestRunMinutes": 0,
       "longestRunStartedAt": null,
       "maxParallel": 0,
-      "activeDays": 0
+      "activeDays": 0,
+      "aloneMinutes": 0,
+      "prompts": 0
      },
      "t3": {
       "agentMinutes": 0,
@@ -5532,7 +7058,9 @@
       "longestRunMinutes": 0,
       "longestRunStartedAt": null,
       "maxParallel": 0,
-      "activeDays": 0
+      "activeDays": 0,
+      "aloneMinutes": 0,
+      "prompts": 0
      }
     }
    },
@@ -5544,7 +7072,9 @@
      "longestRunMinutes": 132,
      "longestRunStartedAt": "2026-10-25T09:00:00+00:00",
      "maxParallel": 13,
-     "activeDays": 27
+     "activeDays": 27,
+     "aloneMinutes": 4289,
+     "prompts": 1289
     },
     "sources": {
      "claude-code": {
@@ -5553,7 +7083,9 @@
       "longestRunMinutes": 123,
       "longestRunStartedAt": "2026-10-25T09:00:00+00:00",
       "maxParallel": 8,
-      "activeDays": 27
+      "activeDays": 27,
+      "aloneMinutes": 1767,
+      "prompts": 939
      },
      "codex": {
       "agentMinutes": 13976,
@@ -5561,7 +7093,9 @@
       "longestRunMinutes": 119,
       "longestRunStartedAt": "2026-10-25T09:00:00+00:00",
       "maxParallel": 8,
-      "activeDays": 20
+      "activeDays": 20,
+      "aloneMinutes": 2178,
+      "prompts": 296
      },
      "t3": {
       "agentMinutes": 2316,
@@ -5569,7 +7103,9 @@
       "longestRunMinutes": 132,
       "longestRunStartedAt": "2026-10-28T09:00:00+00:00",
       "maxParallel": 2,
-      "activeDays": 11
+      "activeDays": 11,
+      "aloneMinutes": 344,
+      "prompts": 54
      }
     }
    },
@@ -5581,7 +7117,9 @@
      "longestRunMinutes": 278,
      "longestRunStartedAt": "2026-11-09T21:34:00+00:00",
      "maxParallel": 21,
-     "activeDays": 17
+     "activeDays": 17,
+     "aloneMinutes": 6993,
+     "prompts": 773
     },
     "sources": {
      "claude-code": {
@@ -5590,7 +7128,9 @@
       "longestRunMinutes": 278,
       "longestRunStartedAt": "2026-11-09T21:34:00+00:00",
       "maxParallel": 13,
-      "activeDays": 17
+      "activeDays": 17,
+      "aloneMinutes": 4337,
+      "prompts": 479
      },
      "codex": {
       "agentMinutes": 13429,
@@ -5598,7 +7138,9 @@
       "longestRunMinutes": 192,
       "longestRunStartedAt": "2026-11-10T09:00:00+00:00",
       "maxParallel": 6,
-      "activeDays": 17
+      "activeDays": 17,
+      "aloneMinutes": 2098,
+      "prompts": 230
      },
      "t3": {
       "agentMinutes": 3583,
@@ -5606,7 +7148,9 @@
       "longestRunMinutes": 100,
       "longestRunStartedAt": "2026-11-07T09:00:00+00:00",
       "maxParallel": 2,
-      "activeDays": 17
+      "activeDays": 17,
+      "aloneMinutes": 558,
+      "prompts": 64
      }
     }
    }
@@ -5618,6 +7162,206 @@
     "label": "Gemini 3.5",
     "firstUsed": "2026-10-31",
     "sessions": 49
+   }
+  ],
+  "chapters": [
+   {
+    "month": "2026-01",
+    "prompts": 248,
+    "projects": [
+     {
+      "label": "lantern-field",
+      "prompts": 89
+     },
+     {
+      "label": "quartz-basalt",
+      "prompts": 47
+     },
+     {
+      "label": "lantern-atlas",
+      "prompts": 33
+     }
+    ]
+   },
+   {
+    "month": "2026-02",
+    "prompts": 425,
+    "projects": [
+     {
+      "label": "lantern-field",
+      "prompts": 152
+     },
+     {
+      "label": "quartz-basalt",
+      "prompts": 81
+     },
+     {
+      "label": "lantern-atlas",
+      "prompts": 56
+     }
+    ]
+   },
+   {
+    "month": "2026-03",
+    "prompts": 590,
+    "projects": [
+     {
+      "label": "lantern-field",
+      "prompts": 211
+     },
+     {
+      "label": "quartz-basalt",
+      "prompts": 113
+     },
+     {
+      "label": "lantern-atlas",
+      "prompts": 78
+     }
+    ]
+   },
+   {
+    "month": "2026-04",
+    "prompts": 493,
+    "projects": [
+     {
+      "label": "lantern-field",
+      "prompts": 176
+     },
+     {
+      "label": "quartz-basalt",
+      "prompts": 94
+     },
+     {
+      "label": "lantern-atlas",
+      "prompts": 65
+     }
+    ]
+   },
+   {
+    "month": "2026-05",
+    "prompts": 646,
+    "projects": [
+     {
+      "label": "lantern-field",
+      "prompts": 230
+     },
+     {
+      "label": "quartz-basalt",
+      "prompts": 124
+     },
+     {
+      "label": "lantern-atlas",
+      "prompts": 86
+     }
+    ]
+   },
+   {
+    "month": "2026-06",
+    "prompts": 759,
+    "projects": [
+     {
+      "label": "lantern-field",
+      "prompts": 271
+     },
+     {
+      "label": "quartz-basalt",
+      "prompts": 145
+     },
+     {
+      "label": "lantern-atlas",
+      "prompts": 101
+     }
+    ]
+   },
+   {
+    "month": "2026-07",
+    "prompts": 934,
+    "projects": [
+     {
+      "label": "lantern-field",
+      "prompts": 333
+     },
+     {
+      "label": "quartz-basalt",
+      "prompts": 179
+     },
+     {
+      "label": "lantern-atlas",
+      "prompts": 124
+     }
+    ]
+   },
+   {
+    "month": "2026-08",
+    "prompts": 849,
+    "projects": [
+     {
+      "label": "lantern-field",
+      "prompts": 303
+     },
+     {
+      "label": "quartz-basalt",
+      "prompts": 162
+     },
+     {
+      "label": "lantern-atlas",
+      "prompts": 113
+     }
+    ]
+   },
+   {
+    "month": "2026-09",
+    "prompts": 1109,
+    "projects": [
+     {
+      "label": "lantern-field",
+      "prompts": 396
+     },
+     {
+      "label": "quartz-basalt",
+      "prompts": 212
+     },
+     {
+      "label": "lantern-atlas",
+      "prompts": 147
+     }
+    ]
+   },
+   {
+    "month": "2026-10",
+    "prompts": 1289,
+    "projects": [
+     {
+      "label": "lantern-field",
+      "prompts": 460
+     },
+     {
+      "label": "quartz-basalt",
+      "prompts": 246
+     },
+     {
+      "label": "lantern-atlas",
+      "prompts": 171
+     }
+    ]
+   },
+   {
+    "month": "2026-11",
+    "prompts": 773,
+    "projects": [
+     {
+      "label": "lantern-field",
+      "prompts": 276
+     },
+     {
+      "label": "quartz-basalt",
+      "prompts": 148
+     },
+     {
+      "label": "lantern-atlas",
+      "prompts": 102
+     }
+    ]
    }
   ]
  }

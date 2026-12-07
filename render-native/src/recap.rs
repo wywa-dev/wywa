@@ -12,6 +12,7 @@ pub struct Recap {
     pub engine: Engine,
     pub period: Period,
     pub coverage: Coverage,
+    pub sources: Vec<Source>,
     pub totals: Totals,
     pub rhythm: Rhythm,
     pub agent_work: AgentWork,
@@ -30,10 +31,21 @@ pub struct Timeline {
 
 #[derive(Deserialize, Clone, Default)]
 #[serde(rename_all = "camelCase", default)]
+pub struct Source {
+    pub id: String,
+    pub sessions: u64,
+    pub prompts_from: Option<String>,
+    pub sessions_from: Option<String>,
+}
+
+#[derive(Deserialize, Clone, Default)]
+#[serde(rename_all = "camelCase", default)]
 pub struct TimelineMonth {
     /// Local YYYY-MM.
     pub month: String,
     pub all: TimelineRow,
+    pub comparable: Option<TimelineRow>,
+    pub sources: std::collections::BTreeMap<String, TimelineRow>,
 }
 
 #[derive(Deserialize, Clone, Default)]
@@ -62,9 +74,12 @@ pub struct Period {
 #[derive(Deserialize, Clone, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Coverage {
+    pub prompts_from: String,
     pub agent_work_from: String,
     pub partial: bool,
     pub prompts_without_session: u64,
+    pub skipped_records: u64,
+    pub truncated_records: u64,
 }
 
 #[derive(Deserialize, Clone, Default)]
@@ -142,6 +157,7 @@ pub struct Fleet {
 #[serde(default)]
 pub struct Peak {
     pub sessions: u64,
+    pub scripted: u64,
     pub at: String,
     /// Indices in `peak_day.sessions` working at `at`; absent from recaps written before the field.
     #[serde(rename = "sessionIds")]

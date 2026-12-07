@@ -5,7 +5,7 @@ import { C_COOL, C_INK, C_WARM, COOL_A, COOL_B, ROLE, WARM_A, WARM_B, hex, mix }
 import * as T from "../type";
 import * as Col from "../column";
 import { clamp, clamp01, lerp, ramp, smooth } from "../util";
-import { held, paceOf, type Pace } from "../pace";
+import { held, paceOf, withNote, type Pace } from "../pace";
 import { QUIET_LIGHT, blendLight, copyPoints, lightAtEnd, type PlannedBeat, type Prior } from "./plan";
 
 const TAU = Math.PI * 2;
@@ -743,7 +743,7 @@ function whenWhere(facts: Facts, hide: boolean) {
 
 /** How long the run plays: its words held for their count once the run has landed (`pace.ts`). */
 export function runPace(facts: Facts): Pace {
-  return paceOf(RUN_MS, SETTLE_MS, [elapsed(facts, 1), LABEL, whenWhere(facts, false)], TEXT_FADE, SUPPORT_AT + 420);
+  return withNote(paceOf(RUN_MS, SETTLE_MS, [elapsed(facts, 1), LABEL, whenWhere(facts, false)], TEXT_FADE, SUPPORT_AT + 420));
 }
 
 /** What left the run's frame for Read as text: which tool ran it, and how many tool calls it made. */
@@ -754,7 +754,7 @@ function runMore(facts: Facts, stateFacts: Env["stateFacts"]): string[] {
   return [facts.source === "An agent" ? `It made ${calls}.` : `It ran in ${facts.source} and made ${calls}.`];
 }
 
-function drawColumn({ ctx, rm, hide, stateFacts }: Env, wide: boolean, facts: Facts, t: number, fade: number) {
+function drawColumn({ ctx, rm, hide, stateFacts, note }: Env, wide: boolean, facts: Facts, t: number, fade: number) {
   stateFacts?.("agentWork.longestRun.minutes");
   if (!hide && facts.project) stateFacts?.("agentWork.longestRun.projectLabel");
   const at = (start: number, ms = 420) => fade * ramp(t, start, rm ? 0 : ms, smooth);
@@ -762,7 +762,10 @@ function drawColumn({ ctx, rm, hide, stateFacts }: Env, wide: boolean, facts: Fa
   const y = wide ? Col.GEO.wide.heroBase : 430;
   Col.hero(ctx, shape, elapsed(facts, headU(t, rm)), elapsed(facts, 1), wide ? 180 : 196, ROLE.number("agentMinutes"), at(LAUNCH_AT - 260, 360), y, 270, undefined, widestElapsed(facts));
   const last = Col.label(ctx, shape, LABEL, Col.labelY(shape, y), at(LABEL_AT));
-  Col.support(ctx, shape, whenWhere(facts, hide), wide ? last : 1560, at(SUPPORT_AT), C_INK, 3);
-  Col.note(ctx, shape, null, facts.coverage, at(900));
+  // In portrait the run's when-and-where sits under the spiral, rising only as far as a tall foot below it needs.
+  const where = whenWhere(facts, hide);
+  const room = Col.noteTop(shape, null, 0, facts.coverage, true) - 20 - Col.GAP.portrait.labelSupport - Math.max(0, Col.supportLines(ctx, shape, where, 3) - 1) * Col.STYLE.support.portrait * Col.STYLE.support.lead;
+  Col.support(ctx, shape, where, wide ? last : Math.min(1560, room), at(SUPPORT_AT), C_INK, 3);
+  Col.note(ctx, shape, null, facts.coverage, at(900), note ?? null);
 }
 

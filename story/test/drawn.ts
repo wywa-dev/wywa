@@ -21,12 +21,12 @@ export function blankContext(): CanvasRenderingContext2D {
   }) as unknown as CanvasRenderingContext2D;
 }
 
-/** The strings a beat draws at `t` ms into it, with its alpha above 0.05: no notes, personal text shown. */
-export function said(beat: Beat, t: number, rm: boolean): string[] {
+/** The strings a beat draws at `t` ms into it, with its alpha above 0.05: personal text shown, and `note` if it has one. */
+export function said(beat: Beat, t: number, rm: boolean, note: string | null = null): string[] {
   audit.on = true;
   audit.draws.length = 0;
   audit.wraps.length = 0;
-  beat.text({ ctx: blankContext(), hide: false, rm }, t, 1);
+  beat.text({ ctx: blankContext(), hide: false, rm, note }, t, 1);
   const out = audit.draws.filter((x) => x.a > 0.05).map((x) => x.s);
   audit.on = false;
   return out;

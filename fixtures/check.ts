@@ -154,24 +154,41 @@ export function validate(r: Recap): string[] {
   need(Number.isFinite(maxDepth), "peakDay parent links form a cycle");
   need(f.deepestDelegation >= maxDepth, `deepestDelegation ${f.deepestDelegation} < peak-day chain ${maxDepth}`);
   need(f.deepestDelegation >= 1, "deepestDelegation < 1");
-  const byAgents = ss.filter((s) => s.startedBy === "agent" || s.kind === "subagent" || s.parent !== undefined).length;
-  const { total, startedByPerson, startedByAgents } = f.peakDay;
-  need([total, startedByPerson, startedByAgents].every((n) => Number.isSafeInteger(n) && n >= 0), "peakDay counts are invalid");
+  const byAgents = ss.filter((s) => s.startedBy === "agent" || s.kind === "subagent" || (s.startedBy !== "script" && s.parent !== undefined)).length;
+  const byScript = ss.filter((s) => s.startedBy === "script" && s.kind !== "subagent").length;
+  const byUnknown = ss.filter((s) => s.startedBy === "unknown" && s.kind !== "subagent" && s.parent === undefined).length;
+  const { total, startedByPerson, startedByAgents, startedByScript = 0, startedByUnknown = 0 } = f.peakDay;
+  need([total, startedByPerson, startedByAgents, startedByScript, startedByUnknown].every((n) => Number.isSafeInteger(n) && n >= 0), "peakDay counts are invalid");
   need(total >= ss.length, "peakDay total is smaller than the drawing");
-  need(startedByPerson + startedByAgents === total, "peakDay start counts do not add up to total");
+  need(startedByPerson + startedByAgents + startedByScript + startedByUnknown === total, "peakDay start counts do not add up to total");
   need(ss.length === Math.min(total, 500), "peakDay drawing does not match the session count or cap");
   if (total <= 500) {
     need(startedByAgents === byAgents, "peakDay startedByAgents does not match the drawn agent count");
+    if (f.peakDay.startedByScript !== undefined) {
+      need(startedByScript === byScript, "peakDay startedByScript does not match the drawn script count");
+    }
+    if (f.peakDay.startedByUnknown !== undefined) {
+      need(startedByUnknown === byUnknown, "peakDay startedByUnknown does not match the drawn unknown count");
+    }
   } else {
     need(startedByAgents >= byAgents, "peakDay startedByAgents is smaller than the drawn agent count");
-    need(startedByPerson >= ss.length - byAgents, "peakDay startedByPerson is smaller than the drawn person count");
+    need(startedByScript >= byScript, "peakDay startedByScript is smaller than the drawn script count");
+    need(startedByPerson + startedByUnknown >= ss.length - byAgents - byScript, "peakDay startedByPerson is smaller than the drawn person count");
   }
   const started = r.totals.agentStartedSessions + r.totals.subagentSessions;
   need(startedByAgents <= started, "peakDay startedByAgents exceeds the whole-year agent count");
+  if (r.totals.scriptedSessions !== undefined) {
+    need(Number.isSafeInteger(r.totals.scriptedSessions) && r.totals.scriptedSessions >= 0, "totals.scriptedSessions is invalid");
+    need(startedByScript <= r.totals.scriptedSessions, "peakDay startedByScript exceeds totals.scriptedSessions");
+  }
+  if (f.peakParallel.scripted !== undefined) {
+    need(Number.isSafeInteger(f.peakParallel.scripted) && f.peakParallel.scripted >= 0 && f.peakParallel.scripted <= f.peakParallel.sessions, "fleet.peakParallel.scripted is invalid");
+  }
 
   const pj = r.projects;
   need(pj.length <= 12, `projects has ${pj.length} entries, more than 12`);
-  need(pj.length <= r.totals.projects, `projects has ${pj.length} entries, totals.projects is ${r.totals.projects}`);
+  const pjGroups = new Set(pj.map((p, k) => (p.group ? `g:${p.group}` : `i:${k}`))).size;
+  need(pjGroups <= r.totals.projects, `projects has ${pjGroups} groups, totals.projects is ${r.totals.projects}`);
   need(pj.every((p, k) => k === 0 || pj[k - 1].minutesAlone >= p.minutesAlone), "projects are not the most alone minutes first");
   need(pj.every((p) => Number.isInteger(p.minutes) && p.minutes >= 0), "a project's minutes is missing, negative or fractional");
   need(pj.every((p) => p.minutesAlone <= p.minutes), "a project has more alone minutes than minutes");

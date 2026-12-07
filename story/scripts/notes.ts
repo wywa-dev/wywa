@@ -7,7 +7,7 @@ import { sampleRecap } from "../../fixtures/gen";
 import { rulesVoices, voicesLine } from "../src/beats";
 import { NOTE_SCENES } from "../src/insights";
 import { DIST, launch, openStory } from "./browser";
-import { contradictions } from "./contradictions.mjs";
+import { contradictions } from "../../share-link/shared/claims.mjs";
 import { agentLinesOf, syntheticInsights } from "./insights-fixture";
 import { buildFactsPack } from "../../cli/lib/agent/facts-pack.js";
 import { groundInsights } from "../../cli/lib/agent/grounding.js";
@@ -75,7 +75,7 @@ const browser = await launch(process.argv.includes("--headed"));
 try {
   {
     const payload = "<img src=x onerror=alert(event)> and </script>";
-    const raw = { insights: [{ title: "Markup stays literal", body: payload }] };
+    const raw = { tagline: null, scenes: {}, portrait: { text: payload, facts: [] }, projectSummaries: [] };
     const standIn = `for await (const _ of process.stdin) {} console.log(${JSON.stringify(JSON.stringify({ structured_output: raw }))});`;
     const pack = buildFactsPack(recap, 0, "claude");
     const result = await runAgent("claude", { bin: process.execPath, args: ["-e", standIn, "--"] }, notesRequest(pack));
@@ -92,12 +92,12 @@ try {
       await page.waitForFunction(() => typeof (window as any).story?.renderAt === "function");
       const intact = await page.evaluate((expected) => {
         const slot = document.getElementById("wywo-insights");
-        return JSON.parse(slot?.textContent ?? "null")?.data.insights[0]?.body === expected;
+        return JSON.parse(slot?.textContent ?? "null")?.data.portrait === null && !document.body.innerHTML.includes(expected);
       }, payload);
       const opened = await page.click("#notes-btn", { timeout: 5000 }).then(() => true, () => false);
       const shown = opened && await page.locator("#notes-list").evaluate((list, expected) =>
-        list.textContent?.includes(expected) && !list.querySelector("img"), payload);
-      check("stand-in agent markup stays literal in the notes drawer and the page slot remains valid",
+        !list.textContent?.includes(expected) && !list.querySelector("img"), payload);
+      check("a stand-in agent's markup is dropped by the check, and the page slot remains valid",
         Boolean(intact && shown && !errors.length), errors.join(" | "));
     } finally {
       await page.close();
@@ -115,11 +115,8 @@ try {
     for (const scene of NOTE_SCENES) {
       if (!lines[scene]) continue;
       const host = await last(scene);
-      const others = beats.filter((b) => b !== host && anywhere({ [b]: d[b] }, lines[scene]));
-      const repeated = scene === "fleet" || scene === "trust";
-      const where = repeated ? "in the drawer alone" : `in the text version after the scene's last beat, ${host}`;
-      const ok = repeated ? !anywhere(d, lines[scene]) : has(d, host, lines[scene]) && others.length === 0;
-      check(`${shape}: the ${scene} note is said ${where}, listed in the drawer and drawn on no frame`, ok && !anywhere(framed, lines[scene]) && drawerItems.some((x) => x.endsWith(lines[scene])), others.join(", "));
+      const others = beats.filter((b) => b !== host && (anywhere({ [b]: d[b] }, lines[scene]) || anywhere({ [b]: framed[b] }, lines[scene])));
+      check(`${shape}: the ${scene} note is drawn on the scene's last beat, ${host}, said there in the text version, on no other beat, and listed in the drawer`, has(framed, host, lines[scene]) && has(d, host, lines[scene]) && others.length === 0 && drawerItems.some((x) => x.endsWith(lines[scene])), others.join(", "));
     }
     check(`${shape}: the agent's tagline takes the archetype's place on the name beat`, has(d, "name", notes.tagline!.text) && !anywhere(d, "You kept a whole section playing at once."), "");
     check(`${shape}: Trust adds the sampled correction range and how it was sampled, and no count`, has(framed, "trust", RANGE) && has(framed, "trust", SHORT_ESTIMATE) && has(d, "trust", ESTIMATE) && correctionLines(d).length === 2, correctionLines(d).join(" | "));
@@ -138,7 +135,7 @@ try {
     const page = await openStory(browser, "paused=1&nosound=1&hide=1", recap, undefined, 1, { __insights: ready, __recapIdentity: identity });
     const d = await drawn(page);
     const dr = await drawer(page);
-    check("hidden: the personal built note goes, the SAFE notes stay", !anywhere(d, lines.built) && has(d, "alone", lines.sky) && has(d, "name", notes.tagline!.text), "");
+    check("hidden: the frames draw only the rules' own notes, and the drawer keeps the SAFE ones", !anywhere(d, lines.built) && !anywhere(d, lines.sky) && dr.items.some((x) => x.endsWith(lines.sky)) && has(d, "name", notes.tagline!.text), "");
     const safeNotes = NOTE_SCENES.filter((sc) => notes.scenes[sc] && !notes.scenes[sc]!.personal).length;
     const allNotes = NOTE_SCENES.filter((sc) => notes.scenes[sc]).length;
     check("hidden: the drawer keeps the SAFE insight and the SAFE scene notes, with no projects", dr.button && dr.items.length === 1 + safeNotes && dr.items[0].startsWith("Prompt volume") && !dr.items.some((x) => x.includes(lines.built)), dr.items.join(" | "));

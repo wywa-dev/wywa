@@ -65,7 +65,7 @@ test("Trust says a range with no gloss, or 'up to', in both its shapes", () => {
   expect(trustCopy(4, range(75, 87), "full").support).toBe("75–87% of your messages corrected an agent.");
 });
 test("a range of 0–0% is not one: Trust shows no correction number", () => {
-  const slot = (corrections: unknown) => ({ state: "ready", data: { schema: 1, tier: 0, recap: { generatedAt: "2026-11-29T00:00:00", hash: "h" }, tagline: null, scenes: {}, projectSummaries: [], insights: [], voices: null, corrections } });
+  const slot = (corrections: unknown) => ({ state: "ready", data: { schema: 2, tier: 0, recap: { generatedAt: "2026-11-29T00:00:00", hash: "h" }, threadId: "", tagline: null, scenes: {}, portrait: null, patterns: [], projectSummaries: [], voices: null, corrections } });
   expect(notesFor(slot(range(0, 0)), "h")?.corrections).toBeUndefined();
   expect(notesFor(slot(range(0, 1)), "h")?.corrections).toEqual(range(0, 1));
 });

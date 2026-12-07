@@ -7,7 +7,7 @@ import { planStory } from "../src/scenes";
 import { KEY_C, readFleet } from "../src/scenes/fleet";
 import { contextOf } from "../src/story";
 import { audit } from "../src/type";
-import { contradictions, saidIn } from "../scripts/contradictions.mjs";
+import { contradictions, saidIn } from "../../share-link/shared/claims.mjs";
 import { newTools, scriptedFleet } from "../scripts/engine-fields";
 import { blankContext, drawn, moreOf } from "./drawn";
 

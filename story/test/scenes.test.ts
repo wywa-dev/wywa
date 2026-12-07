@@ -156,14 +156,14 @@ test("with reduced motion each beat holds its settled state still once it has ar
   }
 });
 
-test("a full year plays 55 to 90 seconds, its holds included, and every scene in order", () => {
+test("a full year plays 55 to 100 seconds, its holds and scene notes included, and every scene in order", () => {
   const order = ["sky", "clock", "out", "fleet", "year", "trust", "built", "constellation", "card"];
   for (const { name, shape, plan } of plans()) {
     const s = scenes(plan).map((b) => b[0].scene);
     expect(s).toEqual(order.filter((x) => s.includes(x)));
     if (s.length === order.length) {
       const ms = plan.reduce((a, b) => a + b.ms, 0);
-      expect([name, shape, ms >= 55000 && ms <= 90000]).toEqual([name, shape, true]);
+      expect([name, shape, ms >= 55000 && ms <= 100000]).toEqual([name, shape, true]);
     }
   }
 });

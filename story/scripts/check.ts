@@ -7,14 +7,15 @@ import { launch, openStory } from "./browser";
 import { blooms } from "./bloom.mjs";
 import { newTools, scriptedFleet } from "./engine-fields";
 import { CONTROL } from "../src/column";
-import { contradictions, saidIn } from "./contradictions.mjs";
+import { contradictions, saidIn } from "../../share-link/shared/claims.mjs";
 import { agentLinesOf, syntheticInsights } from "./insights-fixture";
+import { NOTE_SCENES, synthesize } from "../../share-link/shared/synthesis.mjs";
 import { yearRecaps } from "./year-fixtures";
 
 /**
  * Plays recaps and checks every beat twice: no page error, no network request, no blank frame,
  * no non-finite point, no NaN or undefined in drawn text, no text off the frame, no tiny type,
- * no two strings on top of each other, no two lines that contradict each other (contradictions.mjs), no mark on the
+ * no two strings on top of each other, no two lines that contradict each other (share-link/shared/claims.mjs), no mark on the
  * type layer but text, exactly one bloom peak per scene (none or one in reduced motion),
  * no honesty line (coverage, estimate, how a count was made) under 30 px or alpha 0.75 and no axis label under
  * 26 px or alpha 0.6 once its beat has settled, and two different fleets never share a mark. A blank frame also says
@@ -266,7 +267,10 @@ try {
           },
           { redact: real, grab: real || shots, control: CONTROL },
         );
-        const agent = insights ? [...agentLinesOf(insights), ...res.drawer] : [];
+        // The thread's lines, the rules' and an agent's alike, are free text: each is read by the agent-note rules.
+        const syn = synthesize(c.recap);
+        const rules = [...NOTE_SCENES.flatMap((scene) => [syn.notes[scene]?.text, syn.notes[scene]?.safe]), ...syn.portrait].filter((x): x is string => !!x);
+        const agent = [...(insights ? agentLinesOf(insights) : []), ...res.drawer, ...rules];
         const said = contradictions([...res.texts.flatMap((f) => saidIn(f.draws, f.wraps)), ...res.more, ...res.drawer], c.recap, { agent }).map((x) => (real ? `contradiction (${x.split(":")[0]})` : `contradiction: ${x}`));
         const rm = /(^|&)rm=1/.test(c.query);
         for (const sc of res.light) {

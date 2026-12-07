@@ -61,7 +61,6 @@ pub struct ClientRules {
     pub command_tags: Vec<String>,
     pub shell_tags: Vec<String>,
     pub local_commands: Vec<String>,
-    pub delegation_markers: Vec<String>,
     pub script_clients: Vec<String>,
     pub script_sources: Vec<String>,
 }
@@ -76,7 +75,6 @@ impl ClientRules {
             command_tags: s.list("command-tags"),
             shell_tags: s.list("shell-tags"),
             local_commands: s.list("local-commands"),
-            delegation_markers: s.list("delegation-markers"),
             script_clients: s.list("script-clients"),
             script_sources: s.list("script-sources"),
         }
@@ -402,6 +400,8 @@ mod tests {
         assert_eq!(kind("mcp__firecrawl__firecrawl_scrape"), "web");
         assert_eq!(kind("Agent"), "agent");
         assert_eq!(kind("mcp__t3-code__delegate_task"), "agent");
+        assert_eq!(kind("subagent_spawn"), "agent");
+        assert_eq!(kind("subagent"), "agent");
         assert_eq!(kind("TodoWrite"), "other");
         assert_eq!(kind("ExitPlanMode"), "other");
     }

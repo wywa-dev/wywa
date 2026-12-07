@@ -1,4 +1,4 @@
-import type { ArchetypeId, FleetSession, ModelGeneration, Recap, SourceId, Timeline, TimelineMonth, TimelineRow } from "../schema/recap";
+import type { ArchetypeId, FleetSession, ModelGeneration, PromptChapter, Recap, RunDetail, SourceId, Timeline, TimelineMonth, TimelineRow, ToolUse, UnattendedStretch } from "../schema/recap";
 import { pick as pickArchetype } from "./archetype";
 
 /** Seeded synthetic v1 recaps, from believable to the edges the engine can write. Nothing here comes from real history. */
@@ -94,6 +94,18 @@ export interface GenOptions {
   names?: "normal" | "long" | "unicode" | "blank";
   tz?: string;
   spikeDay?: boolean;
+  /** The most at once on a day other than the peak day; without it, a seeded share of the peak. */
+  typical?: number;
+  /** Nine runs in ten are this many minutes or shorter. */
+  p90Run?: number;
+  /** Share of runs the person stopped; without it, one run per interruption. */
+  stopped?: number;
+  /** Share of alone minutes inside stretches of 30 minutes or more. */
+  stretches?: number;
+  /** How far the year moves, first month to last, as multipliers on the most at once and on the share alone. */
+  arc?: { parallel?: [number, number]; alone?: [number, number] };
+  /** The lead project changes across the year. */
+  drift?: boolean;
 }
 
 const DEFAULT_SOURCES: SourcePlan[] = [
@@ -141,7 +153,23 @@ export function modelGeneration(name: string): Pick<ModelGeneration, "family" | 
   return { family, version };
 }
 
-function syntheticTimeline(r: Omit<Recap, "timeline">, plans: SourcePlan[]): Timeline {
+const TOOL_WEIGHTS: [string, number][] = [["read", 0.28], ["shell", 0.27], ["edit", 0.22], ["search", 0.13], ["agent", 0.05], ["web", 0.03], ["other", 0.02]];
+
+/** Calls by kind, most first, zeros left out, as the engine writes a tool mix. */
+function mixOf(total: number, weights: [string, number][]): ToolUse[] {
+  const calls = split(total, weights.map(([, w]) => w));
+  return weights.map(([kind], k) => ({ kind, calls: calls[k] })).filter((x) => x.calls > 0).sort((a, b) => b.calls - a.calls);
+}
+
+/** The standard normal's cumulative share below z (Abramowitz and Stegun 26.2.17). */
+function below(z: number): number {
+  const t = 1 / (1 + 0.2316419 * Math.abs(z));
+  const d = 0.3989423 * Math.exp((-z * z) / 2);
+  const p = d * t * (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274))));
+  return z > 0 ? 1 - p : p;
+}
+
+function syntheticTimeline(r: Omit<Recap, "timeline">, plans: SourcePlan[], chapters: PromptChapter[]): Timeline {
   const { agentWork: work, rhythm, fleet } = r;
   const emptyRow = (): TimelineRow => ({
     agentMinutes: 0,
@@ -150,6 +178,8 @@ function syntheticTimeline(r: Omit<Recap, "timeline">, plans: SourcePlan[]): Tim
     longestRunStartedAt: null,
     maxParallel: 0,
     activeDays: 0,
+    aloneMinutes: 0,
+    prompts: 0,
   });
 
   const longest = work.longestRun;
@@ -178,6 +208,8 @@ function syntheticTimeline(r: Omit<Recap, "timeline">, plans: SourcePlan[]): Tim
     const present = day.minutes - day.minutesAlone;
     bucket.all.agentMinutes += minutes;
     bucket.all.presentMinutes += present;
+    bucket.all.aloneMinutes! += day.minutesAlone;
+    bucket.all.prompts! += prompts;
     bucket.all.activeDays += Number(prompts > 0);
     bucket.all.maxParallel = Math.max(bucket.all.maxParallel, parallel);
     exampleRun(bucket.all, date, minutes, prompts, parallel);
@@ -185,12 +217,15 @@ function syntheticTimeline(r: Omit<Recap, "timeline">, plans: SourcePlan[]): Tim
     const workWeights = plans.map((plan, j) => r.sources[j].sessions > 0 && date >= r.sources[j].sessionsFrom! ? plan.share : 0);
     const minutesBySource = split(minutes, workWeights);
     const presentBySource = split(present, minutesBySource);
+    const aloneBySource = split(day.minutesAlone, minutesBySource);
     const parallelBySource = split(parallel, minutesBySource);
     const promptsBySource = split(prompts, plans.map((plan, j) => date >= r.sources[j].promptsFrom ? plan.share : 0));
     plans.forEach(({ id }, j) => {
       const row = bucket.sources[id]!;
       row.agentMinutes += minutesBySource[j];
       row.presentMinutes += presentBySource[j];
+      row.aloneMinutes! += aloneBySource[j];
+      row.prompts! += promptsBySource[j];
       row.activeDays += Number(promptsBySource[j] > 0);
       row.maxParallel = Math.max(row.maxParallel, parallelBySource[j]);
       exampleRun(row, date, minutesBySource[j], promptsBySource[j], parallelBySource[j]);
@@ -228,6 +263,7 @@ function syntheticTimeline(r: Omit<Recap, "timeline">, plans: SourcePlan[]): Tim
     generations: [...generations.values()]
       .filter(({ firstUsed }) => sessionsFrom && firstUsed >= addDays(sessionsFrom, 14))
       .sort((a, b) => a.firstUsed.localeCompare(b.firstUsed) || a.label.localeCompare(b.label)),
+    chapters,
   };
 }
 
@@ -301,6 +337,10 @@ export function generate(seed: number, o: GenOptions = {}): Recap {
   const aloneShare = o.alone ?? 0.55;
   const overnightShare = o.overnight ?? (o.hours === "night" ? 0.7 : 0.18);
   const meanPrompts = promptsTotal / Math.max(1, promptDays.length);
+  /** Where a day stands in the active span, 0 at its start to 1 at its end, for the year's arcs. */
+  const span = Math.max(DAY, Date.parse(aTo) - Date.parse(aFrom));
+  const along = (date: string) => Math.min(1, Math.max(0, (Date.parse(date) - Date.parse(aFrom)) / span));
+  const arcOf = (pair: [number, number] | undefined, date: string) => (pair ? pair[0] + (pair[1] - pair[0]) * along(date) : 1);
   const byDay = promptsByDay.map((p) => {
     const c = coverOf(p.date);
     if (!c) return { minutes: 0, minutesAlone: 0 };
@@ -308,7 +348,7 @@ export function generate(seed: number, o: GenOptions = {}): Recap {
     if (p.prompts > 0) minutes = Math.round(load * 60 * c * (0.4 + 0.6 * Math.min(2.2, p.prompts / meanPrompts)) * (0.7 + 0.6 * r()));
     else if (load >= 3 && r() < 0.35 && aloneShare > 0) minutes = Math.round(30 + 200 * r() * c);
     minutes = Math.min(1440, minutes);
-    const share = p.prompts > 0 ? aloneShare : aloneShare > 0 ? 1 : 0;
+    const share = (p.prompts > 0 ? aloneShare : aloneShare > 0 ? 1 : 0) * arcOf(o.arc?.alone, p.date);
     const alone = Math.min(minutes, Math.round(minutes * Math.min(1, share * (0.75 + 0.5 * r()))));
     return { minutes, minutesAlone: aloneShare >= 1 ? minutes : alone };
   });
@@ -424,7 +464,9 @@ export function generate(seed: number, o: GenOptions = {}): Recap {
   const maxParallelByDay = byDay.map((b, k) => {
     if (!b.minutes) return 0;
     if (days[k] === peakDate) return peak;
-    return Math.max(1, Math.min(peak, Math.round(peak * (0.15 + 0.7 * r()) * Math.min(1, b.minutes / (peakDayInfo?.m || 1) + 0.2))));
+    const seeded = Math.max(1, Math.min(peak, Math.round(peak * (0.15 + 0.7 * r()) * Math.min(1, b.minutes / (peakDayInfo?.m || 1) + 0.2))));
+    if (o.typical === undefined && !o.arc?.parallel) return seeded;
+    return Math.max(1, Math.min(peak, Math.round((o.typical ?? seeded) * arcOf(o.arc?.parallel, days[k]))));
   });
   const peakDepth = depthOf.reduce((a, b) => Math.max(a, b), 1);
   const peakSubagents = sessions.filter((s) => s.kind === "subagent").length;
@@ -473,14 +515,30 @@ export function generate(seed: number, o: GenOptions = {}): Recap {
     { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0 },
   );
 
+  // A prompt names its project when its session is on record, or when Claude Code's prompt history kept its folder.
+  const claudePlan = plans.findIndex((p) => p.id === "claude-code");
+  const namedByDay = promptsByDay.map((p) => {
+    const bySource = split(p.prompts, plans.map((plan) => (p.date >= startOf(plan) ? plan.share : 0)));
+    return bySource.reduce((a, n, k) => a + ((planFrom[k] && p.date >= planFrom[k]!) || k === claudePlan ? n : 0), 0);
+  });
+  const monthKeys = [...new Set(days.map((d) => d.slice(0, 7)))];
+  const namedByMonth = monthKeys.map((m) => days.reduce((a, d, k) => a + (d.startsWith(m) ? namedByDay[k] : 0), 0));
   const nProj = Math.max(1, o.projects ?? 7);
   const projW = Array.from({ length: nProj }, (_, k) => 1 / (k + 1) ** 0.9);
-  const projPrompts = split(promptsTotal, projW);
+  const activeMonths = monthKeys.map((_, k) => k).filter((k) => namedByMonth[k] > 0);
+  const lean = (k: number, month: number) => {
+    if (!o.drift || activeMonths.length < 2 || k > 1) return 1;
+    const pos = (month - activeMonths[0]) / Math.max(1, activeMonths[activeMonths.length - 1] - activeMonths[0]);
+    return k === 0 ? 0.15 + 2.2 * pos : 2.6 - 2.4 * pos;
+  };
+  const promptsByMonthProject = namedByMonth.map((n, month) => split(n, projW.map((w, k) => w * lean(k, month))));
+  const projPrompts = projW.map((_, k) => promptsByMonthProject.reduce((a, row) => a + row[k], 0));
   const projAlone = split(minutesAlone, projW.map((w) => w * (0.5 + r())));
   const projWithOthers = split(minutes - minutesAlone, projW);
   const projSessions = split(sessionsTotal, projW);
+  const projectLabels: string[] = [];
   const projects = Array.from({ length: nProj }, (_, k) => ({
-    label: label(k),
+    label: (projectLabels[k] = label(k)),
     sessions: projSessions[k],
     prompts: projPrompts[k],
     minutes: projAlone[k] + projWithOthers[k],
@@ -505,6 +563,109 @@ export function generate(seed: number, o: GenOptions = {}): Recap {
     if (r() < 0.35) kind = r() < 0.04 ? pick(["web", "agent", "other"]) : pick(["read", "read", "edit", "edit", "shell", "search"]);
     toolKinds.push(kind);
   }
+  // Everything below this line draws from its own stream, so the fields above keep their seeded values.
+  const rx = rng(seed ^ 0x2f6e2b1);
+  const routeOf = (source: SourceId): { route?: SourceId } => (source === "claude-code" || source === "codex" ? { route: source } : {});
+  const runSource = sources[0]?.id ?? plans[0].id;
+  const dayIndex = new Map(days.map((d, k) => [d, k]));
+  const kindCounts = KINDS.map((kind) => toolKinds.filter((x) => x === kind).length);
+  const mixWeights = (KINDS.map((kind, k) => [kind, kindCounts[k]]) as [string, number][]).filter(([, n]) => n > 0);
+  const runsCount = workDays.length && runMinutes > 0 ? promptsCovered + agentStartedSessions : 0;
+  const medianRun = workDays.length ? Math.min(runMinutes, o.medianRun ?? 9) : 0;
+  const p90Run = runsCount ? Math.round(Math.min(Math.max(runMinutes, medianRun), Math.max(medianRun, o.p90Run ?? medianRun * 4.5)) * 10) / 10 : 0;
+  const runSigma = Math.max(0.2, Math.log(Math.max(p90Run, medianRun * 1.2, 0.1) / Math.max(medianRun, 0.05)) / 1.2816);
+  const underShare = (edge: number) => below((Math.log(edge) - Math.log(Math.max(medianRun, 0.05))) / runSigma);
+  const edges = [2, 10, 30, 120];
+  const binShares = edges.map((e, k) => underShare(e) - (k ? underShare(edges[k - 1]) : 0)).concat(1 - underShare(120)).map((x, k) => (k < edges.length && edges[k - 1] >= runMinutes ? 0 : Math.max(0, x)));
+  const binRuns = split(Math.max(0, runsCount - 1), binShares);
+  if (runsCount) binRuns[Math.min(edges.length, edges.findIndex((e) => runMinutes < e) < 0 ? edges.length : edges.findIndex((e) => runMinutes < e))]++;
+  const typicalLength = [Math.min(1, medianRun || 1), 5, 17, 55, Math.max(120, Math.min(runMinutes, 200))];
+  const runSummed = Math.round(minutes * (1 + Math.max(0, peak - 1) * 0.12));
+  const binRaw = binRuns.map((n, k) => n * typicalLength[k]);
+  const binMinutes = split(Math.min(runSummed, Math.round(binRaw.reduce((a, b) => a + b, 0))), binRaw);
+  const stoppedRuns = Math.min(runsCount, o.stopped !== undefined ? Math.round(runsCount * o.stopped) : intCount);
+  const promptEnded = Math.round((runsCount - stoppedRuns) * 0.72);
+  const runStats = {
+    count: runsCount,
+    medianMinutes: medianRun,
+    p90Minutes: p90Run,
+    bins: [...edges, undefined].map((underMinutes, k) => ({ ...(underMinutes !== undefined && { underMinutes }), runs: binRuns[k], minutes: binMinutes[k], minutesAlone: Math.round(binMinutes[k] * Math.min(1, aloneShare) * (minutes ? Math.min(1, minutesAlone / Math.max(1, minutes * aloneShare)) : 0)) })),
+    endedBy: { prompt: promptEnded, stop: stoppedRuns, quiet: runsCount - stoppedRuns - promptEnded },
+    medianStoppedMinutes: stoppedRuns ? Math.round(Math.min(runMinutes, Math.max(0.4, medianRun * 0.7)) * 10) / 10 : 0,
+    mostlyAlone: Math.min(runsCount, Math.round(runsCount * Math.min(1, aloneShare) * 0.85)),
+  };
+
+  /** Minutes of `from..from+length`, on one evening and the morning after, that fall between 00:00 and 06:00. */
+  const nightPart = (startMinute: number, length: number) => {
+    let n = 0;
+    for (let day = 0; day <= Math.floor((startMinute + length) / 1440); day++) n += Math.max(0, Math.min(startMinute + length, day * 1440 + 360) - Math.max(startMinute, day * 1440));
+    return n;
+  };
+  const runParallel = (date: string) => Math.max(1, maxParallelByDay[dayIndex.get(date) ?? -1] ?? 1);
+  const runAloneNight = Math.min(minutesAloneOvernight, runMinutesAlone, Math.round(nightPart(runStartMinute, runMinutes) * (runMinutes ? runMinutesAlone / runMinutes : 0)));
+  const longestExtras = runMinutes > 0
+    ? { toolMix: mixOf(toolCount, mixWeights), endedBy: "quiet" as const, minutesAloneOvernight: runAloneNight, maxParallel: runParallel(runDay), ...routeOf(runSource) }
+    : { toolMix: [] as ToolUse[], minutesAloneOvernight: 0, maxParallel: 0 };
+  const otherDay = (skip: string) => workDays.map((w) => w.d).filter((d) => d !== skip && byDay[dayIndex.get(d)!].minutesAlone > 0).sort((a, b) => byDay[dayIndex.get(b)!].minutesAlone - byDay[dayIndex.get(a)!].minutesAlone)[0];
+  const standout = (startMinute: number, length: number, endedBy: RunDetail["endedBy"]): RunDetail | undefined => {
+    const date = otherDay(runDay);
+    if (!date || length < 1) return undefined;
+    const calls = Math.round(length * 3.2);
+    const night = Math.min(minutesAloneOvernight, nightPart(startMinute, length));
+    return {
+      minutes: length, minutesAlone: length, toolCalls: calls, source: runSource, startedAt: at(date, startMinute), endedAt: at(date, startMinute + length),
+      toolKinds: Array.from({ length: Math.min(200, calls) }, (_, k) => mixWeights[k % Math.max(1, mixWeights.length)]?.[0] ?? "read"), projectLabel: projectLabels[Math.min(1, projectLabels.length - 1)],
+      toolMix: mixOf(calls, mixWeights.length ? mixWeights : TOOL_WEIGHTS), endedBy, minutesAloneOvernight: night, maxParallel: runParallel(date), ...routeOf(runSource),
+    };
+  };
+  const mostAlone = runMinutes > 1 && runMinutesAlone * 2 <= runMinutes && minutesAlone >= 20 ? standout(13 * 60 + 10, Math.min(runMinutes, Math.max(runMinutesAlone + 1, Math.round(runMinutes * 0.7)), minutesAlone), "prompt") : undefined;
+  const mostNight = runMinutes > 1 && minutesAloneOvernight >= 20 ? standout(40, Math.min(300, minutesAloneOvernight, Math.max(1, runMinutes - 1)), "quiet") : undefined;
+  const standoutRuns = {
+    ...(mostAlone && mostAlone.minutesAlone > runMinutesAlone && { unattended: mostAlone }),
+    ...(mostNight && mostNight.minutesAloneOvernight! > Math.max(runAloneNight, mostAlone?.minutesAloneOvernight ?? 0) && { overnight: mostNight }),
+  };
+
+  const stretchShare = o.stretches ?? (aloneShare >= 1 ? 0.95 : 0.55);
+  const stretchTotal = Math.max(runMinutesAlone >= 30 ? runMinutesAlone : 0, Math.round(minutesAlone * stretchShare));
+  const stretchCount = stretchTotal >= 30 ? Math.max(1, Math.round(stretchTotal / Math.max(45, Math.min(240, runMinutesAlone || 60)))) : 0;
+  const stretchW = Array.from({ length: stretchCount }, (_, k) => 1 / (k + 1) ** 0.7);
+  const stretchLengths = stretchCount ? split(stretchTotal - 30 * stretchCount, stretchW).map((n) => n + 30) : [];
+  const aloneDays = workDays.map((w) => w.d).filter((d) => byDay[dayIndex.get(d)!].minutesAlone > 0).sort((a, b) => byDay[dayIndex.get(b)!].minutesAlone - byDay[dayIndex.get(a)!].minutesAlone || a.localeCompare(b));
+  const nightBudget = Math.min(minutesAloneOvernight, stretchTotal);
+  const stretchNight = split(nightBudget, stretchLengths.map((n) => n));
+  const longestStretches: UnattendedStretch[] = stretchLengths.slice(0, 12).map((n, k) => {
+    const date = aloneDays[k % Math.max(1, aloneDays.length)] ?? runDay;
+    const start = stretchNight[k] > n / 2 ? 23 * 60 + 5 : 10 * 60 + 20 + Math.round(rx() * 240);
+    const calls = Math.round(n * (2.4 + rx()));
+    const most = runParallel(date);
+    return {
+      startedAt: at(date, start), endedAt: at(date, start + n + Math.round(n * 0.04)), minutes: n, minutesOvernight: stretchNight[k], sessions: Math.max(most, 1 + Math.round(rx() * most)), maxParallel: most, toolCalls: calls,
+      toolMix: mixOf(calls, mixWeights.length ? mixWeights : TOOL_WEIGHTS), projectLabel: projectLabels[k % projectLabels.length], ...routeOf(runSource),
+    };
+  });
+  const unattended = {
+    stretches: stretchCount,
+    minutes: stretchTotal >= 30 ? stretchTotal : 0,
+    minutesOvernight: stretchCount ? nightBudget : 0,
+    medianMinutes: stretchCount ? medianOf(stretchLengths) : 0,
+    longest: longestStretches,
+  };
+
+  const drawnSubagents = sessions.filter((x) => x.kind === "subagent").length;
+  const drawnUnknown = sessions.filter((x) => x.startedBy === "unknown" && x.kind === "session" && x.parent === undefined).length;
+  const peakTotal = sessions.length + (o.peakDayOmitted?.person ?? 0) + (o.peakDayOmitted?.agents ?? 0);
+  const peakAgents = sessions.filter((x) => x.startedBy === "agent" || x.kind === "subagent" || x.parent !== undefined).length + (o.peakDayOmitted?.agents ?? 0);
+  const perSession = peakTotal / Math.max(1, peak);
+  const sessionsByDay = byDay.map((b, k) => (!b.minutes ? 0 : days[k] === peakDate ? peakTotal : Math.max(maxParallelByDay[k], Math.round(maxParallelByDay[k] * perSession * (0.5 + 0.4 * rx())))));
+  const agentStartedByDay = sessionsByDay.map((n, k) => (days[k] === peakDate ? peakAgents : Math.min(n, Math.round(n * (peakTotal ? peakAgents / peakTotal : 0) * (0.7 + 0.5 * rx())))));
+
+  const chapters: PromptChapter[] = monthKeys.flatMap((month, mi) => {
+    const prompts = days.reduce((a, d, k) => a + (d.startsWith(month) ? promptsByDay[k].prompts : 0), 0);
+    if (!prompts) return [];
+    const rows = promptsByMonthProject[mi].map((n, k) => ({ label: projectLabels[k], prompts: n })).filter((x) => x.prompts > 0 && x.label);
+    return [{ month, prompts, projects: rows.sort((a, b) => b.prompts - a.prompts || a.label.localeCompare(b.label)).slice(0, 3) }];
+  });
+
   const voices = (() => {
     const v = o.voices ?? { agent: 0.12, uncertain: 0.07, app: 0.18 };
     const all = workDays.length ? promptsCovered + Math.round(promptsCovered * (v.agent + v.uncertain) / Math.max(0.01, 1 - v.agent - v.uncertain)) : 0;
@@ -538,8 +699,8 @@ export function generate(seed: number, o: GenOptions = {}): Recap {
     minutesAlone,
     minutesAloneOvernight,
     longestRunMinutes: runMinutes,
-    medianRunMinutes: workDays.length ? Math.min(runMinutes, o.medianRun ?? 9) : 0,
-    runs: workDays.length && runMinutes > 0 ? promptsCovered + agentStartedSessions : 0,
+    medianRunMinutes: medianRun,
+    runs: runsCount,
     activeWorkDays: workDays.length,
     promptsWithSession: promptsCovered,
     interruptions: intCount,
@@ -588,11 +749,17 @@ export function generate(seed: number, o: GenOptions = {}): Recap {
       minutesSummed: Math.round(minutes * (1 + Math.max(0, peak - 1) * 0.12)),
       byDay,
       aloneByWeekdayHour,
+      runs: runStats,
+      standoutRuns,
+      unattended,
+      toolMix: mixOf(Math.round(minutes * 3.1), TOOL_WEIGHTS.map(([kind, w], k) => [kind, w * (0.8 + 0.4 * rng(seed ^ (0x51 + k))())] as [string, number])),
       longestRun: {
         minutes: runMinutes, minutesAlone: runMinutesAlone, toolCalls: toolCount, source: sources[0]?.id ?? plans[0].id,
         startedAt: at(runDay, runStartMinute),
         ...(runMinutes > 0 ? { endedAt: at(runDay, runStartMinute + runMinutes) } : {}),
-        toolKinds, projectLabel: label(0),
+        // The seeded stream draws a label here, as it always has; the run's project is the first project's.
+        toolKinds, projectLabel: (label(0), projectLabels[0]),
+        ...longestExtras,
       },
       medianRunMinutes: features.medianRunMinutes,
     },
@@ -600,7 +767,7 @@ export function generate(seed: number, o: GenOptions = {}): Recap {
       corrections: { count: corrCount, rate: rate4(corrCount, promptsCovered), byDay: correctionsByDay },
       interruptions: { count: intCount, rate: rate4(intCount, promptsCovered), byDay: interruptionsByDay },
     },
-    fleet: { peakParallel: { sessions: peak, at: peak ? peakAtStr : at(peakDate, 0), sessionIds }, maxParallelByDay, subagentsSpawned, deepestDelegation, peakDay: {
+    fleet: { peakParallel: { sessions: peak, at: peak ? peakAtStr : at(peakDate, 0), sessionIds }, maxParallelByDay, sessionsByDay, agentStartedByDay, subagentsSpawned, deepestDelegation, peakDay: {
       date: peakDate,
       total: sessions.length + omitted.person + omitted.agents,
       startedByPerson: sessions.length - drawnAgents + omitted.person,
@@ -613,7 +780,7 @@ export function generate(seed: number, o: GenOptions = {}): Recap {
     archetype: { ...archetype, scores: archetype.scores.slice(0, o.scores ?? archetype.scores.length) },
   };
   if (!latestNight) delete recap.rhythm.latestNight;
-  return { ...recap, timeline: syntheticTimeline(recap, plans) };
+  return { ...recap, timeline: syntheticTimeline(recap, plans, chapters) };
 }
 
 const ONE_CLAUDE: SourcePlan[] = [{ id: "claude-code", share: 1, keep: 30 }];
@@ -688,7 +855,7 @@ export function edgeRecaps(): { name: string; recap: Recap }[] {
 
 /**
  * A Claude Code home whose transcripts have all been cleaned up and whose prompt history is kept, as Claude Code
- * leaves most people's older months: history.jsonl lines only, with made-up text and /tmp projects.
+ * leaves most people's older months: history.jsonl lines only, with made-up text and four made-up project folders.
  */
 export function expiredHistory(): string {
   const r = rng(0xe4b1);
@@ -702,7 +869,7 @@ export function expiredHistory(): string {
     for (let k = 1 + Math.floor(r() * r() * 9); k > 0; k--) {
       if (r() < 0.3) session++;
       const id = `00000000-0000-4000-8000-${String(100000000000 + session).slice(-12)}`;
-      lines.push(JSON.stringify({ display: `synthetic prompt ${lines.length}`, pastedContents: {}, project: `/tmp/synthetic/${project}`, sessionId: id, timestamp: at }));
+      lines.push(JSON.stringify({ display: `synthetic prompt ${lines.length}`, pastedContents: {}, project: `/Users/someone/code/${project}`, sessionId: id, timestamp: at }));
       at += (2 + Math.floor(r() * 40)) * 60000;
     }
   }

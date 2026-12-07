@@ -66,10 +66,14 @@ export interface Coverage {
   promptsFrom: LocalDate;
   /** Earliest day with agent work on record (session transcripts), from any source. */
   agentWorkFrom: LocalDate;
-  /** True when some source has prompts on days before its session records begin. */
+  /** True when some source has prompts on days before its session records begin, or oversized records were skipped. */
   partial: boolean;
   /** Prompts whose session record is gone; counted in totals.prompts, absent from every agent-work field. */
   promptsWithoutSession: number;
+  /** Records skipped because they exceeded an adapter's per-record size cap; marks coverage partial. */
+  skippedRecords?: number;
+  /** Prompt or text records truncated at an adapter's per-record text cap before authorship. */
+  truncatedRecords?: number;
 }
 
 /**
@@ -85,6 +89,8 @@ export interface SourceSummary {
   promptsFrom: LocalDate;
   /** Earliest day this source still has session records for; absent when it has prompt history but no sessions. */
   sessionsFrom?: LocalDate;
+  /** Earliest day this source has recorded agent work; absent when it has prompt history only. */
+  agentWorkFrom?: LocalDate;
   /** Days the client keeps session records, when its config says so (Claude Code's `cleanupPeriodDays`, 30 by default). */
   retentionDays?: number;
   lastActivity: LocalDate;
@@ -103,8 +109,10 @@ export interface Totals {
    * The count every surface gives as subagents.
    */
   subagentSessions: number;
-  /** Top-level sessions that another agent, a harness or a script started. */
+  /** Top-level sessions that another agent or harness started (excluding scripted runs). */
   agentStartedSessions: number;
+  /** Top-level sessions driven by scripts, batch eval runners, or headless automation. */
+  scriptedSessions?: number;
   toolCalls: number;
   tokens: TokenCounts;
   /** Days with a prompt or with agent work. */
@@ -137,8 +145,24 @@ export interface ModelUsage {
 export interface Timeline {
   /** One row per local calendar month of the period, oldest first. */
   months: TimelineMonth[];
-  /** Earliest recorded use days with at least one source that had 14 earlier calendar days of coverage. */
+  /**
+   * Earliest recorded use days that can be dated: undated if the earliest use falls in an
+   * expired source's first 14 days (unless another source on that day had 14 earlier days),
+   * and dated on a non-expired source's earliest day when any source using the generation had
+   * 14 earlier calendar days of coverage.
+   */
   generations: ModelGeneration[];
+  /** Months with prompts, oldest first. Prompt history names a folder, so these run back past the session records. */
+  chapters?: PromptChapter[];
+}
+
+/** One month of prompts, from session records and prompt history alike. */
+export interface PromptChapter {
+  /** Local YYYY-MM. */
+  month: string;
+  prompts: number;
+  /** PERSONAL. The projects most of them went to, at most three, most prompts first. */
+  projects: { label: string; prompts: number }[];
 }
 
 export interface TimelineMonth {
@@ -146,6 +170,8 @@ export interface TimelineMonth {
   month: string;
   /** Work across all sessions, with overlapping present minutes counted once. */
   all: TimelineRow;
+  /** Exact union over non-expired comparable sources when another source expired mid-window. */
+  comparable?: TimelineRow;
   sources: Partial<Record<SourceId, TimelineRow>>;
 }
 
@@ -161,6 +187,10 @@ export interface TimelineRow {
   maxParallel: number;
   /** Local days with at least one prompt. */
   activeDays: number;
+  /** The `all` row only: agent-work minutes outside every presence window. */
+  aloneMinutes?: number;
+  /** The `all` row only: prompts sent in the month. */
+  prompts?: number;
 }
 
 export interface ModelGeneration {
@@ -204,21 +234,83 @@ export interface AgentWork {
   /** Alone minutes per weekday and local hour: 7 rows, Monday first, each of length 24. */
   aloneByWeekdayHour: number[][];
   /** The longest stretch one session worked with no prompt from the person. */
-  longestRun: {
-    minutes: number;
-    /** Of those, minutes outside every presence window. */
-    minutesAlone: number;
-    toolCalls: number;
-    source: SourceId;
-    startedAt: LocalDateTime;
-    /** The recorded end instant, at or after `startedAt`. May be absent in older recaps or when there is no run. */
-    endedAt?: LocalDateTime;
-    /** Tool kinds in call order, at most 200: "read" | "edit" | "shell" | "search" | "web" | "agent" | "other". SAFE. */
-    toolKinds: string[];
-    /** PERSONAL. */
-    projectLabel: string;
-  };
+  longestRun: RunDetail;
   medianRunMinutes: number;
+  /** How long runs last and what ends them. Absent in recaps before 6 December. */
+  runs?: RunStats;
+  /** Runs that tell the year better than the longest where it turns on time away or the night; never the longest itself. */
+  standoutRuns?: { unattended?: RunDetail; overnight?: RunDetail };
+  /** Every tool call on record, by kind, most first. */
+  toolMix?: ToolUse[];
+  /** Stretches of 30 minutes or more alone: a pause of up to 5 minutes joins two pieces, a prompt never does. */
+  unattended?: {
+    stretches: number;
+    minutes: number;
+    minutesOvernight: number;
+    medianMinutes: number;
+    /** The longest, at most 12. */
+    longest: UnattendedStretch[];
+  };
+}
+
+export interface UnattendedStretch {
+  startedAt: LocalDateTime;
+  endedAt: LocalDateTime;
+  minutes: number;
+  minutesOvernight: number;
+  /** Sessions and subagents that worked in it. */
+  sessions: number;
+  maxParallel: number;
+  toolCalls: number;
+  toolMix: ToolUse[];
+  /** PERSONAL. The project its sessions worked in longest, or empty. */
+  projectLabel: string;
+  /** The agent whose own sessions made up all of it. Never Pi. */
+  route?: SourceId;
+}
+
+/** Tool calls of one kind: "read" | "edit" | "shell" | "search" | "web" | "agent" | "other". */
+export interface ToolUse {
+  kind: string;
+  calls: number;
+}
+
+export interface RunDetail {
+  minutes: number;
+  /** Of those, minutes outside every presence window. */
+  minutesAlone: number;
+  toolCalls: number;
+  source: SourceId;
+  startedAt: LocalDateTime;
+  /** The recorded end instant, at or after `startedAt`. May be absent in older recaps or when there is no run. */
+  endedAt?: LocalDateTime;
+  /** Tool kinds in call order, at most 200: "read" | "edit" | "shell" | "search" | "web" | "agent" | "other". SAFE. */
+  toolKinds: string[];
+  /** PERSONAL. */
+  projectLabel: string;
+  toolMix?: ToolUse[];
+  /** The person's next prompt, the person stopping the agent, or the work going quiet. */
+  endedBy?: "prompt" | "stop" | "quiet";
+  /** Of the minutes alone, those between 00:00 and 06:00 local. */
+  minutesAloneOvernight?: number;
+  /** The most sessions and subagents working at once during the run, this one included. */
+  maxParallel?: number;
+  /** The agent whose own sessions made up the run, when they passed its route's allowlist. Never Pi. */
+  route?: SourceId;
+}
+
+/** A run is a stretch one session worked with no prompt or stop from the person in between. */
+export interface RunStats {
+  count: number;
+  medianMinutes: number;
+  /** Nine in ten runs last this long or less. */
+  p90Minutes: number;
+  /** Runs under 2, 10, 30 and 120 minutes, then the rest (no `underMinutes`). */
+  bins: { underMinutes?: number; runs: number; minutes: number; minutesAlone: number }[];
+  endedBy: { prompt: number; stop: number; quiet: number };
+  medianStoppedMinutes: number;
+  /** Runs of a minute or more with the person away for more than half of them. */
+  mostlyAlone: number;
 }
 
 /**
@@ -239,25 +331,31 @@ export interface Fleet {
    * Open but idle sessions don't count, so more `peakDay.sessions` spans can overlap than `sessions`.
    * `sessionIds` are the `id`s in `peakDay.sessions` that were working at `at`; draw those as the peak.
    */
-  peakParallel: { sessions: number; at: LocalDateTime; sessionIds: number[] };
+  peakParallel: { sessions: number; at: LocalDateTime; sessionIds: number[]; scripted?: number };
   /** Most sessions working at once, per day, aligned with rhythm.promptsByDay. */
   maxParallelByDay: number[];
   /**
    * Calls to a tool that starts another agent (Agent, Task, spawn_agent, T3 Code's delegate_task,
-   * also MCP-prefixed), in every session and subagent. Not a count of sessions: a delegation starts a
-   * whole session, already among `totals.agentStartedSessions`. No surface shows it; show
-   * `totals.subagentSessions` as subagents.
+   * Pi's subagent_spawn and subagent, also MCP-prefixed), in every session and subagent. Not a count
+   * of sessions: a delegation starts a whole session, already among `totals.agentStartedSessions`.
+   * No surface shows it; show `totals.subagentSessions` as subagents.
    */
   subagentsSpawned: number;
   /** Longest chain of a session starting a session. 1 means nothing was started by an agent. */
   deepestDelegation: number;
+  /** Sessions and subagents working on each day, aligned with rhythm.promptsByDay. */
+  sessionsByDay?: number[];
+  /** Of those, the ones another agent or harness started. */
+  agentStartedByDay?: number[];
   peakDay: {
     date: LocalDate;
     /** Every session active on this day, including sessions outside the drawing cap. */
     total: number;
-    /** The remainder after counting agent starts, including sessions with unknown authorship. */
+    /** Sessions started by the person (or remainder when startedByScript/startedByUnknown are absent). */
     startedByPerson: number;
     startedByAgents: number;
+    startedByScript?: number;
+    startedByUnknown?: number;
     /** At most 500 sessions for drawing the fleet. */
     sessions: FleetSession[];
   };
@@ -270,7 +368,7 @@ export interface FleetSession {
   end: LocalDateTime;
   source: SourceId;
   kind: "session" | "subagent";
-  startedBy: "person" | "agent" | "unknown";
+  startedBy: "person" | "agent" | "script" | "unknown";
   /** `id` of the session that started this one, when the record links them. */
   parent?: number;
   /** How startedBy was decided. */
@@ -278,9 +376,9 @@ export interface FleetSession {
 }
 
 /**
- * User-role messages split by who wrote them. Rules are uncertain, so the
- * story shows the agents' share as a range: from agent / all to
- * (agent + uncertain) / all.
+ * User-role messages split by who wrote them, leaving out prompts from scripted
+ * launches (`codex exec`, `claude -p`). Rules are uncertain, so the story shows
+ * the agents' share as a range: from agent / all to (agent + uncertain) / all.
  */
 export interface Voices {
   person: number;
@@ -293,6 +391,13 @@ export interface Voices {
 export interface ProjectUsage {
   /** Folder name of the working directory, never the full path. PERSONAL. */
   label: string;
+  /**
+   * Display group shared by rows that belong to one local app or folder group
+   * (e.g. sibling runtime agent workspaces). Personal listing surfaces merge rows
+   * with the same group and `totals.projects` counts distinct groups; smarter-mode
+   * packs keep each row separate.
+   */
+  group?: string;
   sessions: number;
   prompts: number;
   /** All agent minutes in this project, alone or not. */

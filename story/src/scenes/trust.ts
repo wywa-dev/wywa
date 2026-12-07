@@ -4,7 +4,7 @@ import { C_DIM, C_INK, C_RED, COOL_A, COOL_B, RED_A, RED_B, WARM_A, WARM_B, hex,
 import * as T from "../type";
 import * as Col from "../column";
 import { trustCopy, type Records } from "../trust";
-import { held, paceOf, type Pace } from "../pace";
+import { held, paceOf, withNote, type Pace } from "../pace";
 import { clamp, clamp01, easeInOutSine, lerp, ramp, smooth } from "../util";
 import { QUIET_LIGHT, blendLight, copyPoints, lightAtEnd, type PlannedBeat, type Prior } from "./plan";
 
@@ -189,7 +189,7 @@ export function trustPace(f: Facts): Pace {
   const hero = copy.hero ? ("count" in copy.hero ? F.int(copy.hero.count) : copy.hero.text) : copy.statement;
   const settle = Math.max(SWEEP_AT - 380 + 400, TRAVEL_END + 300, tm.strikes ? tm.end + 20 : 0);
   const read = copy.hero ? ("count" in copy.hero ? LABEL_AT + 100 + 450 : 850 + 450) : 400 + 500;
-  return paceOf(tm.ms, settle, [hero, copy.label, copy.support], TEXT_FADE, read);
+  return withNote(paceOf(tm.ms, settle, [hero, copy.label, copy.support], TEXT_FADE, read));
 }
 
 // ───────────────────────── the camera
@@ -468,8 +468,8 @@ function layoutAt(f: Facts, geo: Geo, shape: Shape, P: Proj, cover: string | nul
   }
   const stars: [number, number][] = [];
   const items: { s: string; x: number; y: number }[] = [];
-  // In portrait the key sits above the note, however many lines a long coverage note and its caveat take.
-  const row = shape === "portrait" ? { ...KEY_ROW.portrait, y: Math.min(KEY_ROW.portrait.y, Col.noteTop(shape, cover, 1) - 40) } : KEY_ROW[shape];
+  // In portrait the key sits above the note, however many lines a long coverage note, its caveat and the scene's note take.
+  const row = shape === "portrait" ? { ...KEY_ROW.portrait, y: Math.min(KEY_ROW.portrait.y, Col.noteTop(shape, cover, 1, null, true) - 40) } : KEY_ROW[shape];
   const ws = keyItems.map((s) => measure(s, row.size) + 26);
   let x = row.cx - (ws.reduce((a, b) => a + b, 0) + 40 * (ws.length - 1)) / 2;
   keyItems.forEach((s, j) => {
@@ -524,23 +524,25 @@ export function trust(c: Context, shape: Shape, prior: Prior) {
       if (t <= at) return blendLight(QUIET_LIGHT, peak, ramp(t, from, at - from, smooth));
       return blendLight(peak, SETTLED, ramp(t, at, PEAK_FALL, smooth));
     },
-    text({ ctx, rm, corrections, stateFacts }, local, fade) {
+    text({ ctx, rm, corrections, stateFacts, note }, local, fade) {
       const t = Math.min(local, tm.ms);
       const at = (start: number, ms = 450) => fade * ramp(t, rm ? Math.min(start, RM_AT) : start, rm ? 0 : ms, smooth);
       const copy = trustCopy(facts.interruptions, corrections, facts.records);
       const hy = wide ? Col.GEO.wide.heroBase : 476;
+      // The column's last line, for the scene's note to keep clear of.
+      let end = -Infinity;
       if (copy.hero && "count" in copy.hero) {
         stateFacts?.("trust.interruptions");
         Col.hero(ctx, shape, F.int(tm.count(t, rm)), heroW, wide ? 213 : 190, C_RED, at(SWEEP_AT - 380, 400), hy);
         const last = Col.label(ctx, shape, copy.label, Col.labelY(shape, hy), at(LABEL_AT, 450));
-        Col.support(ctx, shape, copy.support, last, at(LABEL_AT + 100, 450), copy.supportIsRange ? C_RED : C_INK);
+        end = Col.support(ctx, shape, copy.support, last, at(LABEL_AT + 100, 450), copy.supportIsRange ? C_RED : C_INK);
       } else if (copy.hero) {
         Col.hero(ctx, shape, copy.hero.text, copy.hero.text, wide ? 213 : 190, C_RED, at(300, 450), hy);
         // A range in words ("up to 6%") hangs below its baseline: its label keeps 30 px clear of the descender.
         const last = Col.label(ctx, shape, copy.label, Col.labelY(shape, hy) + (/[gjpqy]/.test(copy.hero.text) ? 14 : 0), at(600, 450));
-        Col.support(ctx, shape, copy.support, last, at(850, 450));
+        end = Col.support(ctx, shape, copy.support, last, at(850, 450));
       } else if (copy.statement) Col.heroText(ctx, shape, copy.statement, 64, 34, 300, C_INK, at(400, 500), hy);
-      Col.note(ctx, shape, cover, copy.honesty, at(900, 500));
+      Col.note(ctx, shape, cover, copy.honesty, at(900, 500), note ?? null, Infinity, end);
       const L = layout(t, rm);
       const axisA = at(900, 500);
       for (const l of L.months) T.text(ctx, l.s, l.x, l.y, { size: LABEL, weight: 500, color: C_DIM, align: "center", alpha: axisA * 0.74 });

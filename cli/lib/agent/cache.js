@@ -8,16 +8,18 @@ export function identifyRecap(recap) {
   return { generatedAt: recap.generatedAt, hash };
 }
 
-export function insightsCache(home, recap, { agent, agents, tier }) {
+/** Notes are cached under the recap, who writes and reads, what they may see, how Pi is routed and who was withheld. */
+export function insightsCache(home, recap, { agent, agents, tier, piRoute = "direct", blocked = [] }) {
   const folder = join(home, ".cache", "wywo", "insights");
   const scope = tier === 1 ? "1-by-agent" : "0";
-  const file = join(folder, `${recap.hash}-${agent}-${agents.join("+")}-${scope}-v8.json`);
+  const held = blocked.length ? `-held-${[...blocked].sort().join("+")}` : "";
+  const file = join(folder, `${recap.hash}-${agent}-${[...agents].sort().join("+")}-${scope}-pi-${piRoute}${held}-v9.json`);
   return {
     read() {
       try {
         const data = JSON.parse(readFileSync(file, "utf8"));
         const { insights } = data;
-        if (insights?.schema === 1 && insights.tier === tier && insights.recap?.hash === recap.hash) {
+        if (insights?.schema === 2 && insights.tier === tier && insights.recap?.hash === recap.hash) {
           return { ...data, insights: { ...insights, recap } };
         }
       } catch {}

@@ -7,6 +7,12 @@ import type { Beat } from "./beats";
  */
 export const HOLD = { minMs: 1000, baseMs: 400, perWordMs: 200 };
 
+/**
+ * A scene's note, on its last beat, is read like its other words: as 64 characters' worth of words (a word as six
+ * characters, its space included), whatever note it gets, so a beat's length never depends on which note it is given.
+ */
+export const NOTE_WORDS = Math.round(64 / 6);
+
 export const holdMs = (words: number): number => Math.max(HOLD.minMs, HOLD.baseMs + HOLD.perWordMs * Math.max(0, words));
 
 /** A number as the frame writes it, read as one word: "8,115", "4 h 38 min", "14–22%", "13:00", "20.8". */
@@ -37,6 +43,8 @@ export const isNumber = (s: string) => NUMBER.test(s.trim());
  * (owner, 4 December: the hold starts once the label and support are in).
  */
 export interface Pace {
+  /** Words held for beyond those its lines say: a scene note's slot. */
+  extra?: number;
   animMs: number;
   readMs: number;
   settleMs: number;
@@ -46,13 +54,16 @@ export interface Pace {
   ms: number;
 }
 
-export function paceOf(animMs: number, settleMs: number, lines: (string | null | undefined)[], fadeMs: number, readMs = settleMs): Pace {
+export function paceOf(animMs: number, settleMs: number, lines: (string | null | undefined)[], fadeMs: number, readMs = settleMs, extra = 0): Pace {
   const said = lines.filter((l): l is string => !!l);
-  const words = wordsOf(said);
+  const words = wordsOf(said) + extra;
   const read = Math.min(readMs, settleMs);
   const ms = Math.max(animMs, Math.ceil(read + holdMs(words) + fadeMs));
-  return { animMs, readMs: read, settleMs, lines: said, words, fadeMs, ms };
+  return { ...(extra > 0 && { extra }), animMs, readMs: read, settleMs, lines: said, words, fadeMs, ms };
 }
+
+/** `p` for a scene's last beat: held as long again as its words and a scene note's slot need. */
+export const withNote = (p: Pace): Pace => paceOf(p.animMs, p.settleMs, p.lines, p.fadeMs, p.readMs, (p.extra ?? 0) + NOTE_WORDS);
 
 /**
  * `p` with lines that land after the rest have settled, at `atMs` from the beat's start (a note held back while the
@@ -60,7 +71,7 @@ export function paceOf(animMs: number, settleMs: number, lines: (string | null |
  */
 export function paceFrom(p: Pace, atMs: number, lines: (string | null | undefined)[]): Pace {
   const said = [...p.lines, ...lines.filter((l): l is string => !!l)];
-  const words = wordsOf(said);
+  const words = wordsOf(said) + (p.extra ?? 0);
   const read = Math.max(p.readMs, atMs);
   return { ...p, readMs: read, lines: said, words, ms: Math.max(p.animMs, Math.ceil(read + holdMs(words) + p.fadeMs)) };
 }

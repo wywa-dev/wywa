@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import type { ModelGeneration as Generation, Recap, TimelineMonth } from "../../schema/recap";
 import { rng } from "../src/util";
 import { monthLabel, ratioText, runText, trendOf, verdict, yearOf } from "../src/year";
-import { contradictions, yearFacts } from "../scripts/contradictions.mjs";
+import { contradictions, yearFacts } from "../../share-link/shared/claims.mjs";
 import { yearRecaps } from "../scripts/year-fixtures";
 
 /** docs/SPEC.md, How your year changed: the numbers the rule is held to, written here rather than read from year.ts. */
@@ -117,25 +117,142 @@ test("months: from the first that qualifies to the last finished one that does",
     for (const m of q) {
       const row = tl.find((x) => x.month === m.key)!.all;
       expect(row.activeDays).toBeGreaterThanOrEqual(5);
-      expect(row.presentMinutes).toBeGreaterThanOrEqual(1200);
+      expect(row.presentMinutes >= 1200 || (row.activeDays >= 20 && row.presentMinutes >= 480)).toBe(true);
       expect(m.key <= today.slice(0, 7)).toBe(true);
       if (m.key === today.slice(0, 7)) expect(+today.slice(8)).toBeGreaterThanOrEqual(21);
     }
   }
 });
 
-test("the window is the SPEC's alone: a source whose records start late leaves the months shown as they are", () => {
-  let moved = 0;
+test("an expired source mid-window drops the trend when nothing is comparable, and otherwise scores only comparable sources", () => {
+  let dropped = 0;
   for (const recap of YEARS) {
     const y = yearOf(recap);
     if (!y) continue;
     const late = `${y.last.key}-01`;
-    const lost = { ...recap, coverage: { ...recap.coverage, partial: true }, sources: recap.sources.map((s) => ({ ...s, sessionsFrom: late })) } as Recap;
-    expect(yearOf(lost)?.months.map((m) => m.key)).toEqual(y.months.map((m) => m.key));
-    expect(yearFacts(lost)?.months).toEqual(yearFacts(recap)?.months);
-    moved++;
+    const lostAll = { ...recap, coverage: { ...recap.coverage, partial: true }, sources: recap.sources.map((s) => ({ ...s, sessionsFrom: late })) } as Recap;
+    expect(yearOf(lostAll)).toBeNull();
+    expect(yearFacts(lostAll)).toBeNull();
+    dropped++;
   }
-  expect(moved).toBeGreaterThan(100);
+  expect(dropped).toBeGreaterThan(100);
+
+  // Two sources: Claude expired before 2026-08 (spiking 2026-08..2026-10), Codex stayed flat at 2.0x.
+  const row = (month: string, claudeMin: number, codexMin: number, present: number): TimelineMonth => ({
+    month,
+    all: { agentMinutes: claudeMin + codexMin, presentMinutes: present, longestRunMinutes: 60, longestRunStartedAt: null, maxParallel: 2, activeDays: 15 },
+    sources: {
+      ...(claudeMin > 0 ? { "claude-code": { agentMinutes: claudeMin, presentMinutes: present, longestRunMinutes: 60, longestRunStartedAt: null, maxParallel: 2, activeDays: 10 } } : {}),
+      codex: { agentMinutes: codexMin, presentMinutes: present, longestRunMinutes: 60, longestRunStartedAt: null, maxParallel: 1, activeDays: 15 },
+    },
+  });
+  const mixed = {
+    generatedAt: "2026-11-30T10:00:00+00:00",
+    period: { from: "2026-01-01", to: "2026-11-30" },
+    coverage: { promptsFrom: "2026-01-01", agentWorkFrom: "2026-01-01", partial: true, promptsWithoutSession: 100 },
+    sources: [
+      { id: "claude-code", homes: 1, sessions: 50, promptsFrom: "2026-01-01", sessionsFrom: "2026-08-15", lastActivity: "2026-10-31" },
+      { id: "codex", homes: 1, sessions: 80, promptsFrom: "2026-01-01", sessionsFrom: "2026-01-01", lastActivity: "2026-10-31" },
+    ],
+    agentWork: { minutes: 20000, longestRun: { minutes: 300 } },
+    timeline: {
+      months: [
+        row("2026-05", 0, 3000, 1500),
+        row("2026-06", 0, 3000, 1500),
+        row("2026-09", 12000, 3000, 1500),
+        row("2026-10", 12000, 3000, 1500),
+      ],
+      generations: [],
+    },
+  } as unknown as Recap;
+  const ym = yearOf(mixed)!;
+  expect(ym.comparableSources).toEqual(["codex"]);
+  expect(ym.expiredSources).toEqual(["claude-code"]);
+  expect([ym.first.ratio, ym.last.ratio]).toEqual([2, 2]);
+  expect(ym.trend).toBe("steady");
+
+  // Codex stays steady at 1200/1200 in Jan..Mar while expired Claude adds
+  // 2400 disjoint present minutes in Mar. Comparable denominator must stay 1200 -> steady 1.0..1.0.
+  const disjoint = {
+    generatedAt: "2026-04-05T10:00:00+00:00",
+    period: { from: "2026-01-01", to: "2026-04-05" },
+    coverage: { promptsFrom: "2026-01-01", agentWorkFrom: "2026-01-01", partial: true, promptsWithoutSession: 50 },
+    sources: [
+      { id: "claude-code", homes: 1, sessions: 30, promptsFrom: "2026-01-01", sessionsFrom: "2026-03-01", lastActivity: "2026-03-31" },
+      { id: "codex", homes: 1, sessions: 40, promptsFrom: "2026-01-01", sessionsFrom: "2026-01-01", lastActivity: "2026-03-31" },
+    ],
+    agentWork: { minutes: 4800, longestRun: { minutes: 120 } },
+    timeline: {
+      months: [
+        { month: "2026-01", all: { agentMinutes: 1200, presentMinutes: 1200, longestRunMinutes: 60, longestRunStartedAt: null, maxParallel: 1, activeDays: 10 }, sources: { codex: { agentMinutes: 1200, presentMinutes: 1200, longestRunMinutes: 60, longestRunStartedAt: null, maxParallel: 1, activeDays: 10 } } },
+        { month: "2026-02", all: { agentMinutes: 1200, presentMinutes: 1200, longestRunMinutes: 60, longestRunStartedAt: null, maxParallel: 1, activeDays: 10 }, sources: { codex: { agentMinutes: 1200, presentMinutes: 1200, longestRunMinutes: 60, longestRunStartedAt: null, maxParallel: 1, activeDays: 10 } } },
+        { month: "2026-03", all: { agentMinutes: 2400, presentMinutes: 3600, longestRunMinutes: 120, longestRunStartedAt: null, maxParallel: 3, activeDays: 20 }, sources: { "claude-code": { agentMinutes: 1200, presentMinutes: 2400, longestRunMinutes: 120, longestRunStartedAt: null, maxParallel: 2, activeDays: 10 }, codex: { agentMinutes: 1200, presentMinutes: 1200, longestRunMinutes: 60, longestRunStartedAt: null, maxParallel: 1, activeDays: 10 } } },
+      ],
+      generations: [],
+    },
+  } as unknown as Recap;
+  const yd = yearOf(disjoint)!;
+  expect([yd.first.ratio, yd.last.ratio]).toEqual([1, 1]);
+  expect(yd.trend).toBe("steady");
+  expect([yd.first.longestRunMinutes, yd.last.longestRunMinutes]).toEqual([60, 60]);
+  expect([yd.first.maxParallel, yd.last.maxParallel]).toEqual([1, 1]);
+
+  // expired work source + prompt-only candidate (sessions: 0) -> null.
+  const promptOnly = {
+    ...disjoint,
+    sources: [
+      { id: "claude-code", homes: 1, sessions: 30, promptsFrom: "2026-01-01", sessionsFrom: "2026-03-01", lastActivity: "2026-03-31" },
+      { id: "codex", homes: 1, sessions: 0, promptsFrom: "2026-01-01", lastActivity: "2026-03-31" },
+    ],
+  } as unknown as Recap;
+  expect(yearOf(promptOnly)).toBeNull();
+  expect(ratioText(-0.0001)).toBe("0.0");
+
+  // Exact bitmap-union `comparable` row takes precedence over summing overlapping per-source present minutes.
+  const withUnion = {
+    ...disjoint,
+    sources: [
+      { id: "claude-code", homes: 1, sessions: 30, promptsFrom: "2026-01-01", sessionsFrom: "2026-03-01", lastActivity: "2026-03-31" },
+      { id: "codex", homes: 1, sessions: 40, promptsFrom: "2026-01-01", sessionsFrom: "2026-01-01", lastActivity: "2026-03-31" },
+      { id: "antigravity", homes: 1, sessions: 40, promptsFrom: "2026-01-01", sessionsFrom: "2026-01-01", lastActivity: "2026-03-31" },
+    ],
+    timeline: {
+      months: [
+        {
+          month: "2026-01",
+          all: { agentMinutes: 2400, presentMinutes: 1200, longestRunMinutes: 60, longestRunStartedAt: null, maxParallel: 2, activeDays: 10 },
+          comparable: { agentMinutes: 2400, presentMinutes: 1200, longestRunMinutes: 60, longestRunStartedAt: null, maxParallel: 2, activeDays: 10 },
+          sources: {
+            codex: { agentMinutes: 1200, presentMinutes: 1200, longestRunMinutes: 60, longestRunStartedAt: null, maxParallel: 1, activeDays: 10 },
+            antigravity: { agentMinutes: 1200, presentMinutes: 1200, longestRunMinutes: 60, longestRunStartedAt: null, maxParallel: 1, activeDays: 10 },
+          },
+        },
+        {
+          month: "2026-02",
+          all: { agentMinutes: 3600, presentMinutes: 1200, longestRunMinutes: 60, longestRunStartedAt: null, maxParallel: 2, activeDays: 10 },
+          comparable: { agentMinutes: 3600, presentMinutes: 1200, longestRunMinutes: 60, longestRunStartedAt: null, maxParallel: 2, activeDays: 10 },
+          sources: {
+            codex: { agentMinutes: 1800, presentMinutes: 1200, longestRunMinutes: 60, longestRunStartedAt: null, maxParallel: 1, activeDays: 10 },
+            antigravity: { agentMinutes: 1800, presentMinutes: 1200, longestRunMinutes: 60, longestRunStartedAt: null, maxParallel: 1, activeDays: 10 },
+          },
+        },
+        {
+          month: "2026-03",
+          all: { agentMinutes: 7200, presentMinutes: 3600, longestRunMinutes: 120, longestRunStartedAt: null, maxParallel: 4, activeDays: 20 },
+          comparable: { agentMinutes: 4800, presentMinutes: 1200, longestRunMinutes: 90, longestRunStartedAt: null, maxParallel: 2, activeDays: 10 },
+          sources: {
+            "claude-code": { agentMinutes: 2400, presentMinutes: 2400, longestRunMinutes: 120, longestRunStartedAt: null, maxParallel: 2, activeDays: 10 },
+            codex: { agentMinutes: 2400, presentMinutes: 1200, longestRunMinutes: 90, longestRunStartedAt: null, maxParallel: 1, activeDays: 10 },
+            antigravity: { agentMinutes: 2400, presentMinutes: 1200, longestRunMinutes: 60, longestRunStartedAt: null, maxParallel: 1, activeDays: 10 },
+          },
+        },
+      ],
+      generations: [],
+    },
+  } as unknown as Recap;
+  const yu = yearOf(withUnion)!;
+  expect([yu.first.ratio, yu.last.ratio]).toEqual([2, 4]);
+  expect(yu.trend).toBe("grew");
 });
 
 test("no mark sits before its first use or outside the months shown, at most 6 are chosen by sessions, and one day's marks share a place", () => {

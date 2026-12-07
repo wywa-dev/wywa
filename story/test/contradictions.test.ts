@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Features, pick, scores } from "../../fixtures/archetype";
-import { agentClaims, classified, contradictions, recapFacts, saidIn } from "../scripts/contradictions.mjs";
+import { agentClaims, classified, contradictions, recapFacts, saidIn } from "../../share-link/shared/claims.mjs";
 
 const recap = (minutes: number, minutesAlone: number) => ({ agentWork: { minutes, minutesAlone, minutesAloneOvernight: 0 }, fleet: { peakParallel: { sessions: 3 } }, trust: { corrections: { count: 4 }, interruptions: { count: 2 } } });
 
@@ -38,7 +38,7 @@ test("a recap's lines that agree pass, across topics", () => {
 });
 
 test("a line about time alone that no rule knows fails, so new copy cannot slip past", () => {
-  expect(contradictions(["Your agents worked alone all night."])).toEqual(['unclassified claim: "Your agents worked alone all night." (add it to story/scripts/contradictions.mjs)']);
+  expect(contradictions(["Your agents worked alone all night."])).toEqual(['unclassified claim: "Your agents worked alone all night." (add it to share-link/shared/claims.mjs)']);
 });
 
 test("an absence claim about the longest run requires a majority of that run alone", () => {
@@ -173,7 +173,7 @@ test("Trust's flickers and count are interruptions, and it names no rule-found c
     'interrupted: "Every red flicker is you stepping in.", "times you stopped an agent mid-turn." say some; "the recap: 0 interruptions" says none',
   ]);
   for (const old of ["and 3 corrections", "104 corrections · 61 interruptions", "Corrections are found from English phrases."])
-    expect(contradictions([old], trust(3, 12))).toEqual([`unclassified claim: ${JSON.stringify(old)} (add it to story/scripts/contradictions.mjs)`]);
+    expect(contradictions([old], trust(3, 12))).toEqual([`unclassified claim: ${JSON.stringify(old)} (add it to share-link/shared/claims.mjs)`]);
 });
 
 test("Trust's correction range stands beside interruptions or alone, and the rules' count never contradicts it", () => {
@@ -194,7 +194,7 @@ test("'up to' and an unglossed range claim nothing beyond what the range shows",
   expect(contradictions(["up to 6%", "of your messages were corrections.", "No interruptions on record."], { ...recap(600, 300), trust: { interruptions: { count: 0 } } })).toEqual([]);
   expect(contradictions(["Corrections: 60–74% of your messages", none], recap(600, 300), { agent: [none] })).toContain('corrected: "Corrections: 60–74% of your messages" says some; "agent: Your agents needed no corrections this year." says none');
   for (const old of ["Corrections: nearly all of your messages, 60–74%", "of your messages were corrections, nearly all.", "Corrections: fewer than 1 in 100 of your messages, 0–1%"])
-    expect(contradictions([old])).toEqual([`unclassified claim: ${JSON.stringify(old)} (add it to story/scripts/contradictions.mjs)`]);
+    expect(contradictions([old])).toEqual([`unclassified claim: ${JSON.stringify(old)} (add it to share-link/shared/claims.mjs)`]);
 });
 
 test("a zero count of corrections or step-ins claims the person never stepped in", () => {

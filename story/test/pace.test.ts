@@ -2,12 +2,13 @@ import { expect, setDefaultTimeout, test } from "bun:test";
 import { edgeRecaps, sampleRecap } from "../../fixtures/gen";
 import { FRAMES, type Shape } from "../src/beats";
 import { CONTROL, GEO, HINT, HINT_UNTIL_MS } from "../src/column";
+import { drawnNote, NOTE_SCENES, type NoteScene } from "../src/insights";
 import { held, heldTime, holdMs, paceOf, wordsOf } from "../src/pace";
 import { planStory } from "../src/scenes";
 import type { PlannedBeat } from "../src/scenes/plan";
 import { contextOf } from "../src/story";
 import { audit } from "../src/type";
-import { saidIn } from "../scripts/contradictions.mjs";
+import { saidIn } from "../../share-link/shared/claims.mjs";
 import { yearRecaps } from "../scripts/year-fixtures";
 import { drawnBeat } from "./drawn";
 
@@ -106,19 +107,24 @@ function numbersIn(s: string): string[] {
   return [...pct.matchAll(/\d[\d,]*(?:\.\d+)?(?::\d\d)?%?/g)].map((m) => m[0].replace(/,/g, ""));
 }
 
-test("no frame states a number twice: its hero, label, support and note each say their own", () => {
+test("no frame states a number twice: its hero, label, support, foot and scene note each say their own", () => {
   const twice: string[] = [];
   for (const { name, recap } of cases)
     for (const shape of SHAPES) {
       const noteTop = GEO[shape].noteBase - 4 * 42;
-      for (const b of planStory(contextOf(recap as never), shape)) {
+      const c = contextOf(recap as never);
+      const plan = planStory(c, shape);
+      for (const [k, b] of plan.entries()) {
         if (!b.pace) continue;
         const t = b.ms - b.pace.fadeMs - 1;
+        // The rules' own note, drawn on its scene's last beat.
+        const last = !plan.slice(k + 1).some((x) => x.scene === b.scene) && (NOTE_SCENES as readonly string[]).includes(b.scene);
+        const note = last ? (drawnNote(c.syn, null, b.scene as NoteScene, false) ?? undefined) : undefined;
         // The ship's counters are its figure, a grid of four; its words are its title and its note.
         const lines = b.id === "ship" ? b.pace.lines.slice(0, 1) : b.pace.lines;
-        const items = drawnBeat(b.beat, t, { rm: false }).filter((x) => x.a > 0.05);
+        const items = drawnBeat(b.beat, t, { rm: false, note }).filter((x) => x.a > 0.05);
         const notes = (saidIn(items.filter((x) => x.y0 >= noteTop && x.y1 <= FRAMES[shape][1]), audit.wraps) as string[]).filter((s) => /[a-z]/.test(s));
-        const said = [...lines, ...notes].flatMap((l) => numbersIn(l).map((n) => [n, l] as const));
+        const said = [...lines, ...notes, ...(note ? [note] : [])].flatMap((l) => numbersIn(l).map((n) => [n, l] as const));
         const seen = new Map<string, string>();
         for (const [n, l] of said) {
           const first = seen.get(n);

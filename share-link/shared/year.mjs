@@ -4,7 +4,7 @@
 // render-native/scripts/then-now-agree.ts holds the two together.
 // Plain JavaScript with no imports, so the story's bundle, the score and node all load it.
 
-export const YEAR_RULE = { minActiveDays: 5, minPresentMinutes: 20 * 60, currentFromDay: 21, minMonths: 3, change: 1.5, maxMarks: 6 };
+export const YEAR_RULE = { minActiveDays: 5, minPresentMinutes: 20 * 60, steadyActiveDays: 20, steadyPresentMinutes: 8 * 60, currentFromDay: 21, minMonths: 3, change: 1.5, maxMarks: 6 };
 
 const num = (v) => (typeof v === "number" && Number.isFinite(v) ? Math.max(0, v) : 0);
 const pad = (v) => String(v).padStart(2, "0");
@@ -40,13 +40,16 @@ export function trendOf(first, last) {
 
 /** A ratio as every surface draws it: one decimal under 100, whole above. */
 export function ratioText(r) {
-  const tenth = Math.round(r * 10) / 10;
-  return tenth < 100 ? tenth.toFixed(1) : String(Math.round(r));
+  const v = typeof r === "number" && Number.isFinite(r) && r > 0 ? r : 0;
+  const tenth = Math.round(v * 10) / 10;
+  return tenth < 100 ? (tenth === 0 ? 0 : tenth).toFixed(1) : String(Math.round(v));
 }
 
 /** A run in hours, one decimal: "14.6 h". */
 export function runText(minutes) {
-  return `${(Math.round((minutes / 60) * 10) / 10).toFixed(1)} h`;
+  const m = typeof minutes === "number" && Number.isFinite(minutes) && minutes > 0 ? minutes : 0;
+  const h = Math.round((m / 60) * 10) / 10;
+  return `${(h === 0 ? 0 : h).toFixed(1)} h`;
 }
 
 /**
@@ -63,22 +66,90 @@ export function yearOf(recap) {
   const end = dayOf(recap?.period?.to) ?? dayOf(recap?.generatedAt);
   if (!end) return null;
   const current = `${end[1]}-${end[2]}`;
-  const byKey = new Map(rows.filter((x) => x && MONTH.test(x.month) && x.all).map((x) => [x.month, x.all]));
-  const qualifies = (key) => {
-    const r = byKey.get(key);
+  const byKey = new Map(
+    rows
+      .filter((x) => x && MONTH.test(x.month) && x.all)
+      .map((x) => [
+        x.month,
+        {
+          all: x.all,
+          comparable: x.comparable && typeof x.comparable === "object" ? x.comparable : null,
+          sources: x.sources && typeof x.sources === "object" ? x.sources : null,
+        },
+      ]),
+  );
+  const qualifiesRow = (key, r) => {
     const ended = key < current || (key === current && Number(end[3]) >= YEAR_RULE.currentFromDay);
-    return !!r && ended && num(r.activeDays) >= YEAR_RULE.minActiveDays && num(r.presentMinutes) >= YEAR_RULE.minPresentMinutes;
+    if (!r || !ended) return false;
+    const days = num(r.activeDays);
+    const present = num(r.presentMinutes);
+    return (days >= YEAR_RULE.minActiveDays && present >= YEAR_RULE.minPresentMinutes)
+      || (days >= YEAR_RULE.steadyActiveDays && present >= YEAR_RULE.steadyPresentMinutes);
   };
-  const keys = [...byKey.keys()].filter(qualifies).sort();
-  if (keys.length < YEAR_RULE.minMonths) return null;
+  const rawKeys = [...byKey.keys()].filter((k) => qualifiesRow(k, byKey.get(k)?.all)).sort();
+  if (rawKeys.length < YEAR_RULE.minMonths) return null;
 
+  const rawFirst = rawKeys[0];
+  const rawLast = rawKeys[rawKeys.length - 1];
+  const sources = Array.isArray(recap?.sources) ? recap.sources.filter((s) => s && typeof s.id === "string" && s.id.length > 0 && s.id !== "t3") : [];
+  const expiredSources = sources
+    .filter((s) => typeof s.sessionsFrom === "string" && typeof s.promptsFrom === "string" && s.promptsFrom < s.sessionsFrom && s.sessionsFrom.slice(0, 7) > rawFirst && s.sessionsFrom.slice(0, 7) <= rawLast)
+    .map((s) => s.id);
+  const comparableSources = expiredSources.length
+    ? sources
+      .filter((s) => !expiredSources.includes(s.id) && num(s.sessions) > 0 && typeof s.sessionsFrom === "string" && s.sessionsFrom.length > 0)
+      .map((s) => s.id)
+    : undefined;
+  if (expiredSources.length && !comparableSources?.length) return null;
+
+  const rowFor = (entry) => {
+    if (!entry) return null;
+    if (!comparableSources) return entry.all;
+    if (entry.comparable) return entry.comparable;
+    if (!entry.sources) return { agentMinutes: 0, presentMinutes: 0, activeDays: 0, longestRunMinutes: 0, maxParallel: 0 };
+    let agentMinutes = 0;
+    let presentMinutes = 0;
+    let activeDays = 0;
+    let longestRunMinutes = 0;
+    let maxParallel = 0;
+    for (const id of comparableSources) {
+      const s = entry.sources[id];
+      if (!s) continue;
+      agentMinutes += num(s.agentMinutes);
+      presentMinutes += num(s.presentMinutes);
+      activeDays += num(s.activeDays);
+      longestRunMinutes = Math.max(longestRunMinutes, num(s.longestRunMinutes));
+      maxParallel += num(s.maxParallel);
+    }
+    return {
+      agentMinutes,
+      presentMinutes: Math.min(num(entry.all.presentMinutes), presentMinutes),
+      activeDays: Math.min(num(entry.all.activeDays), activeDays),
+      longestRunMinutes: Math.min(num(entry.all.longestRunMinutes), longestRunMinutes),
+      maxParallel: Math.min(num(entry.all.maxParallel), maxParallel),
+    };
+  };
+
+  const keys = comparableSources
+    ? [...byKey.keys()].filter((k) => qualifiesRow(k, rowFor(byKey.get(k)))).sort()
+    : rawKeys;
+  if (keys.length < YEAR_RULE.minMonths) return null;
+  if (comparableSources) {
+    const totalComparableAgent = keys.reduce((sum, k) => sum + num(rowFor(byKey.get(k))?.agentMinutes), 0);
+    if (!(totalComparableAgent > 0)) return null;
+  }
+
+  const firstKey = keys[0];
+  const lastKey = keys[keys.length - 1];
   const months = [];
-  const [a, b] = [MONTH.exec(keys[0]), keys[keys.length - 1]];
+  const [a, b] = [MONTH.exec(firstKey), lastKey];
   for (let y = +a[1], m = +a[2] - 1; `${y}-${pad(m + 1)}` <= b; m === 11 ? (y++, (m = 0)) : m++) {
     const key = `${y}-${pad(m + 1)}`;
-    const r = byKey.get(key);
-    const q = qualifies(key);
-    months.push({ key, y, m, days: daysIn(y, m), qualifies: q, ratio: q ? num(r.agentMinutes) / num(r.presentMinutes) : null, longestRunMinutes: q ? num(r.longestRunMinutes) : 0, maxParallel: q ? num(r.maxParallel) : 0 });
+    const row = rowFor(byKey.get(key));
+    const q = qualifiesRow(key, row);
+    const present = q ? num(row.presentMinutes) : 0;
+    const ratio = q ? (present > 0 ? num(row.agentMinutes) / present : 0) : null;
+    months.push({ key, y, m, days: daysIn(y, m), qualifies: q, ratio, longestRunMinutes: q ? num(row.longestRunMinutes) : 0, maxParallel: q ? num(row.maxParallel) : 0 });
   }
   const first = months[0];
   const last = months[months.length - 1];
@@ -95,5 +166,12 @@ export function yearOf(recap) {
     .sort((p, q) => q.sessions - p.sessions || p.date.localeCompare(q.date) || p.label.localeCompare(q.label))
     .slice(0, YEAR_RULE.maxMarks)
     .sort((p, q) => p.date.localeCompare(q.date) || p.label.localeCompare(q.label));
-  return { months, first, last, trend: trendOf(first.ratio, last.ratio), generations };
+  return {
+    months,
+    first,
+    last,
+    trend: trendOf(first.ratio, last.ratio),
+    generations,
+    ...(comparableSources?.length ? { comparableSources, expiredSources } : {}),
+  };
 }

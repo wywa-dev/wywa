@@ -113,7 +113,7 @@ Run it after every run, passed or failed, and after a launch that stopped halfwa
 
 ## The scripts and their tests
 
-`scripts/verify.mjs` (launch, doctor, guard, link-guard, exec, cleanup), `scripts/lib.mjs` and `scripts/vw` hold every deterministic step; the `drive-*.mjs` files are the feature specs. The story drive's agree check runs `story/scripts/contradictions.mjs` from this checkout, so a run at an older revision is judged by today's rule. Each has `--help`. Exit codes: 0 done, 1 a check or step failed, 2 bad usage, 3 a guard refused, 4 a prerequisite is missing, 5 busy.
+`scripts/verify.mjs` (launch, doctor, guard, link-guard, exec, cleanup), `scripts/lib.mjs` and `scripts/vw` hold every deterministic step; the `drive-*.mjs` files are the feature specs. The story drive's agree check runs `share-link/shared/claims.mjs` from this checkout, so a run at an older revision is judged by today's rule. Each has `--help`. Exit codes: 0 done, 1 a check or step failed, 2 bad usage, 3 a guard refused, 4 a prerequisite is missing, 5 busy.
 
 ```sh
 make check-verify

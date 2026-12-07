@@ -12,7 +12,7 @@ For a global install, run `npm install --global wywa`, which also provides `wywo
 
 ## What you get
 
-**The story.** A browser tab opens right away with a reading screen while `wywa` scans your history. Once the scan finishes, it plays a short story, usually 55–90 seconds long. It shows the hours your agents worked without you, when you work and when they do, your longest run, how many agents ran at once and how many were started by other agents, how your year changed month by month, where you stepped in, what your agents built, and a constellation drawn from the day the most agents ran at once, with a name. Wide windows play in 16:9 at your screen's pixel density, and phones and narrow windows play in portrait. Click or tap the left third of the tab to go back a scene, the right third to go forward, and the middle third to pause. Holding pauses while held. On a keyboard, press Space to pause, Left and Right arrows to skip scenes, `m` to mute, `f` for fullscreen, `h` to hide personal text, and `r` to replay.
+**The story.** A browser tab opens right away with a reading screen while `wywa` scans your history. Once the scan finishes, it plays a short story, usually 70–100 seconds long. It shows the hours your agents worked without you, when you work and when they do, your longest run, how many agents ran at once and how many were started by other agents, how your year changed month by month, where you stepped in, what your agents built, and a constellation drawn from the day the most agents ran at once, with a name. Wide windows play in 16:9 at your screen's pixel density, and phones and narrow windows play in portrait. Click or tap the left third of the tab to go back a scene, the right third to go forward, and the middle third to pause. Holding pauses while held. On a keyboard, press Space to pause, Left and Right arrows to skip scenes, `m` to mute, `f` for fullscreen, `h` to hide personal text, and `r` to replay.
 
 **Two clips and three cards.** While the story plays, `wywa` writes share files to `~/Downloads/while-you-were-away-<year>/`, or `~/while-you-were-away-<year>/` when there is no Downloads folder, with your project names hidden. On Linux it uses your XDG downloads folder.
 
@@ -79,11 +79,11 @@ The story's post buttons use the wide card while the terminal is open. If the te
 
 The smarter mode is off until you say yes. On your first run in a terminal with `claude` or `codex` signed in, `wywa` asks while it scans, lets you press `v` to inspect every request it would send, and remembers your answer. It never asks when an agent runs `wywa` or when neither `claude` nor `codex` is signed in.
 
-> With the smarter mode on, your own claude or codex reads a summary of your numbers and a sample of your messages. Each message goes back only to the service that already received it. Nothing goes to a service you don't already use.
+> With the smarter mode on, your own claude or codex reads a summary of your numbers and a sample of your messages. Each message and session dossier goes only to the service your agent is set up to use now, and never to a proxy or a service you haven't set up. Where wywa can't verify that service, it sends your agent no messages and no dossier.
 
-With it on, your agent writes a line for each scene from that summary of numbers. If you allow project details, the summary also names your projects, stacks, tool mix and shipping counts, and each project name goes only to an agent that worked on it. Your agent also judges a sample of about 300 user messages, with the preceding assistant reply as context, to refine who wrote what and estimate how often you corrected an agent. It returns counts and ranges, never your text. `wywa` runs those calls with session and history persistence turned off so they stay out of your agent history, and the clips, cards and share link never carry agent lines. `wywa` cannot tell when a proxy serves a `claude-` or `gpt-` model name from another service.
+With it on, your agent writes a line for each scene from that summary of numbers and from its own session dossier: the stretches it worked while you were away, its busiest moments, the times you stopped it with what you typed just before and after, your projects with it, and how your early and late prompts open. A line drawn from the dossier names that agent, since it counts that agent's sessions alone. Each agent is sent only sessions recorded under the home its own call uses (`~/.claude` or `CLAUDE_CONFIG_DIR`, `~/.codex` or `CODEX_HOME`), never another home's, such as a proxy profile's. If you allow project details, the summary also names your projects, stacks, tool mix and shipping counts, and each project name goes only to an agent that worked on it. Your agent also judges a sample of about 300 user messages, with the preceding assistant reply as context, to refine who wrote what and estimate how often you corrected an agent. It returns counts and ranges, never your text. `wywa` runs those calls with session and history persistence turned off so they stay out of your agent history, and the clips, cards and share link never carry agent lines. `wywa` cannot tell when a proxy serves a `claude-` or `gpt-` model name from another service.
 
-Run `npx wywa --agent off` to turn it off, `--agent claude` or `--agent codex` to pick the agent, or press `a` in the terminal.
+Run `npx wywa --agent off` to turn it off, `--agent claude` or `--agent codex` to pick the agent, or press `a` in the terminal. Pi sessions stay on your machine unless you run `--pi-route family`, which sends each to the agent whose models it used.
 
 ### Share links
 
@@ -121,6 +121,7 @@ Common command-line options:
 | `--session-dir DIR` | Use this folder for Pi sessions |
 | `--only-dirs` | Read only the homes given on the command line |
 | `--agent claude\|codex\|off` | Pick the agent for the smarter mode, or turn it off |
+| `--pi-route direct\|family\|off` | Where the smarter mode may send Pi sessions; `direct` (the default) sends none today |
 | `--here` | Play the clip in this terminal instead of a browser tab |
 | `--no-open` | Write the story without opening a browser |
 | `--out-dir DIR` | Folder where files are written |

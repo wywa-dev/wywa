@@ -123,9 +123,10 @@ impl Sample {
     pub fn record(&mut self, key: u64, source: SourceId, text: &str, context: impl FnOnce() -> String) {
         let rank = Self::rank(key);
         if !text.is_empty() && self.wants(rank) {
-            let agent = match source.id() {
-                "claude-code" => "claude",
-                "codex" => "codex",
+            let agent = match source {
+                SourceId::ClaudeCode => "claude",
+                SourceId::Codex => "codex",
+                SourceId::Pi => "pi",
                 _ => return,
             };
             let mut end = text.len().min(SNIPPET_BYTES);
@@ -134,6 +135,15 @@ impl Sample {
             }
             self.insert(rank, usize::MAX, Snippet { agent, text: text[..end].to_owned(), context: context() });
         }
+    }
+
+    /// A Pi session's rows, given to the agent its model family routes them to.
+    pub fn route(mut self, to: SourceId) -> Self {
+        let agent = if to == SourceId::Codex { "codex" } else { "claude" };
+        for (_, snippet) in self.0.values_mut() {
+            snippet.agent = agent;
+        }
+        self
     }
 
     /// Adds the prompts one file's scan kept, `order` being that file's place in the scan's job order.
@@ -213,6 +223,7 @@ impl Sample {
         if let Some((db, app)) = t3 {
             let _ = self.add_t3(db, app, sessions, permitted);
         }
-        self.0.into_values().map(|(_, snippet)| snippet).collect()
+        let agents: Vec<&str> = permitted.iter().map(|s| if *s == SourceId::Codex { "codex" } else { "claude" }).collect();
+        self.0.into_values().map(|(_, snippet)| snippet).filter(|s| agents.contains(&s.agent)).collect()
     }
 }

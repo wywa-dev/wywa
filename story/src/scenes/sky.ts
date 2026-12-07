@@ -4,7 +4,7 @@ import { C_DIM, C_INK, COOL_A, COOL_B, DUST, LOOK, ROLE, mix } from "../palette"
 import * as T from "../type";
 import * as Col from "../column";
 import { clamp, easeInOutSine, lerp, ramp, smooth } from "../util";
-import { held, paceFrom, paceOf } from "../pace";
+import { held, NOTE_WORDS, paceFrom, paceOf } from "../pace";
 import type { PlannedBeat } from "./plan";
 
 /**
@@ -80,7 +80,7 @@ export function sky({ d }: Context, shape: Shape): PlannedBeat[] {
   let clockAt = 0;
   /** Where each beat starts in the story, held as it plays: the sky opens the story. */
   let storyAt = 0;
-  function add(id: Phase, ms: number, own: NonNullable<Beat["light"]>, words: Words, pace: { settle: number; read: number; lines: (string | null | undefined)[]; notes?: (string | null | undefined)[]; more?: string[] }) {
+  function add(id: Phase, ms: number, own: NonNullable<Beat["light"]>, words: Words, pace: { settle: number; read: number; lines: (string | null | undefined)[]; notes?: (string | null | undefined)[]; more?: string[]; last?: boolean }) {
     const start = clockAt;
     clockAt += ms;
     /**
@@ -97,7 +97,7 @@ export function sky({ d }: Context, shape: Shape): PlannedBeat[] {
     const light: NonNullable<Beat["light"]> = before
       ? (t, rm) => (t < EASE_IN ? fadeLight(before.beat.light!(before.ms, rm), own(t, rm), ramp(t, 0, EASE_IN, smooth)) : own(t, rm))
       : own;
-    const framePace = paceOf(ms, pace.settle, pace.lines, WORDS_FADE, pace.read);
+    const framePace = paceOf(ms, pace.settle, pace.lines, WORDS_FADE, pace.read, pace.last ? NOTE_WORDS : 0);
     const p = noteRead ? paceFrom(framePace, noteRead, pace.notes!) : framePace;
     storyAt += p.ms;
     const beat = held({
@@ -168,16 +168,16 @@ export function sky({ d }: Context, shape: Shape): PlannedBeat[] {
     "spark",
     missing ? 3600 : 2800,
     (t, rm) => (missing && !rm ? fadeLight(FUSE_LIGHT, PEAK_LIGHT, lightHit(t - (FUSE_COUNT_MS - WORK_COUNT_MS))) : FUSE_LIGHT),
-    ({ ctx, stateFacts }, t, alpha, rm, noteIn) => {
+    ({ ctx, stateFacts, note }, t, alpha, rm, noteIn) => {
       stateFacts?.("totals.prompts");
       const progress = rm ? 1 : fuseProgress(t, FUSE_COUNT_MS);
       const after = readout(ctx, calendar.promptsAt(progress), prompts, sent, ROLE.number("prompts"), alpha);
       if (!missing) return;
       const late = alpha * (rm ? 1 : ramp(t, FUSE_COUNT_MS, 360, smooth));
       Col.support(ctx, shape, sparkSupport, after, late);
-      Col.note(ctx, shape, null, sparkNote, late * noteIn);
+      Col.note(ctx, shape, null, sparkNote, late * noteIn, note);
     },
-    { settle: missing ? SETTLE.sparkMissing : SETTLE.spark, read: missing ? SETTLE.sparkMissing : SETTLE.words, lines: [F.int(prompts), sent, sparkSupport], notes: [sparkNote] },
+    { settle: missing ? SETTLE.sparkMissing : SETTLE.spark, read: missing ? SETTLE.sparkMissing : SETTLE.words, lines: [F.int(prompts), sent, sparkSupport], notes: [sparkNote], last: missing },
   );
 
   if (missing) return plan;
@@ -193,13 +193,13 @@ export function sky({ d }: Context, shape: Shape): PlannedBeat[] {
       const base = fadeLight(LAUNCH_LIGHT, QUIET_LIGHT, rm ? 1 : ramp(t, 0, 1350, smooth));
       return alone || rm ? base : fadeLight(base, PEAK_LIGHT, lightHit(t));
     },
-    ({ ctx, stateFacts }, t, alpha, rm, noteIn) => {
+    ({ ctx, stateFacts, note }, t, alpha, rm, noteIn) => {
       stateFacts?.(total > 0 && total < 60 ? "agentWork.minutesWorked" : "agentWork.hoursWorked");
       readout(ctx, work * (rm ? 1 : ramp(t, 0, WORK_COUNT_MS)), work, label, ROLE.number("agentMinutes"), alpha);
-      Col.note(ctx, shape, footNote, footExtra, alpha * noteIn);
+      Col.note(ctx, shape, footNote, footExtra, alpha * noteIn, note);
     },
     // With the hours without you to come, their beat says the note again and holds it; this one shows it once the hint has gone.
-    { settle: SETTLE.eruption, read: SETTLE.words, lines: [worked.v, label], notes: alone ? [] : [footExtra, footNote] },
+    { settle: SETTLE.eruption, read: SETTLE.words, lines: [worked.v, label], notes: alone ? [] : [footExtra, footNote], last: !alone },
   );
 
   if (alone) {
@@ -215,13 +215,13 @@ export function sky({ d }: Context, shape: Shape): PlannedBeat[] {
         const base = fadeLight(QUIET_LIGHT, SETTLED_LIGHT, rm ? 1 : ramp(t, 0, WORK_COUNT_MS, smooth));
         return rm ? base : fadeLight(base, PEAK_LIGHT, lightHit(t));
       },
-      ({ ctx, stateFacts }, t, alpha, rm, noteIn) => {
+      ({ ctx, stateFacts, note }, t, alpha, rm, noteIn) => {
         stateFacts?.(alone < 60 ? "agentWork.minutesAlone" : "agentWork.hoursAlone");
         const after = readout(ctx, end * (rm ? 1 : ramp(t, 0, WORK_COUNT_MS)), end, aloneLabel, ROLE.number("aloneMinutes"), alpha);
         Col.support(ctx, shape, outOf, after, alpha);
-        Col.note(ctx, shape, footNote, footExtra, alpha * noteIn);
+        Col.note(ctx, shape, footNote, footExtra, alpha * noteIn, note);
       },
-      { settle: SETTLE.alone, read: SETTLE.words, lines: [own.v, aloneLabel, outOf], notes: [footExtra, footNote] },
+      { settle: SETTLE.alone, read: SETTLE.words, lines: [own.v, aloneLabel, outOf], notes: [footExtra, footNote], last: true },
     );
   }
 

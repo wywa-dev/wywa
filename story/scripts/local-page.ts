@@ -157,9 +157,8 @@ async function notesOff() {
 
   writePage(template, { ...slots, insights: { state: "none" } }, file);
   await setHidden(false);
-  await drawer.waitFor({ state: "hidden", timeout: 5000 });
-  assert.equal(await button.isVisible(), false);
-  assert.equal(await page.locator("#notes-list .notes-item").count(), 0);
+  await page.waitForFunction(() => !(document.getElementById("notes-list")?.textContent ?? "").includes("Prompt volume"), null, { timeout: 5000 });
+  assert.equal(await button.isVisible(), true, "the Detail View stays, in the rules' own words");
 
   await page.close();
 }
@@ -594,7 +593,9 @@ async function notesWithTerminalHint() {
   await page.clock.fastForward(1000);
   writePage(template, { ...slots, insights: { state: "none" } }, file);
   await page.clock.fastForward(3000);
-  await notes.waitFor({ state: "hidden", timeout: 4000 }).catch(() => assert.fail("the terminal hint delayed clearing the notes"));
+  await page.waitForFunction(() => !(document.getElementById("notes-list")?.textContent ?? "").includes("Prompt volume"), null, { timeout: 4000 })
+    .catch(() => assert.fail("the terminal hint delayed clearing the notes"));
+  assert.equal(await notes.isVisible(), true, "the Detail View stays, in the rules' own words");
   assert.match(await note.innerText(), /press l in your terminal/);
   await page.close();
 }
@@ -1193,7 +1194,6 @@ async function mobileClosedEndLayout() {
             "#copy",
             "#post-x",
             "#post-bsky",
-            "#notes-btn",
             "#replay",
           ].map((sel) => probe(sel)!),
           close: probe("#card-preview-close")!,
@@ -1449,7 +1449,7 @@ try {
     ["a removed reading page stops polling when the story was never replaced", stoppedRerunReading],
     ["a dropped recap keeps its share actions without the previous files and link tip", droppedRecap],
     ["a drop during the initial load supersedes that story and its status poll", dropDuringLoad],
-    ["notes polling backs off and pauses when hidden, then clears the drawer", notesOff],
+    ["notes polling backs off and pauses when hidden, then takes the agent's words out of the Detail View", notesOff],
     ["turning notes off redraws the paused canvas", pausedNotesOff],
     ["turning notes off updates the open text version without WebGL", fallbackNotesOff],
     ["a failed reshape leaves a newer dropped story in place", dropDuringFailedReshape],

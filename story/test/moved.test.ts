@@ -6,6 +6,7 @@ import { textOf } from "../src/access";
 import type { Shape } from "../src/beats";
 import { planStory } from "../src/scenes";
 import { contextOf, tellerOf, textsOf, timelineOf } from "../src/story";
+import { synthesize } from "../../share-link/shared/synthesis.mjs";
 import { syntheticInsights } from "../scripts/insights-fixture";
 import { ownerShape } from "../scripts/owner-shape";
 import { blankContext } from "./drawn";
@@ -22,8 +23,8 @@ const int = (n: number) => n.toLocaleString("en-US");
 function textVersion(recap: unknown, shape: Shape = "portrait", notes = false) {
   const plan = planStory(contextOf(recap as never), shape);
   const timeline = timelineOf(plan);
-  const drawn = textsOf(timeline);
-  if (notes) drawn.notesBy.fill(syntheticInsights(recap, "moved-test"));
+  const drawn = textsOf(timeline, synthesize(recap));
+  if (notes) drawn.fromStart(syntheticInsights(recap, "moved-test"));
   const told = tellerOf(plan, blankContext(), () => ({ hidePersonal: false, reducedMotion: false }), timeline, drawn);
   const scenes = new Map(textOf(told).map((s) => [s.title, s.beats.flat()]));
   const framed = told.beats.flatMap((_, bi) => told.words(bi)).join("\n");
@@ -65,19 +66,16 @@ test("the sample: what left its frames is said in Read as text, word for word", 
   expect(want.filter(([title, line]) => !scenes.get(title)?.includes(line))).toEqual([]);
 });
 
-test("a heavy year with the smarter mode: its scene notes, the estimate in full and what the flickers are, in Read as text", () => {
+test("a heavy year with the smarter mode: its scene notes on the frames, the estimate in full and what the flickers are, in Read as text", () => {
   const r = edge("fleet-500");
   const notes = syntheticInsights(r, "moved-test");
   const { scenes, framed } = textVersion(r, "wide", true);
   const titles: Record<string, string> = { sky: "Your sky", clock: "Your clock", out: "While you were away", fleet: "The fleet", trust: "Trust", built: "What it built" };
   for (const [scene, line] of Object.entries(notes.scenes)) {
     if (!line) continue;
-    expect([scene, scenes.get(titles[scene])?.includes(line.text)]).toEqual([scene, scene !== "fleet" && scene !== "trust"]);
-    expect([scene, framed.includes(line.text)]).toEqual([scene, false]);
+    expect([scene, scenes.get(titles[scene])?.some((l) => l.includes(line.text)), framed.includes(line.text)]).toEqual([scene, true, true]);
   }
   expect(scenes.get("Trust")?.filter((l) => /\b97\b/.test(l))).toEqual(["97 times you stopped an agent mid-turn."]);
-  expect(scenes.get("The fleet")?.some((l) => l.startsWith("At the peak,"))).toBe(false);
-  expect(scenes.get("Your sky")).toContain(notes.scenes.sky!.text);
   expect(scenes.get("Trust")).toEqual(expect.arrayContaining(["Each red flicker is a time you stopped an agent mid-turn.", "Each message in that sample was read by the agent that received it: claude."]));
   expect(scenes.get("The fleet")?.some((l) => /^Agents started [\d,]+ of the day's [\d,]+ sessions\.$/.test(l) || /^Of the day's [\d,]+ sessions,/.test(l))).toBe(true);
 });
@@ -88,4 +86,19 @@ test("the owner-shaped fleet: the day's starts on one footing, and no line says 
   expect(scenes.get("The fleet")).toEqual(expect.arrayContaining(["Agents started 975 of the day's 975 sessions.", "The records don't say which agents started the ones drawn here, or those agents aren't drawn."]));
   expect(framed).not.toMatch(/500 of the 500 drawn|no parent on record|unclear|busiest day/);
   expect(framed).toContain("500 of the day's 975 sessions shown.");
+});
+
+test("projects sharing a display group merge into one row on story listing surfaces", () => {
+  const r = sampleRecap() as any;
+  r.projects = [
+    { ...r.projects[0], label: "WorkspaceApp", group: "WorkspaceApp", prompts: 4, minutes: 180, minutesAlone: 120 },
+    { ...r.projects[1], label: "WorkspaceApp", group: "WorkspaceApp", prompts: 9, minutes: 240, minutesAlone: 180 },
+    { ...r.projects[2], label: "moonbase", prompts: 5, minutes: 120, minutesAlone: 60 },
+  ];
+  r.totals.projects = 2;
+  const { scenes } = textVersion(r, "wide");
+  const built = scenes.get("What it built") ?? [];
+  const appLines = built.filter((line) => line.startsWith("WorkspaceApp:"));
+  expect(appLines).toEqual(["WorkspaceApp: 5 hours alone."]);
+  expect(built.filter((line) => line.startsWith("moonbase:"))).toEqual(["moonbase: 1 hour alone."]);
 });

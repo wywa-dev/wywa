@@ -120,10 +120,17 @@ impl Zoo {
     fn shell(&self, t: &str, n: usize) -> Value {
         let mut line = self.assistant(t, n);
         line["message"]["content"] = json!([{
-            "type": "tool_use", "name": "Bash",
+            "type": "tool_use", "id": format!("tool-{n}"), "name": "Bash",
             "input": {"command": format!("cd {} && git commit -m '{}'", self.cwd("fern"), self.canary)},
         }]);
         line
+    }
+
+    fn tool_ok(&self, t: &str, ids: &[&str]) -> Value {
+        json!({
+            "type": "user", "timestamp": t, "cwd": self.cwd("fern"), "sessionId": ID,
+            "message": {"role": "user", "content": ids.iter().map(|id| json!({"type": "tool_result", "tool_use_id": id, "content": "ok", "is_error": false})).collect::<Vec<_>>()}
+        })
     }
 
     fn meta<'a>(&self, t: &'a str) -> CodexRecord<'a> {
@@ -685,7 +692,7 @@ fn empty_transcripts() {
 #[test]
 fn copied_sessions_across_homes_count_once() {
     let z = Zoo::new("23");
-    let claude = z.write_claude([z.claude(ID, START, 1), z.shell(NEXT, 1)]);
+    let claude = z.write_claude([z.claude(ID, START, 1), z.shell(NEXT, 1), z.tool_ok(NEXT, &["tool-1"])]);
     let copy = z.home.join(format!(".claude-other/projects/{}/{ID}.jsonl", z.canary));
     fs::create_dir_all(copy.parent().unwrap()).unwrap();
     fs::copy(claude, copy).unwrap();
@@ -711,12 +718,12 @@ fn project_details_count_tools_and_shipping_without_file_paths() {
     let z = Zoo::new("project-details");
     let mut tools = z.assistant(NEXT, 2);
     tools["message"]["content"] = json!([
-        {"type":"tool_use", "name":"Read", "input":{"file_path":format!("C:\\{}\\Cargo.toml", z.canary)}},
-        {"type":"tool_use", "name":"Read", "input":{"file_path":"src/lib.rs"}},
-        {"type":"tool_use", "name":"Edit", "input":{"file_path":"src/page.ts"}},
-        {"type":"tool_use", "name":"Bash", "input":{"command":"cat pyproject.toml && git commit -m synthetic && cargo test"}}
+        {"type":"tool_use", "id":"r1", "name":"Read", "input":{"file_path":format!("C:\\{}\\Cargo.toml", z.canary)}},
+        {"type":"tool_use", "id":"r2", "name":"Read", "input":{"file_path":"src/lib.rs"}},
+        {"type":"tool_use", "id":"e1", "name":"Edit", "input":{"file_path":"src/page.ts"}},
+        {"type":"tool_use", "id":"b1", "name":"Bash", "input":{"command":"cat pyproject.toml && git commit -m synthetic && cargo test"}}
     ]);
-    z.write_claude([z.claude(ID, START, 1), tools]);
+    z.write_claude([z.claude(ID, START, 1), tools, z.tool_ok(NEXT, &["e1", "b1"])]);
     let (recap, _) = z.scan("details");
     let r: Value = serde_json::from_str(&recap).unwrap();
     let project = &r["projects"][0];
@@ -956,13 +963,12 @@ fn project_labels_fold_working_aliases_containers_and_long_ids() {
         ("app", 2),
         ("dotted.only", 1),
         ("orphan.run", 1),
-        ("other", 2),
         ("stableapplicationworkspace", 1),
         ("tree", 2),
         ("workbench", 2),
         ("workbench-tools", 1),
     ].into_iter().collect());
-    assert_eq!(recap["totals"]["projects"], 10);
+    assert_eq!(recap["totals"]["projects"], 9);
     assert_eq!(recap["agentWork"]["longestRun"]["projectLabel"], "app");
 }
 
@@ -1073,9 +1079,6 @@ fn home_is_separate_and_dotted_names_only_join_project_siblings() {
             ("beta".into(), 2),
             ("code.backup".into(), 1),
             ("docs-hub".into(), 4),
-            ("other".into(), 1),
-            ("tmp".into(), 1),
-            ("~".into(), 1),
         ]
         .into()
     );
@@ -1102,7 +1105,6 @@ fn long_ids_do_not_catch_real_project_names() {
             ("internalAnalyticsService2".into(), 1),
             ("AuthenticationProviderV2".into(), 1),
             ("stableapplicationworkspace2".into(), 1),
-            ("other".into(), 2),
         ]
         .into()
     );
@@ -1136,7 +1138,7 @@ fn worktrees_count_as_projects_under_their_repository_parent() {
     );
     assert_eq!(
         project_counts(&z),
-        [("alpha".into(), 5), ("beta".into(), 2), ("other".into(), 1),].into()
+        [("alpha".into(), 5), ("beta".into(), 2)].into()
     );
 }
 
@@ -1155,7 +1157,7 @@ fn home_worktrees_do_not_become_projects_or_hide_other_projects() {
     );
     assert_eq!(
         project_counts(&z),
-        [("mono".into(), 2), ("~".into(), 3)].into()
+        [("mono".into(), 2)].into()
     );
 }
 
@@ -1187,7 +1189,7 @@ fn worktree_names_follow_the_same_id_and_ancestor_rules_as_folders() {
     );
     assert_eq!(
         project_counts(&z),
-        [("mono".into(), 4), ("other".into(), 1)].into()
+        [("mono".into(), 4)].into()
     );
 }
 

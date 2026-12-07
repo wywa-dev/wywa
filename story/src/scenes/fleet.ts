@@ -4,7 +4,7 @@ import { C_COOL, C_DIM, C_INK, C_WARM, COOL_A, COOL_B, ROLE, WARM_A, WARM_B, hex
 import * as T from "../type";
 import * as Col from "../column";
 import { clamp, clamp01, easeInOutSine, lerp, ramp, smooth } from "../util";
-import { held, paceOf, type Pace } from "../pace";
+import { held, paceOf, withNote, type Pace } from "../pace";
 import { blendLight, copyPoints, lightAtEnd, type PlannedBeat, type Prior } from "./plan";
 
 const TAU = Math.PI * 2;
@@ -169,7 +169,8 @@ export function fleetPace(f: Facts, moons: boolean): { lanes: Pace; moons: Pace 
   // Read from when the label and support are in: the label waits for a second agent at once, never before 650 ms.
   const lanesRead = Math.max(SUPPORT_AT + 500, f.many ? twoAt(f, false) + 380 : 1100);
   const moonsRead = voicesText(f, null) ? SUPPORT_AT + 500 : at.moons;
-  return { lanes: paceOf(LANES_MS, at.lanes, w.lanes, TEXT_FADE, lanesRead), moons: moons ? paceOf(MOONS_MS, at.moons, w.moons, TEXT_FADE, moonsRead) : null };
+  const lanes = paceOf(LANES_MS, at.lanes, w.lanes, TEXT_FADE, lanesRead);
+  return { lanes: moons ? lanes : withNote(lanes), moons: moons ? withNote(paceOf(MOONS_MS, at.moons, w.moons, TEXT_FADE, moonsRead)) : null };
 }
 
 /**
@@ -491,7 +492,8 @@ function orbitalMoons(f: Facts, shape: Shape) {
         const [lx, ly] = P(...nodes.at(-1)!);
         const [px, py] = P(...nodes.at(-2)!);
         const dx = lx - px, dy = ly - py, len = Math.hypot(dx, dy) || 1;
-        out.push({ s: `${chain.length} deep`, x: lx + (dx / len) * 40, y: ly + (dy / len) * 30 + 9, color: C_INK, align: dx > 0 ? "left" : "right", size: 26, tone: 1 });
+        // That day's chain, said so: the year's deepest, which can be deeper, is told in words.
+        out.push({ s: `${chain.length} deep that day`, x: lx + (dx / len) * 40, y: ly + (dy / len) * 30 + 9, color: C_INK, align: dx > 0 ? "left" : "right", size: 26, tone: 1 });
       }
       return out;
     },
@@ -523,7 +525,7 @@ export function fleet(c: Context, shape: Shape, prior: Prior) {
   const lanes = armadaLanes(f, shape);
   const moons = beatIncluded("moons", c) ? orbitalMoons(f, shape) : null;
   const stars = cast(d, f, shape, lanes, moons, origin, prior.prompt);
-  const layout = keyLayout(f, shape);
+  const layout = keyLayout(f, shape, !moons);
   const peakT = (rm: boolean) => (rm ? RM_PEAK : SWEEP_AT + SWEEP_MS);
   const chainT = chainTiming(f);
   const pace = fleetPace(f, !!moons);
@@ -618,7 +620,8 @@ function measure(str: string, size: number, weight = 400) {
   if (meter === undefined) meter = typeof document === "undefined" ? null : document.createElement("canvas").getContext("2d");
   return meter ? T.measure(meter, str, size, weight) : str.length * size * 0.5;
 }
-function keyLayout(f: Facts, shape: Shape): () => KeyLayout {
+/** `noted`: the lanes end the scene, so their key keeps clear of the scene's note too. */
+function keyLayout(f: Facts, shape: Shape, noted: boolean): () => KeyLayout {
   let cached: KeyLayout | undefined;
   return () => {
     if (cached) return cached;
@@ -637,7 +640,7 @@ function keyLayout(f: Facts, shape: Shape): () => KeyLayout {
       else rows.push([q]);
     });
     // The key sits above the note at the foot, however many lines the note's coverage and cap take.
-    const top = Math.min(wide ? 850 : 1612, Col.noteTop(shape, f.coverage, 0, capLine(f)) - 34 - (rows.length - 1) * 44);
+    const top = Math.min(wide ? 850 : 1612, Col.noteTop(shape, f.coverage, 0, capLine(f), noted) - 34 - (rows.length - 1) * 44);
     const xs: number[] = [];
     const ys: number[] = [];
     const stars: [number, number][] = [];
@@ -1209,7 +1212,7 @@ function hourStep(f: Facts, lanes: Lanes, P: Proj) {
 function moonsLabels(ctx: CanvasRenderingContext2D, shape: Shape, moons: Moons, t: number, rm: boolean, fade: number, chain: ChainTiming) {
   const P = projector(moons.pose(t, rm));
   moons.labels(P).forEach((l, k) => {
-    const deep = k > 0 && /deep$/.test(l.s);
+    const deep = k > 0 && /deep that day$/.test(l.s);
     const a = deep ? ramp(t, chain.end(rm) - 60, rm ? 0 : 400, smooth) : ramp(t, k === 0 ? (rm ? 300 : 900) : 1000 + 60 * k, rm ? 0 : 500, smooth);
     labelAt(ctx, shape, l.s, l.x, l.y, { size: l.size, weight: 500, color: l.color, align: l.align, alpha: Math.min(1, fade * a * l.tone * 0.95) });
   });
@@ -1249,7 +1252,7 @@ function lanesColumn(env: Env, shape: Shape, f: Facts, layout: () => KeyLayout, 
   const keys = layout();
   const ka = at(1300, 500);
   f.legend.forEach((p, q) => T.text(ctx, p.s, keys.xs[q] + (p.key === "scripts" ? 50 : 26), keys.ys[q], { size: 28, weight: 400, align: "left", alpha: ka * 0.78 }));
-  Col.note(ctx, shape, f.coverage, capLine(f), at(900, 400));
+  Col.note(ctx, shape, f.coverage, capLine(f), at(900, 400), env.note ?? null);
 }
 
 function moonsColumn(env: Env, shape: Shape, f: Facts, t: number, fade: number, chain: ChainTiming) {
@@ -1261,6 +1264,6 @@ function moonsColumn(env: Env, shape: Shape, f: Facts, t: number, fade: number, 
   const last = Col.label(ctx, shape, moonsLabel(started, drawnOnly(f) ? f.S.length : null), Col.labelY(shape, heroY(shape)), at(600));
   const voices = f.voicesHost === "moons" ? voicesText(f, env.voices, env.stateFacts) : null;
   // Without Two voices, the deepest chain is the support, and lands with the chain it names.
-  Col.support(ctx, shape, voices ?? chainWords(f)[0], last, voices ? at(SUPPORT_AT, 500) : at(chain.end(rm) + 60, 420));
-  Col.note(ctx, shape, f.coverage, capLine(f), at(300, 400));
+  const end = Col.support(ctx, shape, voices ?? chainWords(f)[0], last, voices ? at(SUPPORT_AT, 500) : at(chain.end(rm) + 60, 420));
+  Col.note(ctx, shape, f.coverage, capLine(f), at(300, 400), env.note ?? null, Infinity, end);
 }

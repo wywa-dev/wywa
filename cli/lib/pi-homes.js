@@ -80,11 +80,22 @@ export function findPi(o, home, env) {
     });
     homes.push({ dir, keys });
   }
+  function archives(agent) {
+    try {
+      return readdirSync(agent).sort()
+        .filter((n) => n.startsWith("sessions-archive-"))
+        .map((n) => directory(join(agent, n)))
+        .filter(Boolean);
+    } catch {
+      return [];
+    }
+  }
   function roots(agent, allowRaw) {
     const primary = join(agent, "sessions");
     const children = workers(agent);
-    if (allowRaw && !children.length && !existsSync(primary) && !existsSync(join(agent, "settings.json"))) return [agent];
-    return [directory(primary), ...children];
+    const archived = archives(agent);
+    if (allowRaw && !children.length && !archived.length && !existsSync(primary) && !existsSync(join(agent, "settings.json"))) return [agent];
+    return [directory(primary), ...archived, ...children];
   }
   for (const dir of o.pi ?? []) {
     const base = directory(dir);

@@ -52,6 +52,7 @@ The post it writes is the same one the story's last card offers:
 | `--recap FILE` | Play a recap file instead of reading your history |
 | `--numbers` | Also print the numbers when output is not a terminal |
 | `--agent claude\|codex\|off` | Use your signed-in agent for the smarter mode, or turn it off |
+| `--pi-route direct\|family\|off` | Where the smarter mode may send Pi sessions; `direct` (the default) sends none today |
 | `--no-download` | Linux: don't ask to download Cisco's OpenH264, so no clip unless a checked copy is already in the cache |
 | `--yes-download` | Linux, in a terminal: download it without asking. With no terminal it still downloads nothing |
 | `--openh264 off`, `on`, `status`, `remove` | Linux: turn Cisco's OpenH264 off or back on, see which it is, or turn it off and delete the downloaded copy ([below](#turning-it-off-and-on)) |
@@ -84,9 +85,9 @@ Pi reads `~/.pi/agent/sessions` by default. `PI_CODING_AGENT_DIR` moves the agen
 
 Fixed rules count your prompts and keep none of their text. The smarter mode is off until you say yes. On your first run in a terminal with `claude` or `codex` signed in, `wywa` asks while it scans. Press `v` to see what it would send. It remembers your answer and skips the question when an agent runs it.
 
-> With the smarter mode on, your own claude or codex reads a summary of your numbers and a sample of your messages. Each message goes back only to the service that already received it. Nothing goes to a service you don't already use.
+> With the smarter mode on, your own claude or codex reads a summary of your numbers and a sample of your messages. Each message and session dossier goes only to the service your agent is set up to use now, and never to a proxy or a service you haven't set up. Where wywa can't verify that service, it sends your agent no messages and no dossier.
 
-Your agent writes notes for the story from the summary. You can choose to include project names, stacks, tool use and shipping counts. Each name goes only to an agent that worked on that project. The agent reviews a sample of about 300 messages to check who wrote them and estimate how often you corrected an agent. It uses the preceding reply as context when judging corrections. The story starts while this work runs, and the clips, cards and link omit the agent's notes.
+Your agent writes notes for the story from the summary and from its own session dossier: the stretches it worked while you were away, its busiest moments, the times you stopped it with what you typed just before and after, your projects with it, and how your early and late prompts open. Each agent is sent only sessions recorded under the home its own call uses, never another home's, such as a proxy profile's. You can choose to include project names, stacks, tool use and shipping counts. Each name goes only to an agent that worked on that project. The agent reviews a sample of about 300 messages to check who wrote them and estimate how often you corrected an agent. It uses the preceding reply as context when judging corrections. The story starts while this work runs, and the clips, cards and link omit the agent's notes.
 
 Press `a` in the terminal to change the setting, use `--agent claude` or `--agent codex` to choose the agent, or run `npx wywa --agent off` to turn the mode off.
 

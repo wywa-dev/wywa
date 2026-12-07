@@ -1314,6 +1314,7 @@ test("consent leaves the key bar and share work running, and only a yes starts m
   for (const agent of ["claude", "codex"]) {
     const auth = agent === "claude" ? "auth status" : "login status";
     writeFileSync(join(agents, agent), `#!/bin/sh
+. "$(dirname "$0")/control"
 if [ "$*" = "${auth}" ]; then
   if [ -n "$TEST_AGENT_AUTH" ]; then touch "$TEST_AGENT_AUTH"; fi
   if [ -n "$TEST_SCAN_STARTED" ]; then
@@ -1331,7 +1332,7 @@ if [ -n "$TEST_AGENT_PIDS" ]; then
 fi
 if [ -n "$TEST_FACTS_SENT" ]; then
   cat > "$TEST_FACTS_SENT"
-  echo '{"structured_output":{"tagline":"{projects.1.label} set the pace.","scenes":{"out":"Orchard Bells ran the longest.","built":"{projects.2.label} took the lead."},"projectSummaries":[{"label":"Paper Moon","summary":"It set the pace."},{"label":"Orchard Bells","summary":"There was a long run."},{"label":"project 3","summary":"There was a long run."}]}}'
+  echo '{"structured_output":{"tagline":{"text":"Paper Moon set the pace.","facts":[]},"scenes":{"out":{"text":"Orchard Bells ran the longest.","facts":[]},"built":{"text":"project 3 took the lead.","facts":[]}},"portrait":null,"projectSummaries":[{"label":"Paper Moon","text":"It set the pace.","facts":[]},{"label":"Orchard Bells","text":"There was a long run.","facts":[]},{"label":"project 3","text":"There was a long run.","facts":[]}]}}'
   exit 0
 fi
 touch "$TEST_AGENT_CALLED"
@@ -1344,9 +1345,9 @@ import os, stat, sys
 assert stat.S_IMODE(os.stat(sys.argv[1]).st_mode) == 0o600
 with open(sys.argv[1]) as f:
     text = f.read()
-assert "via your configured endpoint" in text and "Instructions" in text
+assert "Instructions" in text
 if os.environ.get("TEST_CODEX_PREVIEW"):
-    assert "Message sample for codex to OpenAI with your codex login" in text
+    assert "Message sample for codex to codex, only if wywa verifies its service when it is sent" in text
     assert '"context":"The settings page now has a dark mode."' in text, "the preview shows the context sent with each message"
 if "TEST_FACTS_VIEWED" in os.environ:
     with open(os.environ["TEST_FACTS_VIEWED"], "w") as f:
@@ -1385,7 +1386,7 @@ while time.monotonic() < deadline:
         break
     if not data: break
     seen += data
-    if not pressed and b"[y/N/v]" in seen:
+    if not pressed and b"[y/p/N/v]" in seen:
         if mode in ("empty", "interrupt") or b"What did yours run" in seen:
             key = {"esc":b"\x1b", "enter":b"\r", "empty":b"v", "interrupt":b"\x03", "active-interrupt":b"y", "active-quit":b"y", "pager":b"v", "tier-1":b"v"}.get(mode)
             if key: os.write(fd, key)
@@ -1398,7 +1399,7 @@ while time.monotonic() < deadline:
     if mode == "saved-off" and pressed and not picked and b"Choose 1 for claude" in seen:
         os.write(fd, b"1")
         picked = True
-    if picked and not declined and b"[y/N/v]" in seen:
+    if picked and not declined and b"[y/p/N/v]" in seen:
         os.write(fd, b"n")
         declined = True
     if declined and not quit and b"Smarter mode is off.\r\n" in seen and b"q quit" in seen.split(b"Smarter mode is off.\r\n", 1)[1]:
@@ -1408,8 +1409,8 @@ while time.monotonic() < deadline:
         time.sleep(0.2)
         os.write(fd, b"q\r")
         closed_pager = True
-    if closed_pager and b"[y/s/N]" in seen and not approved_tier:
-        os.write(fd, b"y" if mode == "tier-1" else b"n")
+    if closed_pager and b"Preview pager closed" in seen and b"[y/p/N/v]" in seen.split(b"Preview pager closed", 1)[1] and not approved_tier:
+        os.write(fd, b"p" if mode == "tier-1" else b"n")
         approved_tier = True
     if mode == "tier-1" and approved_tier and not quit:
         story = os.path.join(os.environ["HOME"], "out", "story.html")
@@ -1441,7 +1442,8 @@ sys.exit(os.waitstatus_to_exitcode(code))
       const release = join(home, "release-scan");
       const call = join(home, "model-was-called");
       mkdirSync(join(home, ".claude", "projects"), { recursive: true });
-      const vars = { ...env, HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: join(home, ".config"),
+      const clean = Object.fromEntries(Object.entries(env).filter(([k]) => !/PROXY$|^ANTHROPIC_|^CLAUDE|^OPENAI_|^CODEX/i.test(k)));
+      const vars = { ...clean, HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: join(home, ".config"),
         PATH: agents + delimiter + env.PATH, TEST_AGENT_CALLED: call, NO_COLOR: "1", TEST_PROMPTS: name === "empty" ? "0" : "1" };
       for (const key of ["CLAUDECODE", "CODEX_THREAD_ID", "T3CODE_THREAD_ID"]) delete vars[key];
       if (name === "empty" || name === "interrupt") vars.TEST_SCAN_RELEASE = release;
@@ -1487,6 +1489,8 @@ sys.exit(os.waitstatus_to_exitcode(code))
           text: "Could you update the settings page?",
         }))));
       }
+      // The agents run with wywa's own environment, so they read what this run tells them from a file beside them.
+      writeFileSync(join(agents, "control"), Object.entries(vars).filter(([k]) => k.startsWith("TEST_")).map(([k, v]) => `export ${k}=${JSON.stringify(v)}\n`).join(""));
       const args = [process.execPath, entry, "--no-open", "--no-download", "--out-dir", out];
       if (name === "here") args.push("--here");
       const r = name === "pipe" ? spawnSync(args[0], args.slice(1), { env: vars, encoding: "utf8", timeout: 10_000 })
@@ -1504,25 +1508,24 @@ sys.exit(os.waitstatus_to_exitcode(code))
       assert.equal(r.status, name.endsWith("interrupt") ? 130 : 0, r.stderr + r.stdout);
       assert.ok(!existsSync(call));
       if (name === "saved-off") assert.ok(existsSync(vars.TEST_AGENT_AUTH));
-      if (name === "pipe") assert.doesNotMatch(r.stdout, /\[y\/N\/v\]/);
+      if (name === "pipe") assert.doesNotMatch(r.stdout, /\[y\/p\/N\/v\]/);
       else assert.match(r.stdout, /claude and codex \(both signed in on this machine\)/);
       if (name === "pager") assert.match(r.stdout, /Preview pager closed/);
       if (["enter", "pager", "saved-off"].includes(name)) assert.deepEqual(JSON.parse(readFileSync(settings, "utf8")).agent, { agent: "off", agents: [], tier: 0 });
       else if (name === "tier-1") {
-        assert.match(r.stdout, /Nothing goes to a service you don't already use\./);
-        const viewed = readFileSync(vars.TEST_FACTS_VIEWED, "utf8").split("Facts for claude with project details (Tier 1)")[1];
+        assert.match(r.stdout, /Where wywa can't verify that service, it sends your agent no messages and no dossier\./);
+        const viewed = readFileSync(vars.TEST_FACTS_VIEWED, "utf8").split("Facts for claude with project names (p)")[1];
         const sent = readFileSync(vars.TEST_FACTS_SENT, "utf8");
         assert.equal(viewed.split("\n\nInput\n")[1].split("\n\nResponse schema\n")[0], sent);
         assert.doesNotMatch(sent, /Orchard Bells|A Legacy Project|swift|"project 2"/);
         const pack = JSON.parse(sent.split("\n\n").at(-1));
         assert.deepEqual(pack.projects.map(({ label }) => label), ["Paper Moon", "project 3", "project 4", "project 5"]);
-        assert.deepEqual(Object.keys(pack.projects[1]).sort(), ["aloneSharePct", "hoursAlone", "hoursWorked", "label", "prompts", "sessions"]);
-        assert.equal(pack.agentWork.longestRun.projectLabel, "project 3");
+        assert.deepEqual(Object.keys(pack.projects[1]).sort(), ["aloneSharePct", "facts", "hoursWorked", "label", "prompts", "sessions"]);
         const page = readFileSync(join(out, "story.html"), "utf8");
         const { data } = JSON.parse(page.match(/<script id="wywo-insights" type="application\/json">([\s\S]*?)<\/script>/)[1]);
         assert.deepEqual(data.tagline, { text: "Paper Moon set the pace.", personal: true });
         assert.equal(data.scenes.out, null);
-        assert.deepEqual(data.scenes.built, { text: "project 3 took the lead.", personal: false, factKeys: ["projects.2.label"] });
+        assert.deepEqual(data.scenes.built, { text: "project 3 took the lead.", personal: false });
         assert.deepEqual(data.projectSummaries, [{ label: "Paper Moon", summary: "It set the pace." }]);
       }
       else if (!name.startsWith("active-")) assert.ok(!existsSync(settings));

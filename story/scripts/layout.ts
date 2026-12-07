@@ -1,9 +1,10 @@
 import type { Browser, Page } from "playwright";
 import { resolve } from "node:path";
 import { sampleRecap } from "../../fixtures/gen";
-import { HINT_UNTIL_MS } from "../src/column";
+import { GEO, HINT_UNTIL_MS } from "../src/column";
 import { DIST, launch } from "./browser";
 import { layoutFixtures } from "./layout-fixtures";
+import { longestNotes } from "./insights-fixture";
 
 /**
  * The layout's invariants, on every frame the story can show (make check-story): `bun scripts/layout.ts [--dist=page]
@@ -11,10 +12,13 @@ import { layoutFixtures } from "./layout-fixtures";
  *
  * 1. Every fixture at 16:9 and 9:16, at six moments in each beat (a tenth, three tenths, half and seven tenths in, its
  *    settled frame and its last) and every quarter second of the page's startup hint: every drawn word stays inside the
- *    frame and clear of every other, the figure's own labels, keys and legend included.
+ *    frame and clear of every other, the figure's own labels, keys and legend included; and each scene's note stands
+ *    centred on its column, within 3 px, and on portrait at least 48 px in from the frame's sides.
  * 2. Across a matrix of viewports (phones in portrait and landscape with safe-area insets of 0, 34 and 47 px on every
  *    side, 1024 × 600 and a desktop), the page's own Paused control and startup hint as the browser places them, in the
  *    frame's units: no word of any frame sits under the Paused control, and none drawn before HINT_UNTIL_MS sits under the hint.
+ * Each fixture is tried twice: with the rules' own scene notes, and with the longest note an agent may write on every
+ * scene (NOTE_MAX characters), as the smarter mode's notes are drawn.
  * Prints the coverage, where the control and hint reach on each stage (src/column.ts lays the foot out against them),
  * and the first 200 violations (`--all` for every one), and fails on any.
  */
@@ -23,15 +27,21 @@ const dist = resolve(args.find((a) => a.startsWith("--dist="))?.slice(7) ?? DIST
 const only = args.find((a) => a.startsWith("--only="))?.slice(7);
 /** How far in from the frame's sides every word stays, in its units. */
 const MARGIN = 8;
+/** The centre of the column a scene's note stands on, and how far in from the portrait frame's sides it keeps. */
+const COLUMN = { wide: GEO.wide.cx, portrait: GEO.portrait.cx };
+const NOTE_EDGE = 48;
 
-type Box = { s: string; a: number; x0: number; y0: number; x1: number; y1: number };
+type Box = { s: string; a: number; x0: number; y0: number; x1: number; y1: number; note?: boolean };
 type Moment = { ms: number; beat: string; boxes: Box[] };
 
-const cases = layoutFixtures().filter((c) => !only || c.name === only);
+const longest = (recap: unknown) => ({ __insights: { state: "ready", data: longestNotes(recap, "layout") }, __recapIdentity: { hash: "layout" } });
+const cases = layoutFixtures()
+  .filter((c) => !only || c.name === only)
+  .flatMap((c) => [{ ...c, globals: {} }, { ...c, name: `${c.name}+longest-notes`, globals: longest(c.recap) }]);
 
-async function open(browser: Browser, query: string, recap: unknown, viewport: { width: number; height: number }) {
+async function open(browser: Browser, query: string, recap: unknown, viewport: { width: number; height: number }, globals: Record<string, unknown> = {}) {
   const page = await browser.newPage({ viewport, deviceScaleFactor: 1 });
-  await page.addInitScript((r) => ((window as any).__recap = r), recap);
+  await page.addInitScript(([r, g]) => Object.assign(window as any, { __recap: r }, g), [recap, globals] as const);
   await page.goto(`file://${dist}?${query}`);
   await page.waitForFunction(() => typeof (window as any).story?.auditTextAt === "function", null, { timeout: 30000 });
   return page;
@@ -43,12 +53,16 @@ async function moments(page: Page): Promise<{ frame: [number, number]; moments: 
     ({ hintUntil }) => {
       const s = (window as any).story;
       const out: Moment[] = [];
+      // The scene notes the story may draw, the rules' and the film's, to tell their lines from the rest.
+      const texts = (n: any) => (n ? [n.text, n.safe].filter((t) => typeof t === "string") : []);
+      const notes = new Set([...Object.values(s.synthesis.notes).flatMap(texts), ...Object.values(s.film()?.scenes ?? {}).flatMap(texts)]);
       const take = (ms: number, beat: string) => {
         s.audit.on = true;
         s.audit.draws.length = 0;
         s.audit.wraps.length = 0;
         s.auditTextAt(ms);
-        out.push({ ms, beat, boxes: s.audit.draws.filter((d: any) => d.a > 0.05).map((d: any) => ({ s: d.s, a: d.a, x0: d.x0, y0: d.y0, x1: d.x1, y1: d.y1 })) });
+        const parts = new Set(s.audit.wraps.filter((w: any) => notes.has(w.whole)).flatMap((w: any) => w.lines));
+        out.push({ ms, beat, boxes: s.audit.draws.filter((d: any) => d.a > 0.05).map((d: any) => ({ s: d.s, a: d.a, x0: d.x0, y0: d.y0, x1: d.x1, y1: d.y1, note: notes.has(d.s) || parts.has(d.s) })) });
         s.audit.on = false;
       };
       for (const b of s.beats) {
@@ -123,7 +137,7 @@ try {
     Array.from({ length: 4 }, async () => {
       while (next < jobs.length) {
         const job = jobs[next++];
-        const page = await open(browser, `paused=1&nosound=1&frame=${job.shape}`, job.recap, job.shape === "wide" ? { width: 960, height: 540 } : { width: 540, height: 960 });
+        const page = await open(browser, `paused=1&nosound=1&frame=${job.shape}`, job.recap, job.shape === "wide" ? { width: 960, height: 540 } : { width: 540, height: 960 }, job.globals);
         try {
           const { frame, moments: ms } = await moments(page);
           const [FW, FH] = frame;
@@ -133,6 +147,11 @@ try {
             checkedBoxes += m.boxes.length;
             const where = `${job.name} ${job.shape} ${m.beat}@${m.ms}`;
             for (const b of m.boxes) if (b.a > 0.25 && (b.x0 < MARGIN || b.x1 > FW - MARGIN || b.y0 < 0 || b.y1 > FH)) violations.push(`${where}: off the frame ${JSON.stringify(b.s)}`);
+            // A scene's note stands centred on its column, and on portrait at least NOTE_EDGE in from each side.
+            for (const b of m.boxes.filter((b) => b.note && b.a > 0.25)) {
+              if (Math.abs((b.x0 + b.x1) / 2 - COLUMN[job.shape]) > 3) violations.push(`${where}: note off its column's centre ${JSON.stringify(b.s)}`);
+              if (job.shape === "portrait" && (b.x0 < NOTE_EDGE || b.x1 > FW - NOTE_EDGE)) violations.push(`${where}: note within ${NOTE_EDGE} px of the frame's side ${JSON.stringify(b.s)}`);
+            }
             const seen = m.boxes.filter((b) => b.a > 0.25);
             for (let i = 0; i < seen.length; i++)
               for (let j = i + 1; j < seen.length; j++) if (meets(seen[i], seen[j], 4, 6)) violations.push(`${where}: ${JSON.stringify(seen[i].s)} over ${JSON.stringify(seen[j].s)}`);
@@ -165,7 +184,7 @@ try {
   const shown = args.includes("--all") ? unique.length : 200;
   for (const v of unique.slice(0, shown)) console.log(`VIOLATION ${v}`);
   if (unique.length > shown) console.log(`… and ${unique.length - shown} more`);
-  console.log(`layout: ${cases.length} fixtures × 2 shapes, ${checkedMoments} moments, ${checkedBoxes} word boxes; ${VIEWPORTS.length} viewports, ${zoneChecks} box checks against the Paused control and hint; ${unique.length} violations`);
+  console.log(`layout: ${cases.length / 2} fixtures, with the rules' notes and the longest, × 2 shapes, ${checkedMoments} moments, ${checkedBoxes} word boxes; ${VIEWPORTS.length} viewports, ${zoneChecks} box checks against the Paused control and hint; ${unique.length} violations`);
   process.exitCode = unique.length ? 1 : 0;
 } finally {
   await browser.close();

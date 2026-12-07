@@ -8,17 +8,31 @@ pub enum SourceId {
     ClaudeCode,
     Codex,
     Pi,
+    OhMyPi,
+    OpenCode,
+    Antigravity,
+    Cursor,
+    GeminiCli,
 }
 
 impl SourceId {
-    pub const ALL: [Self; 3] = [Self::ClaudeCode, Self::Codex, Self::Pi];
+    pub const ALL: [Self; 8] = [Self::ClaudeCode, Self::Codex, Self::Pi, Self::OhMyPi, Self::OpenCode, Self::Antigravity, Self::Cursor, Self::GeminiCli];
 
     pub fn id(self) -> &'static str {
         match self {
             SourceId::ClaudeCode => "claude-code",
             SourceId::Codex => "codex",
             SourceId::Pi => "pi",
+            SourceId::OhMyPi => "oh-my-pi",
+            SourceId::OpenCode => "opencode",
+            SourceId::Antigravity => "antigravity",
+            SourceId::Cursor => "cursor",
+            SourceId::GeminiCli => "gemini-cli",
         }
+    }
+
+    pub fn is_pi_family(self) -> bool {
+        matches!(self, Self::Pi | Self::OhMyPi)
     }
 }
 
@@ -127,6 +141,10 @@ pub enum Event<'a> {
         ts: Ms,
         command: &'a str,
     },
+    /// A tool call that directly opened a pull request (e.g. T3 Code's `pull_request_create`).
+    PullRequest {
+        ts: Ms,
+    },
     FileEdit {
         ts: Ms,
         path: &'a str,
@@ -150,6 +168,17 @@ pub enum Event<'a> {
         ts: Ms,
         text: &'a str,
     },
+    /// Explicit start and end of an agent turn, so post-turn idle waits never bridge into a later wake-up.
+    TurnStart {
+        ts: Ms,
+    },
+    TurnEnd {
+        ts: Ms,
+    },
+    /// A local command that reached no model.
+    Local,
+    /// An unmistakable CodexBar PTY probe marker (`tus`, `atus`, `tatus`, `status/status`, `/status`).
+    CodexProbe,
     /// Any other timestamped record: the agent or the person was there.
     Activity {
         ts: Ms,

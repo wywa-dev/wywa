@@ -14,7 +14,7 @@ const HELP = `drive-story.mjs --run ID [--engine chromium|webkit] [--only readin
 Makes story.html with the run's build (cli/bin/wywo.js --no-open --numbers), opens it from file:// in one headless
 Playwright browser and drives it. reading runs a copy of the package whose engine starts 3 s late, as
 on a large history, so the reading screen shows; the engine itself is the real one. agree reads every
-line the scenes draw and fails when two contradict (story/scripts/contradictions.mjs, from this
+line the scenes draw and fails when two contradict (share-link/shared/claims.mjs, from this
 checkout). look fails a frame that marks the type layer with anything but text, and a scene whose light
 does not rise to its bloom exactly once. year checks "How your year changed" is in the story exactly when the recap has three months that
 qualify, by the same checker's reading of the SPEC, on the engine's recap and on a made-up climbing year
@@ -451,7 +451,7 @@ async function lines(page) {
 }
 
 async function agree(o, c, { page, run, cap, recap }) {
-  const { contradictions, saidIn } = await import(pathToFileURL(join(run.cfg.repo, "story", "scripts", "contradictions.mjs")).href);
+  const { contradictions, saidIn } = await import(pathToFileURL(join(run.cfg.repo, "share-link", "shared", "claims.mjs")).href);
   const said = [...new Set((await lines(page)).flatMap((f) => saidIn(f.draws, f.wraps)))];
   writeFileSync(join(cap, "lines.txt"), said.join("\n") + "\n");
   const found = contradictions(said, recap);
@@ -496,7 +496,7 @@ async function look(o, c, { page, run, cap }) {
  * drawn path, and every line that page draws goes through the claim checker too.
  */
 async function year(o, c, { page, run, recap, out, cap, newPage, capture }) {
-  const { contradictions, saidIn, yearFacts } = await import(pathToFileURL(join(run.cfg.repo, "story", "scripts", "contradictions.mjs")).href);
+  const { contradictions, saidIn, yearFacts } = await import(pathToFileURL(join(run.cfg.repo, "share-link", "shared", "claims.mjs")).href);
   const shownAsRuled = async (p, r, label) => {
     const facts = yearFacts(r);
     const beat = await p.evaluate(() => window.story.beats.find((b) => b.id === "year") ?? null);

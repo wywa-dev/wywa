@@ -55,7 +55,9 @@ impl ClaudeLink {
 
     fn transcript(self, name: &str) -> bool {
         match self {
-            Self::Project => name.strip_suffix(".jsonl").is_some_and(claude_session_id),
+            Self::Project => name
+                .strip_suffix(".jsonl")
+                .is_some_and(|stem| claude_session_id(stem) || stem.starts_with("agent-")),
             Self::Subagents => name.ends_with(".jsonl"),
             _ => false,
         }
@@ -75,12 +77,13 @@ fn claude_session_id(name: &str) -> bool {
 
 fn session_dir_link(source: SourceId, logical: &Path, depth: usize, name: &OsStr) -> bool {
     match source {
-        SourceId::Pi => pi::session_child(logical, depth, name),
+        SourceId::Pi | SourceId::OhMyPi => pi::session_child(logical, depth, name),
         SourceId::ClaudeCode => depth == 0 && name.to_str().is_some_and(claude_project_name),
         SourceId::Codex => [4, 2, 2].get(depth).is_some_and(|len| {
             let name = name.as_encoded_bytes();
             name.len() == *len && name.iter().all(u8::is_ascii_digit)
         }),
+        _ => false,
     }
 }
 
@@ -102,8 +105,13 @@ fn list_sessions(dir: &Directory, source: SourceId, depth: usize, not_before: Ms
                 (SourceId::ClaudeCode, Some(layout)) => layout.transcript(&file_name),
                 (SourceId::ClaudeCode, None) => file_name.ends_with(".jsonl"),
                 // Disposable workers live in `sa-*` folders; a file beside them is not one, nor the person's.
-                (SourceId::Pi, _) => pi::session_filename(&file_name) && !pi::extension_subagents(&dir.logical, &["sessions"]),
+                (SourceId::Pi | SourceId::OhMyPi, _) => {
+                    let nested = pi::is_omp_store(&dir.logical) || pi::nested_subagent_parent_dir(&dir.logical).is_some();
+                    (pi::session_filename(&file_name) || (nested && file_name.ends_with(".jsonl")))
+                        && !pi::extension_subagents(&dir.logical, &["sessions"])
+                }
                 (SourceId::Codex, _) => file_name.starts_with("rollout-") && (file_name.ends_with(".jsonl") || file_name.ends_with(".jsonl.zst")),
+                _ => false,
             };
             if !wanted {
                 continue;
@@ -115,7 +123,7 @@ fn list_sessions(dir: &Directory, source: SourceId, depth: usize, not_before: Ms
             }
         } else if name != "tool-results" {
             let on_session_path = session_dir_link(source, &dir.logical, depth, &name);
-            if source == SourceId::Pi && !on_session_path { continue; }
+            if source.is_pi_family() && !on_session_path { continue; }
             let claude_link = match dir.claude_link {
                 None => None,
                 Some(layout) => {
@@ -164,12 +172,12 @@ fn walk(root: &Path, source: SourceId, not_before: Ms) -> Vec<Job> {
 /// the one that says best what it is (for Pi, `pi::alias_rank`), then the first path.
 pub fn discover(homes: &[crate::homes::Home], not_before: Ms) -> Vec<Job> {
     let roots: Vec<(&PathBuf, SourceId)> = homes.iter().flat_map(|h| h.transcripts.iter().map(move |t| (t, h.source))).collect();
-    let stores: HashSet<&Path> = homes.iter().filter(|h| h.source == SourceId::Pi).flat_map(|h| h.stores.iter().map(PathBuf::as_path)).collect();
+    let stores: HashSet<&Path> = homes.iter().filter(|h| h.source.is_pi_family()).flat_map(|h| h.stores.iter().map(PathBuf::as_path)).collect();
     let ordinary = |path: &Path| {
         path.parent().is_some_and(|dir| stores.contains(dir) || pi::project_folder(dir) && dir.parent().is_some_and(|store| stores.contains(store)))
     };
     let rank = |j: &Job| match j.source {
-        SourceId::Pi => pi::alias_rank(&j.path, ordinary(&j.path)),
+        SourceId::Pi | SourceId::OhMyPi => pi::alias_rank(&j.path, ordinary(&j.path)),
         _ => 0,
     };
     let mut jobs: Vec<(u8, Job)> = roots.par_iter().flat_map_iter(|(d, s)| walk(d, *s, not_before))
@@ -280,7 +288,7 @@ fn scan_file(job: &Job, order: usize, pi_files: &pi::Files, from: Ms, to: Ms, fu
     }
     let mut claude = claude::State::default();
     claude.replies = sample.is_some();
-    let mut pi = if job.source == SourceId::Pi { pi::start(&job.path, &mut acc) } else { pi::State::default() };
+    let mut pi = if job.source.is_pi_family() { pi::start(&job.path, &mut acc) } else { pi::State::default() };
     let mut codex = codex::State::default();
     codex.replies = sample.is_some();
     let mut future = 0;
@@ -288,17 +296,28 @@ fn scan_file(job: &Job, order: usize, pi_files: &pi::Files, from: Ms, to: Ms, fu
     let mut lines = 0;
 
     if job.source == SourceId::ClaudeCode {
-        claude::start(job.parent.is_some(), job.parent.as_deref(), &mut acc);
-        acc.emit(Event::Session { id: Some(&session_id(&job.path)), parent: None, cwd: None, origin: None });
+        let sid = session_id(&job.path);
+        let is_sub = job.parent.is_some() || sid.starts_with("agent-");
+        claude::start(is_sub, job.parent.as_deref(), &sid, &mut claude, &mut acc);
+        acc.emit(Event::Session { id: Some(&sid), parent: None, cwd: None, origin: None });
     }
 
     let parent_in_scan = |parent: &Path| {
-        let path = job.canonical_path.with_file_name(parent);
-        pi_files.resolve(&path).is_some_and(|id| id != pi::file_key(&job.canonical_path))
+        let resolved = if parent.is_absolute()
+            || parent
+                .to_str()
+                .is_some_and(|s| s.contains('/') || s.contains('\\') || s.ends_with(".jsonl"))
+        {
+            let path = job.canonical_path.with_file_name(parent);
+            pi_files.resolve(&path).or_else(|| pi_files.resolve(parent))
+        } else {
+            pi_files.resolve(parent)
+        };
+        resolved.is_some_and(|id| id != pi::file_key(&job.canonical_path))
     };
     let mut parse = |line: &[u8]| {
         lines += 1;
-        if job.source == SourceId::Pi {
+        if job.source.is_pi_family() {
             let read = pi::line(line, future_cutoff, &mut pi, &mut acc, parent_in_scan);
             bad += u64::from(!read);
             return;
@@ -320,8 +339,8 @@ fn scan_file(job: &Job, order: usize, pi_files: &pi::Files, from: Ms, to: Ms, fu
         }
         let read = match job.source {
             SourceId::ClaudeCode => claude::line(line, &mut claude, &mut acc),
-            SourceId::Pi => unreachable!(),
             SourceId::Codex => codex::line(line, &mut codex, &mut acc),
+            _ => unreachable!(),
         };
         bad += u64::from(!read);
     };
@@ -378,7 +397,7 @@ fn same_bytes(a: &Path, b: &Path, size: u64) -> bool {
 fn pi_parent_files(jobs: &[Job]) -> pi::Files {
     let mut files = pi::Files::default();
     let mut first_by_name = HashMap::new();
-    for job in jobs.iter().filter(|j| j.source == SourceId::Pi) {
+    for job in jobs.iter().filter(|j| j.source.is_pi_family()) {
         let path = job.canonical_path.as_path();
         let first = *first_by_name.entry((path.file_name(), job.size)).or_insert(path);
         let parent = if first != path && same_bytes(first, path, job.size) { first } else { path };
@@ -399,14 +418,18 @@ pub struct Scans {
     pub sample: Option<Sample>,
 }
 
-pub fn scan_all(jobs: &[Job], from: Ms, to: Ms, future_cutoff: Ms, sample: &[SourceId], app: Option<&AppRecord>) -> Scans {
+fn is_pi_archive(path: &Path) -> bool {
+    path.components().any(|c| c.as_os_str().to_str().is_some_and(|s| s.starts_with("sessions-archive-")))
+}
+
+pub fn scan_all(jobs: &[Job], from: Ms, to: Ms, future_cutoff: Ms, sample: &[SourceId], pi_family: bool, app: Option<&AppRecord>) -> Scans {
     let pool = (!sample.is_empty()).then(Mutex::<Sample>::default);
     let pi_files = pi_parent_files(jobs);
     // Jobs come largest first. One file per task, so the largest files never share one thread's block.
-    let results: Vec<_> = jobs.par_iter().enumerate().with_max_len(1).map(|(order, job)| scan_file(job, order, &pi_files, from, to, future_cutoff, pool.as_ref().filter(|_| sample.contains(&job.source)), app)).collect();
+    let results: Vec<_> = jobs.par_iter().enumerate().with_max_len(1).map(|(order, job)| scan_file(job, order, &pi_files, from, to, future_cutoff, pool.as_ref().filter(|_| sample.contains(&job.source) || (pi_family && job.source == SourceId::Pi)), app)).collect();
     let mut out = Scans { sample: pool.map(|p| p.into_inner().unwrap()), ..Scans::default() };
     let mut seen: HashMap<_, Vec<&Path>> = HashMap::new();
-    let mut pi_ids = HashMap::new();
+    let mut pi_ids: HashMap<(SourceId, String), (String, usize, bool)> = HashMap::new();
     for (job, result) in jobs.iter().zip(results) {
         let Ok(ScannedFile { session, excluded, future }) = result else {
             out.unreadable += 1;
@@ -416,7 +439,7 @@ pub fn scan_all(jobs: &[Job], from: Ms, to: Ms, future_cutoff: Ms, sample: &[Sou
         out.bytes += job.size;
         out.future += future;
         if let Some(mut id) = excluded {
-            if job.source == SourceId::Pi {
+            if job.source.is_pi_family() {
                 id = pi_files.resolve(&job.canonical_path)
                     .map_or_else(|| pi::file_key(&job.canonical_path), str::to_owned);
                 out.pi_files.insert(&job.canonical_path, &id);
@@ -426,20 +449,42 @@ pub fn scan_all(jobs: &[Job], from: Ms, to: Ms, future_cutoff: Ms, sample: &[Sou
         if let Some(mut session) = session {
             let copies = seen.entry((job.source, session.id.clone(), job.size)).or_default();
             let copy = copies.iter().find(|path| same_bytes(path, &job.canonical_path, job.size));
-            if job.source == SourceId::Pi {
+            let duplicate = copy.is_some();
+            if job.source.is_pi_family() {
+                let archived = is_pi_archive(&job.path);
+                let sid = session.id.clone();
+                if !sid.is_empty() {
+                    if let Some((prev_key, prev_idx, prev_arch)) = pi_ids.get(&(job.source, sid.clone())).cloned() {
+                        if archived || prev_arch {
+                            if !archived && prev_arch {
+                                let primary = pi::file_key(&job.canonical_path);
+                                out.pi_files.insert(&job.canonical_path, &primary);
+                                session.id = primary.clone();
+                                out.sessions[prev_idx] = session;
+                                pi_ids.insert((job.source, sid), (primary, prev_idx, false));
+                                copies.push(&job.canonical_path);
+                            } else {
+                                out.pi_files.insert(&job.canonical_path, &prev_key);
+                            }
+                            continue;
+                        }
+                    }
+                }
                 let primary = pi::file_key(copy.copied().unwrap_or(&job.canonical_path));
-                pi_ids.entry(session.id).or_insert_with(|| primary.clone());
+                if !sid.is_empty() && !duplicate {
+                    pi_ids.entry((job.source, sid)).or_insert((primary.clone(), out.sessions.len(), archived));
+                }
                 out.pi_files.insert(&job.canonical_path, &primary);
                 session.id = primary;
             }
-            if copy.is_none() {
+            if !duplicate {
                 copies.push(&job.canonical_path);
                 out.sessions.push(session);
             }
         }
     }
-    for s in out.sessions.iter_mut().filter(|s| s.source == SourceId::Pi) {
-        s.parent = s.parent.take().and_then(|id| pi_ids.get(&id).cloned());
+    for s in out.sessions.iter_mut().filter(|s| s.source.is_pi_family()) {
+        s.parent = s.parent.take().and_then(|id| pi_ids.get(&(s.source, id)).map(|(k, _, _)| k.clone()));
     }
     out
 }
@@ -477,5 +522,155 @@ mod tests {
         let n = for_each_line(r, &mut buf, |l| got.push(l.len())).unwrap();
         assert_eq!(n, data.len() as u64);
         assert_eq!(got, vec![1, 2, 100, 4]);
+    }
+
+    #[test]
+    fn pi_archive_folders_are_read_and_deduplicated_by_session_id() {
+        let root = std::env::temp_dir().join(format!("wrapped-pi-archive-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let active = root.join(".pi/agent/sessions/--Users-x-app--");
+        let archive = root.join(".pi/agent/sessions-archive-20260906/--Users-x-app--");
+        fs::create_dir_all(&active).unwrap();
+        fs::create_dir_all(&archive).unwrap();
+        let dup_base = concat!(
+            "{\"type\":\"session\",\"version\":3,\"id\":\"dup-id\",\"timestamp\":\"2026-06-01T10:00:00Z\",\"cwd\":\"/Users/x/app\"}\n",
+            "{\"type\":\"message\",\"id\":\"m1\",\"timestamp\":\"2026-06-01T10:00:01Z\",\"message\":{\"role\":\"user\",\"content\":\"first\"}}\n",
+        );
+        let dup_more = format!(
+            "{dup_base}{{\"type\":\"message\",\"id\":\"m2\",\"timestamp\":\"2026-06-01T10:01:00Z\",\"message\":{{\"role\":\"user\",\"content\":\"second\"}}}}\n"
+        );
+        let arch_only = concat!(
+            "{\"type\":\"session\",\"version\":3,\"id\":\"arch-only\",\"timestamp\":\"2026-05-01T10:00:00Z\",\"cwd\":\"/Users/x/app\"}\n",
+            "{\"type\":\"message\",\"id\":\"m3\",\"timestamp\":\"2026-05-01T10:00:01Z\",\"message\":{\"role\":\"user\",\"content\":\"archived\"}}\n",
+        );
+        fs::write(active.join("2026-06-01T10-00-00-000Z_dup-id.jsonl"), &dup_more).unwrap();
+        fs::write(archive.join("2026-06-01T10-00-00-000Z_dup-id.jsonl"), dup_base).unwrap();
+        fs::write(archive.join("2026-05-01T10-00-00-000Z_arch-only.jsonl"), arch_only).unwrap();
+
+        let found = crate::homes::find(&crate::homes::Search {
+            home: &root,
+            claude_config_dir: None,
+            codex_home: None,
+            claude_dirs: &[],
+            codex_dirs: &[],
+            pi_dirs: &[],
+            pi_agent_dir: None,
+            pi_session_dir: None,
+            pi_session_env: None,
+            t3_db: None,
+            t3_home: None,
+            xdg_data_home: None,
+            appdata: None,
+            only_dirs: false,
+        });
+        let jobs = discover(&found.homes, 0);
+        let scanned = scan_all(&jobs, 0, i64::MAX, i64::MAX, &[], false, None);
+        let _ = fs::remove_dir_all(&root);
+        assert_eq!(scanned.sessions.len(), 2, "archive-only session must be kept and duplicate session ID must count once");
+        let msgs: usize = scanned.sessions.iter().map(|s| s.msgs.len()).sum();
+        assert_eq!(msgs, 3, "larger active copy of duplicate session must be kept (2 prompts + 1 archived prompt)");
+    }
+
+    #[test]
+    fn oh_my_pi_sessions_and_subagents_report_as_their_own_source() {
+        let root = std::env::temp_dir().join(format!("wrapped-omp-source-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let pi_dir = root.join(".pi/agent/sessions/--Users-x-app--");
+        let omp_dir = root.join(".omp/agent/sessions/-Users-x-app");
+        let omp_sub = omp_dir.join("2026-07-10T10-00-00-000Z_omp-main/task-1");
+        fs::create_dir_all(&pi_dir).unwrap();
+        fs::create_dir_all(&omp_sub).unwrap();
+        fs::write(
+            pi_dir.join("2026-07-10T09-00-00-000Z_pi-1.jsonl"),
+            "{\"type\":\"session\",\"version\":3,\"id\":\"pi-1\",\"timestamp\":\"2026-07-10T09:00:00Z\",\"cwd\":\"/Users/x/app\"}\n{\"type\":\"message\",\"id\":\"m1\",\"timestamp\":\"2026-07-10T09:00:01Z\",\"message\":{\"role\":\"user\",\"content\":\"hello pi\"}}\n",
+        ).unwrap();
+        fs::write(
+            omp_dir.join("2026-07-10T10-00-00-000Z_omp-main.jsonl"),
+            "{\"type\":\"title\",\"title\":\"work\"}\n{\"type\":\"session\",\"version\":3,\"id\":\"omp-main\",\"timestamp\":\"2026-07-10T10:00:00Z\",\"cwd\":\"/Users/x/app\"}\n{\"type\":\"message\",\"id\":\"m2\",\"timestamp\":\"2026-07-10T10:00:01Z\",\"message\":{\"role\":\"user\",\"content\":\"hello omp\"}}\n",
+        ).unwrap();
+        fs::write(
+            omp_sub.join("worker.jsonl"),
+            "{\"type\":\"session\",\"version\":3,\"id\":\"omp-sub-1\",\"timestamp\":\"2026-07-10T10:01:00Z\",\"cwd\":\"/Users/x/app\"}\n{\"type\":\"message\",\"id\":\"m3\",\"timestamp\":\"2026-07-10T10:01:01Z\",\"message\":{\"role\":\"user\",\"content\":\"run sub\"}}\n",
+        ).unwrap();
+
+        let found = crate::homes::find(&crate::homes::Search {
+            home: &root,
+            claude_config_dir: None,
+            codex_home: None,
+            claude_dirs: &[],
+            codex_dirs: &[],
+            pi_dirs: &[],
+            pi_agent_dir: None,
+            pi_session_dir: None,
+            pi_session_env: None,
+            t3_db: None,
+            t3_home: None,
+            xdg_data_home: None,
+            appdata: None,
+            only_dirs: false,
+        });
+        let jobs = discover(&found.homes, 0);
+        let scanned = scan_all(&jobs, 0, i64::MAX, i64::MAX, &[], false, None);
+        let _ = fs::remove_dir_all(&root);
+        let pi_n = scanned.sessions.iter().filter(|s| s.source == SourceId::Pi).count();
+        let omp_top = scanned.sessions.iter().filter(|s| s.source == SourceId::OhMyPi && s.origin != crate::event::Origin::Subagent).count();
+        let omp_sub_s = scanned.sessions.iter().find(|s| s.source == SourceId::OhMyPi && s.origin == crate::event::Origin::Subagent);
+        assert_eq!(pi_n, 1);
+        assert_eq!(omp_top, 1);
+        assert!(omp_sub_s.and_then(|s| s.parent.as_deref()).is_some(), "OMP subagent must keep OhMyPi source and parent link");
+    }
+
+    #[test]
+    fn nested_pi_subagent_runs_count_as_subagents_in_active_and_archive_stores() {
+        let root = std::env::temp_dir().join(format!("wrapped-pi-nested-sub-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let active_proj = root.join(".pi/agent/sessions/--Users-x-app--");
+        let active_run = active_proj.join("2026-07-10T09-00-00-000Z_parent-active/fc300de7/run-0");
+        let arch_proj = root.join(".pi/agent/sessions-archive-20260906/--Users-x-app--");
+        let arch_run = arch_proj.join("2026-06-10T09-00-00-000Z_parent-arch/1bf28232/run-1");
+        fs::create_dir_all(&active_run).unwrap();
+        fs::create_dir_all(&arch_run).unwrap();
+        fs::write(
+            active_proj.join("2026-07-10T09-00-00-000Z_parent-active.jsonl"),
+            "{\"type\":\"session\",\"version\":3,\"id\":\"parent-active\",\"timestamp\":\"2026-07-10T09:00:00Z\",\"cwd\":\"/Users/x/app\"}\n{\"type\":\"message\",\"id\":\"m1\",\"timestamp\":\"2026-07-10T09:00:01Z\",\"message\":{\"role\":\"user\",\"content\":\"run subagent\"}}\n",
+        ).unwrap();
+        fs::write(
+            active_run.join("session.jsonl"),
+            "{\"type\":\"session\",\"version\":3,\"id\":\"sub-active\",\"timestamp\":\"2026-07-10T09:01:00Z\",\"cwd\":\"/Users/x/app\"}\n{\"type\":\"message\",\"id\":\"m2\",\"timestamp\":\"2026-07-10T09:01:01Z\",\"message\":{\"role\":\"user\",\"content\":\"check tests\"}}\n",
+        ).unwrap();
+        fs::write(
+            arch_proj.join("2026-06-10T09-00-00-000Z_parent-arch.jsonl"),
+            "{\"type\":\"session\",\"version\":3,\"id\":\"parent-arch\",\"timestamp\":\"2026-06-10T09:00:00Z\",\"cwd\":\"/Users/x/app\"}\n{\"type\":\"message\",\"id\":\"m3\",\"timestamp\":\"2026-06-10T09:00:01Z\",\"message\":{\"role\":\"user\",\"content\":\"archive parent\"}}\n",
+        ).unwrap();
+        fs::write(
+            arch_run.join("session.jsonl"),
+            "{\"type\":\"session\",\"version\":3,\"id\":\"sub-arch\",\"timestamp\":\"2026-06-10T09:01:00Z\",\"cwd\":\"/Users/x/app\"}\n{\"type\":\"message\",\"id\":\"m4\",\"timestamp\":\"2026-06-10T09:01:01Z\",\"message\":{\"role\":\"user\",\"content\":\"archive worker\"}}\n",
+        ).unwrap();
+
+        let found = crate::homes::find(&crate::homes::Search {
+            home: &root,
+            claude_config_dir: None,
+            codex_home: None,
+            claude_dirs: &[],
+            codex_dirs: &[],
+            pi_dirs: &[],
+            pi_agent_dir: None,
+            pi_session_dir: None,
+            pi_session_env: None,
+            t3_db: None,
+            t3_home: None,
+            xdg_data_home: None,
+            appdata: None,
+            only_dirs: false,
+        });
+        let jobs = discover(&found.homes, 0);
+        let scanned = scan_all(&jobs, 0, i64::MAX, i64::MAX, &[], false, None);
+        let _ = fs::remove_dir_all(&root);
+        let top: Vec<_> = scanned.sessions.iter().filter(|s| s.source == SourceId::Pi && s.origin != crate::event::Origin::Subagent).collect();
+        let subs: Vec<_> = scanned.sessions.iter().filter(|s| s.source == SourceId::Pi && s.origin == crate::event::Origin::Subagent).collect();
+        assert_eq!(top.len(), 2, "only the two parent files are top-level Pi sessions");
+        assert_eq!(subs.len(), 2, "both active and archive run-N/session.jsonl files must count as Pi subagents");
+        let top_ids: HashSet<&str> = top.iter().map(|s| s.id.as_str()).collect();
+        assert!(subs.iter().all(|s| s.parent.as_deref().is_some_and(|p| top_ids.contains(p))), "every nested Pi subagent must link to its parent session");
     }
 }

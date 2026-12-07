@@ -1,15 +1,20 @@
 import { expect, test } from "bun:test";
 import { NOTE_SCENES as COMMAND_SCENES } from "../../cli/lib/agent/notes.js";
-import { NOTE_SCENES, notesFor, slotOf } from "../src/insights";
+import { detailOf, drawnNote, NOTE_SCENES, notesFor, slotOf } from "../src/insights";
+import { syntheticInsights } from "../scripts/insights-fixture";
+import { sampleRecap } from "../../fixtures/gen";
+import { synthesize } from "../../share-link/shared/synthesis.mjs";
 
 const data = (over: Record<string, unknown> = {}) => ({
-  schema: 1,
+  schema: 2,
   tier: 1,
   recap: { generatedAt: "2026-11-26T00:00:00", hash: "h" },
+  threadId: "fleet",
   tagline: { text: "A steady year.", personal: false },
-  scenes: { sky: null, clock: null, out: null, fleet: null, trust: null, built: null },
+  scenes: { sky: null, clock: null, out: null, fleet: null, trust: null, built: null, constellation: null },
+  portrait: null,
+  patterns: [],
   projectSummaries: [{ label: "atlas", summary: "Mostly tests." }],
-  insights: [],
   voices: { method: "agent-sample", agents: ["claude"], sampleSize: 300, uncertain: 4, lowPct: 9, highPct: 18 },
   ...over,
 });
@@ -58,4 +63,30 @@ test("a sampled corrections range is exposed only when it is well formed and in 
 
 test("the story reads a note for exactly the scenes the command asks the agent about, in the same order", () => {
   expect([...NOTE_SCENES]).toEqual(COMMAND_SCENES);
+});
+
+test("the Detail View tells the rules' year from the first frame, and an agent's words take a place only on the same thread", () => {
+  const base = synthesize(sampleRecap());
+  const plain = detailOf(base, null, false);
+  expect([plain.portrait, plain.portraitBy]).toEqual([base.portrait.join(" "), "rules"]);
+  expect(plain.scenes.length).toBeGreaterThan(3);
+  const pattern = { kind: "delegates", title: "Long hand-offs", body: "You leave a run and come back to it.", personal: false, route: "codex" };
+  const theirs = notesFor({ state: "ready", data: data({ threadId: base.threadId, portrait: { text: "You ran a fleet most days.", personal: false }, patterns: [pattern], scenes: { ...data().scenes, sky: { text: "Their own sky line.", personal: false } } }) }, "h")!;
+  const told = detailOf(base, theirs, false);
+  expect([told.portrait, told.portraitBy, told.cards[0].by, told.scenes[0].text]).toEqual(["You ran a fleet most days.", "agent", "codex", "Their own sky line."]);
+  const other = detailOf(base, { ...theirs, threadId: "night" }, false);
+  expect(other.scenes[0].text).not.toBe("Their own sky line.");
+  expect(detailOf(base, theirs, true).projects).toEqual([]);
+});
+
+test("a frame draws an agent's note only on the rules' thread and within the 64 characters it keeps room for, else the rules' own", () => {
+  const recap = sampleRecap();
+  const base = synthesize(recap);
+  const film = { ...syntheticInsights(recap, "drawn"), threadId: base.threadId };
+  const rules = base.notes.clock!.text;
+  const at = (text: string, threadId = base.threadId) => drawnNote(base, { ...film, threadId, scenes: { ...film.scenes, clock: { text, personal: false } } }, "clock", false);
+  expect(at("Their own line about the clock.")).toBe("Their own line about the clock.");
+  expect(at("x".repeat(64))).toBe("x".repeat(64));
+  expect(at("x".repeat(65))).toBe(rules);
+  expect(at("Their own line about the clock.", "not-this-year")).toBe(rules);
 });

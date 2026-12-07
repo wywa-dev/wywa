@@ -4,11 +4,15 @@ import { readSettings, saveSetting, settingsFile } from "../settings.js";
 import { interactive, say } from "../term.js";
 import { identifyRecap, insightsCache } from "./cache.js";
 import { askAgent, pickAgent } from "./consent.js";
-import { buildFactsPack } from "./facts-pack.js";
-import { emptyInsights, groundInsights } from "./grounding.js";
-import { CALLER_NOTES_SCHEMA, notesRequest } from "./notes.js";
-import { AGENTS, availableAgents, runAgent } from "./runner.js";
+import { AGENT_SOURCE, buildFactsPack, dossierTexts, projectNames, scopedDossier } from "./facts-pack.js";
+import { emptyInsights, groundInsights, groundPatterns } from "./grounding.js";
+import { CALLER_NOTES_SCHEMA, notesRequest, patternsRequest } from "./notes.js";
+import { AGENTS, availableAgents, runAgent, withheld } from "./runner.js";
 import { authorshipRequests, refineVoices } from "./voices.js";
+
+export const PI_ROUTES = ["direct", "family", "off"];
+/** With no terminal, how long the command waits for the agents before it writes what it has. */
+const UNATTENDED_MS = 90_000;
 
 export function smarterMode(options, home, onChange, interrupt) {
   const caller = options.factsOut || options.insights || process.env.CLAUDECODE || process.env.CODEX_THREAD_ID || process.env.T3CODE_THREAD_ID;
@@ -23,6 +27,7 @@ export function smarterMode(options, home, onChange, interrupt) {
   let pref = !caller && [...AGENTS, "off"].includes(stored?.agent)
     ? { agent: stored.agent, agents: AGENTS.filter((agent) => storedScope.includes(agent)), tier: stored.tier === 1 ? 1 : 0 }
     : null;
+  let piRoute = PI_ROUTES.includes(settings.values?.piRoute) ? settings.values.piRoute : "direct";
   let data;
   let agents = {};
   let cache;
@@ -37,17 +42,26 @@ export function smarterMode(options, home, onChange, interrupt) {
   const checking = new AbortController();
   const enabled = () => pref && AGENTS.includes(pref.agent);
 
+  /** Says, on stderr as a withheld agent is, that the chosen writer is signed out and who writes in its place. */
+  function tellAway(agent, writer) {
+    process.stderr.write(`wywa: ${agent} is unavailable or signed out, so ${writer ? `${writer} writes the notes` : "the story uses the local numbers"}.\n`);
+  }
+
   function warnSettings() {
     if (warned) return;
     warned = true;
     process.stderr.write("wywa: could not read or save the smarter mode choice in settings.json.\n");
   }
 
+  function save(key, value) {
+    try { saveSetting(file, key, value); }
+    catch { warnSettings(); }
+  }
+
   function choose(value) {
     if (!value || abandoned) return;
     pref = value;
-    try { saveSetting(file, "agent", value); }
-    catch { warnSettings(); }
+    save("agent", value);
     if (data) {
       loadCache();
       onChange();
@@ -55,80 +69,124 @@ export function smarterMode(options, home, onChange, interrupt) {
   }
 
   if (!caller && settings.error) warnSettings();
-  if (!caller && options.agent) choose({ agent: options.agent, agents: AGENTS.filter((agent) => agent === options.agent), tier: 0 });
+  if (!caller && options.piRoute) {
+    piRoute = options.piRoute;
+    save("piRoute", piRoute);
+  }
+  // --agent picks who writes the notes. It keeps what the person already allowed that agent to read, and asks for no more.
+  if (!caller && options.agent) choose({ agent: options.agent, agents: AGENTS.filter((agent) => agent === options.agent), tier: stored?.agent === options.agent && stored.tier === 1 ? 1 : 0 });
   const discover = !caller && pref?.agent !== "off" && (interactive || enabled()) ? availableAgents(checking.signal) : Promise.resolve({});
   const initial = discover.then(async (signedIn) => {
     if (abandoned) return;
     agents = signedIn;
     if (!pref && interactive && Object.keys(agents).length) {
-      choose(await askAgent(Object.keys(agents)[0], agents, scanned, interrupt, offer.signal));
+      choose(await askAgent(Object.keys(agents)[0], agents, scanned, interrupt, offer.signal, piRoute));
     }
     if (!enabled()) return;
-    if (!agents[pref.agent] && options.agent) say(`  ${pref.agent} is unavailable or signed out. The story will use the local numbers.`);
-    if (await scanned) start();
+    if (await scanned) await start();
   }).catch(() => {});
 
-  function loadCache() {
+  function loadCache(blocked = []) {
     activeRun?.abort();
     activeRun = null;
     settled = false;
-    cache = enabled() ? insightsCache(home, data.identity, pref) : null;
+    cache = enabled() ? insightsCache(home, data.identity, { ...pref, piRoute, blocked }) : null;
     saved = cache?.read() ?? {};
   }
 
-  function start() {
+  async function start() {
     if (abandoned) return;
-    const pack = buildFactsPack(data.recap, pref.tier, pref.agent);
-    if (!agents[pref.agent] || (!pack.totals.prompts && !pack.totals.sessions)) {
+    // A writer signed out is passed over as a withheld one is: another agent the person allowed writes in its place.
+    if (!pref.agents.concat(pref.agent).some((name) => agents[name]) || !(data.recap.totals?.prompts > 0 || data.recap.totals?.sessions > 0)) {
+      if (!agents[pref.agent]) tellAway(pref.agent, null);
       settled = true;
       onChange();
       return;
     }
-    const controller = new AbortController();
-    activeRun?.abort();
-    activeRun = controller;
-    const signal = controller.signal;
     const { agent, tier } = pref;
     const { recap, identity } = data;
     const scope = Object.fromEntries(pref.agents.filter((name) => agents[name]).map((name) => [name, agents[name]]));
-    const deadline = !interactive ? setTimeout(() => controller.abort(), 19_250) : null;
+    const asking = Object.keys(scope);
+    // History goes only to an agent whose service wywa can verify; the terminal says which was withheld and why.
+    const blocked = (await Promise.all([...new Set([...asking, agent])].map(async (name) => ((await withheld(name)).length ? name : null)))).filter(Boolean);
+    if (abandoned || pref.agent !== agent) return;
+    // The cache keeps apart what each writer wrote: a writer passed over, withheld or signed out, is part of its key.
+    loadCache(agents[agent] ? blocked : [...new Set([...blocked, agent])]);
+    const controller = new AbortController();
+    activeRun = controller;
+    const signal = controller.signal;
+    const open = asking.filter((name) => !blocked.includes(name));
+    // A withheld agent is sent nothing, and a signed-out one can be sent nothing. Another agent the person allowed writes
+    // the notes in its place, or the rules' stay.
+    const writer = blocked.includes(agent) || !agents[agent] ? open[0] : agent;
+    if (!agents[agent]) tellAway(agent, writer);
+    const base = writer ? buildFactsPack(recap, tier, writer) : null;
+    const deadline = !interactive ? setTimeout(() => controller.abort(), UNATTENDED_MS) : null;
     const isCurrent = () => !abandoned && activeRun === controller;
     const update = (patch, merge) => {
       if (!isCurrent()) return;
-      saved = { ...saved, ...patch, insights: merge(saved.insights ?? emptyInsights(tier, identity)) };
+      saved = { ...saved, ...patch, insights: merge(saved.insights ?? emptyInsights(tier, identity, base?.threadId)) };
       cache.write(saved);
       onChange();
     };
-    const notes = saved.notes ? null : runAgent(agent, agents[agent], notesRequest(pack), signal).then((response) => {
-      if (!response || signal.aborted) return;
-      const clean = groundInsights(response, pack, recap, identity);
-      update({ notes: true }, ({ voices, corrections }) => ({ ...clean, voices, ...(corrections && { corrections }) }));
-    }).catch(() => {});
-    const asking = Object.keys(scope);
-    const answered = asking.length > 0 && asking.every((name) => saved.sampledAgents?.includes(name));
-    const judged = answered ? null : data.sampleFor(asking).then(async (sample) => {
+    const done = (list, name) => Array.isArray(list) && list.includes(name);
+    const cached = saved.notes && open.every((name) => done(saved.patterned, name) && done(saved.sampledAgents, name));
+    const evidence = cached || !open.length ? Promise.resolve({ sample: [], dossiers: {} }) : data.evidenceFor(open).catch(() => ({ sample: [], dossiers: {} }));
+    const names = projectNames(recap);
+
+    // Stage 1, once for each verified agent: its own dossier, read by the agent that already received those sessions.
+    // What it finds goes to the Detail View under its name, and to no other agent.
+    const read = Object.fromEntries(open.map((name) => [name, done(saved.patterned, name)
+      ? Promise.resolve((saved.insights?.patterns ?? []).filter((p) => p.route === name))
+      : evidence.then(async ({ dossiers }) => {
+        const dossier = scopedDossier(dossiers?.[name], tier);
+        if (!dossier || signal.aborted) return [];
+        const response = await runAgent(name, scope[name], patternsRequest(dossier), signal);
+        if (!response || signal.aborted) return null;
+        const own = (recap.projects ?? []).filter((p) => (p.sources ?? []).includes(AGENT_SOURCE[name])).map((p) => p.label);
+        const found = groundPatterns(response, dossier, recap, { route: name, tier, withheld: tier === 1 ? names.filter((label) => !own.includes(label)) : names });
+        update({ patterned: [...new Set([...(saved.patterned ?? []), name])] }, (insights) => ({ ...insights, patterns: [...(insights.patterns ?? []).filter((p) => p.route !== name), ...found] }));
+        return found;
+      }).catch(() => null)]));
+
+    // Stage 2, for the agent that writes the notes: the year's facts, the thread, and its own patterns.
+    const notes = saved.notes || !writer ? null : Promise.resolve(read[writer] ?? []).then(async (own) => {
       if (signal.aborted) return;
-      const requests = authorshipRequests(sample, scope);
+      const patterns = (own ?? []).map(({ kind, title, body }) => ({ kind, title, body }));
+      const dossier = (await evidence).dossiers?.[writer] ?? null;
+      const pack = buildFactsPack(recap, tier, writer, dossier);
+      const response = await runAgent(writer, agents[writer], notesRequest(pack, patterns), signal);
+      if (!response || signal.aborted) return;
+      const shown = dossierTexts(dossier);
+      const clean = groundInsights(response, pack, recap, identity, { echo: shown });
+      update({ notes: true }, ({ voices, corrections, patterns: kept }) => ({ ...clean, patterns: kept ?? [], voices, ...(corrections && { corrections }) }));
+    }).catch(() => {});
+    const sampling = Object.fromEntries(open.map((name) => [name, scope[name]]));
+    const answered = open.length > 0 && open.every((name) => saved.sampledAgents?.includes(name));
+    const judged = answered || !open.length ? null : evidence.then(async ({ sample }) => {
+      if (signal.aborted) return;
+      const requests = authorshipRequests(sample, sampling);
       if (!requests.length) return;
-      const { voices, corrections, complete } = await refineVoices(requests, scope, signal);
+      const { voices, corrections, complete } = await refineVoices(requests, sampling, signal);
       if (!voices && !corrections && !complete) return;
-      update(complete ? { sampledAgents: asking } : {}, ({ corrections: kept, ...insights }) => complete
+      update(complete ? { sampledAgents: open } : {}, ({ corrections: kept, ...insights }) => complete
         ? { ...insights, voices, ...(corrections && { corrections }) }
         : { ...insights, voices: voices ?? insights.voices, ...((corrections ?? kept) && { corrections: corrections ?? kept }) });
     }).catch(() => {});
-    work = Promise.all([notes, judged]).then(() => {
+    work = Promise.all([notes, judged, ...Object.values(read)]).then(() => {
       clearTimeout(deadline);
       if (!isCurrent()) return;
       settled = true;
       onChange();
     });
+    await work;
   }
 
   return {
-    sampleAgents: () => enabled() ? pref.agents : [],
-    attach(recap, sample, outDir, sampleFor = async () => sample) {
+    piRoute: () => piRoute,
+    attach(recap, evidence, outDir, evidenceFor = async () => evidence) {
       const identity = identifyRecap(recap);
-      data = { recap, sampleFor, identity };
+      data = { recap, evidenceFor, identity };
       loadCache();
       if (options.insights) {
         let raw;
@@ -169,7 +227,7 @@ export function smarterMode(options, home, onChange, interrupt) {
       offer.abort();
       const name = await pickAgent(agents, enabled() ? pref.agent : null, interrupt, checking.signal);
       if (!name || abandoned) return;
-      const choice = name === "off" ? { agent: "off", agents: [], tier: 0 } : await askAgent(name, agents, scanned, interrupt, checking.signal);
+      const choice = name === "off" ? { agent: "off", agents: [], tier: 0 } : await askAgent(name, agents, scanned, interrupt, checking.signal, piRoute);
       if (!choice) return;
       choose(choice);
       if (enabled()) start();

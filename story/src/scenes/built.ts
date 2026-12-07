@@ -4,7 +4,7 @@ import { COOL_A, COOL_B, LOOK, ROLE, WARM_A, WARM_B, hex, mix, type RGB } from "
 import * as T from "../type";
 import * as Col from "../column";
 import { clamp, clamp01, easeInOutSine, easeOutCubic, lerp, ramp, smooth } from "../util";
-import { held, paceOf, type Pace } from "../pace";
+import { held, paceOf, withNote, type Pace } from "../pace";
 import { QUIET_LIGHT, blendLight, copyPoints, lightAtEnd, type PlannedBeat, type Prior } from "./plan";
 import { driftingSky } from "./trust";
 
@@ -86,15 +86,49 @@ export interface Facts {
   honesty: string;
 }
 
+type RawProject = { label?: unknown; group?: unknown; prompts?: unknown; minutesAlone?: unknown };
+
+function mergeProjectGroups(projects: RawProject[]): { name: string; prompts: number; alone: number }[] {
+  const groups = new Set<string>();
+  for (const p of projects) {
+    if (typeof p?.group === "string" && p.group) groups.add(p.group);
+  }
+  const byKey = new Map<string, { name: string; prompts: number; alone: number }>();
+  let merged = false;
+  projects.forEach((p, k) => {
+    const name = typeof p?.label === "string" ? p.label : "";
+    const g = typeof p?.group === "string" && p.group
+      ? `g:${p.group}`
+      : groups.has(name)
+        ? `g:${name}`
+        : `i:${k}`;
+    const prompts = num(p?.prompts);
+    const alone = num(p?.minutesAlone);
+    const prev = byKey.get(g);
+    if (!prev) {
+      byKey.set(g, { name, prompts, alone });
+    } else {
+      merged = true;
+      prev.prompts += prompts;
+      prev.alone += alone;
+    }
+  });
+  const out = [...byKey.values()];
+  if (merged) {
+    out.sort((a, b) => b.alone - a.alone || b.prompts - a.prompts || a.name.localeCompare(b.name));
+  }
+  return out;
+}
+
 export function readBuilt(c: Context): Facts {
   const R = c.d.recap;
-  const list = (Array.isArray(R.projects) ? R.projects : []).slice(0, 5);
+  const list = mergeProjectGroups(Array.isArray(R.projects) ? R.projects : []).slice(0, 5);
   const minutes = num(R.agentWork?.minutes);
   const aloneAll = Math.min(minutes, num(R.agentWork?.minutesAlone));
   const raw = list.map((p, k) => {
-    const prompts = num(p?.prompts);
-    const alone = aloneAll > 0 ? num(p?.minutesAlone) : 0;
-    return { k, name: typeof p?.label === "string" ? p.label : "", prompts, alone, act: prompts + alone };
+    const prompts = p.prompts;
+    const alone = aloneAll > 0 ? p.alone : 0;
+    return { k, name: p.name, prompts, alone, act: prompts + alone };
   });
   const maxAct = Math.max(1e-9, ...raw.map((b) => b.act));
   const bodies = raw.map((b) => ({ ...b, w: b.act > 0 ? b.prompts / b.act : 1, S: Math.max(0.05, b.act / maxAct) }));
@@ -214,11 +248,11 @@ function projectWords(f: Facts): [string, string, string] {
 export function builtPace(f: Facts): { projects: Pace; ship: Pace } {
   const ptm = projTiming(f);
   const stm = shipTiming(f.rows);
-  return {
-    projects: paceOf(ptm.ms, ptm.last + 530, projectWords(f), TEXT_FADE, PROJECT_LABEL_AT + 600),
-    // The ship's words are its title and each counter's label, the last arriving as its counter starts.
-    ship: paceOf(stm.ms, stm.lock + 20, ["What your agents shipped.", ...f.rows.flatMap((r) => [r.v >= 1e6 ? millions(r.v) : F.int(r.v), r.label])], TEXT_FADE, stm.startAt(Math.max(0, stm.K - 1)) + 300),
-  };
+  const projects = paceOf(ptm.ms, ptm.last + 530, projectWords(f), TEXT_FADE, PROJECT_LABEL_AT + 600);
+  // The ship's words are its title and each counter's label, the last arriving as its counter starts.
+  const ship = paceOf(stm.ms, stm.lock + 20, ["What your agents shipped.", ...f.rows.flatMap((r) => [r.v >= 1e6 ? millions(r.v) : F.int(r.v), r.label])], TEXT_FADE, stm.startAt(Math.max(0, stm.K - 1)) + 300);
+  // The scene's note sits on its last beat: the ship when there is one, else the projects.
+  return f.ship ? { projects, ship: withNote(ship) } : { projects: withNote(projects), ship };
 }
 
 // ───────────────────────── stars to draw with
@@ -846,7 +880,7 @@ function projectsBeat(d: Data, f: Facts, tm: ProjTiming, shape: Shape, cls: Clas
       return blendLight(top, SETTLED, ramp(t, at, PEAK_FALL, smooth));
     },
     more: ({ hide }) => f.bodies.map((b, k) => `${hide ? `Project ${"ABCDE"[k]}` : b.name || "unnamed"}: ${subOf(b)}.`),
-    text({ ctx, rm, hide }, local, fade) {
+    text({ ctx, rm, hide, note }, local, fade) {
       const t = Math.min(local, tm.ms);
       const at = (start: number, ms = 450) => fade * ramp(t, rm ? Math.min(start, RM_AT) : start, rm ? 0 : ms, smooth);
       const shown = tm.count(t, rm);
@@ -865,7 +899,7 @@ function projectsBeat(d: Data, f: Facts, tm: ProjTiming, shape: Shape, cls: Clas
         const fl = T.fitLine(ctx, raw, 34, 22, 400, room);
         T.text(ctx, fl.s, x, y + LABEL_TOP + 30, { size: fl.size, weight: 400, alpha: a * (hide ? 0.8 : 1), rise: 6 });
       });
-      Col.note(ctx, shape, f.cover, null, at(900, 400));
+      Col.note(ctx, shape, f.cover, null, at(900, 400), note ?? null);
     },
   };
   return { beat, probe: { rank, bodyStars, jewelStars, role, packed, sp, s, keyStar } };
@@ -1136,19 +1170,25 @@ function stepZiggurat(f: Facts, sp: number): Monument {
   return { sites, samples, from: { yaw: 0.5, tilt: 0.42, f: 2600 }, to: { yaw: 0.7, tilt: 0.38, f: 2600 }, apex, pulsePaths, bridges };
 }
 
-function shipBox(shape: Shape): Box {
-  return shape === "wide" ? [930, 120, 1850, 1000] : [60, 320, 1020, 1290];
+/** The ziggurat's box. In portrait it stops `lift` higher, over counters that rose clear of a long foot. */
+function shipBox(shape: Shape, lift: number): Box {
+  return shape === "wide" ? [930, 120, 1850, 1000] : [60, 320, 1020, 1290 - lift];
 }
 
-/** Where each counter sits: two columns. */
-/** A counter's centre and baseline: two centred cells either side of the column's middle. */
-function counterAt(shape: Shape, k: number): [number, number] {
-  return shape === "wide" ? [Col.GEO.wide.cx + (k % 2 ? 175 : -175), 470 + Math.floor(k / 2) * 230] : [k % 2 ? 770 : 310, 1420 + Math.floor(k / 2) * 190];
+/** A counter's centre and baseline: two centred cells either side of the column's middle, raised by `lift`. */
+function counterAt(shape: Shape, k: number, lift: number): [number, number] {
+  return shape === "wide" ? [Col.GEO.wide.cx + (k % 2 ? 175 : -175), 470 + Math.floor(k / 2) * 230 - lift] : [k % 2 ? 770 : 310, 1420 + Math.floor(k / 2) * 190 - lift];
+}
+
+/** How far the counters rise so their last labels keep clear of the foot with a scene note above it. */
+function counterLift(shape: Shape, f: Facts): number {
+  const labels = counterAt(shape, Math.max(0, f.rows.length - 1), 0)[1] + 50 + 26 * 0.22;
+  return Math.max(0, Math.ceil(labels + 16 - Col.noteTop(shape, f.shipCover, 0, f.honesty, true)));
 }
 
 /** The counter's key star: just before its centred label. */
-function counterStar(shape: Shape, k: number, label: string): [number, number] {
-  const [x, y] = counterAt(shape, k);
+function counterStar(shape: Shape, k: number, label: string, lift: number): [number, number] {
+  const [x, y] = counterAt(shape, k, lift);
   return [x + 11 - measure(label, 26) / 2 - 16, y + 41];
 }
 
@@ -1163,7 +1203,8 @@ function shipBeat(d: Data, f: Facts, tm: ShipTiming, shape: Shape, before: Befor
   const budget = Math.max(300, n - cls.skyCount - keysN - 24);
   let geo = stepZiggurat(f, 8.2);
   const { sites, sp } = withBudget((sp) => (geo = stepZiggurat(f, sp)).sites, 8.2, budget);
-  const box = shipBox(shape);
+  const lift = counterLift(shape, f);
+  const box = shipBox(shape, lift);
   const a = fitOne(geo.samples, geo.from, box);
   const b = fitOne(geo.samples, geo.to, box);
   const pose = (t: number, rm: boolean): Pose => {
@@ -1283,7 +1324,7 @@ function shipBeat(d: Data, f: Facts, tm: ShipTiming, shape: Shape, before: Befor
       if (R === KEY) {
         const k = site[i];
         if (k < f.rows.length) {
-          const [x, y] = counterStar(shape, k, f.rows[k].label);
+          const [x, y] = counterStar(shape, k, f.rows[k].label, lift);
           const on = rm ? 1 : ramp(t, tm.startAt(k) - 150, 400, smooth);
           set(out, i, x, y, 15 * k1, 2.1 * on * a1, f.rows[k].c);
         } else {
@@ -1394,12 +1435,12 @@ function shipBeat(d: Data, f: Facts, tm: ShipTiming, shape: Shape, before: Befor
       if (t <= at) return blendLight(QUIET_LIGHT, PEAK, ramp(t, fromT, at - fromT, smooth));
       return blendLight(PEAK, SETTLED, ramp(t, at, PEAK_FALL, smooth));
     },
-    text({ ctx, rm, stateFacts }, local, fade) {
+    text({ ctx, rm, stateFacts, note }, local, fade) {
       const t = Math.min(local, tm.ms);
       const at = (start: number, ms = 450) => fade * ramp(t, rm ? Math.min(start, RM_AT) : start, rm ? 0 : ms, smooth);
       Col.label(ctx, shape, "What your agents shipped.", wide ? 250 : 220, at(450, 500));
       f.rows.forEach((r, k) => {
-        const [x, y] = counterAt(shape, k);
+        const [x, y] = counterAt(shape, k, lift);
         const al = at(tm.startAt(k) - 60, 360);
         if (al <= 0.003) return;
         const p = tm.progress(k, t, rm);
@@ -1412,7 +1453,7 @@ function shipBeat(d: Data, f: Facts, tm: ShipTiming, shape: Shape, before: Befor
         T.number(ctx, rm || p >= 1 ? widest : fmt(r, value), x - w / 2, y, { size, weight: 280, align: "left", alpha: al, color: ROLE.number(r.key) });
         T.text(ctx, r.label, x + 11, y + 50, { size: 26, weight: 400, align: "center", alpha: al * 0.66 });
       });
-      Col.note(ctx, shape, f.shipCover, f.honesty, at(900, 400));
+      Col.note(ctx, shape, f.shipCover, f.honesty, at(900, 400), note ?? null);
     },
   };
   return { beat, probe: { role, site, sites, layerStars, keys, sp, pose } };

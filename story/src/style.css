@@ -1510,6 +1510,21 @@ canvas {
   gap: 12px;
 }
 
+.notes-portrait {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.46;
+  color: var(--ink);
+}
+
+.notes-by {
+  margin: -4px 0 4px;
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  color: var(--ink-dim);
+  opacity: 0.8;
+}
+
 .notes-item h3 {
   margin: 0 0 3px;
   font-size: 14px;

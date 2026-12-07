@@ -63,6 +63,7 @@
             <span class="point" aria-hidden="true"></span>
             <span class="switch-label">Hide personal text</span>
           </label>
+          <button class="icon" id="notes-btn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="notes-sheet" hidden><span class="point" aria-hidden="true"></span>How you worked</button>
         </div>
         <div class="tag" id="sample" hidden>sample data</div>
         <div class="sr-only" id="play-status" role="status" aria-live="polite"></div>
@@ -83,7 +84,6 @@
                     <button type="button" id="copy">Copy card</button>
                     <button type="button" id="post-x">Post on X</button>
                     <button type="button" id="post-bsky">Post on Bluesky</button>
-                    <button type="button" id="notes-btn" aria-expanded="false" aria-controls="notes-sheet" hidden>Agent notes</button>
                   </div>
                 </div>
                 <div class="share-notes" id="share-notes">
@@ -106,9 +106,9 @@
           </div>
           <div class="card-preview-controls" id="card-preview-controls"></div>
         </dialog>
-        <dialog class="notes-sheet" id="notes-sheet" aria-label="Notes from your agent" tabindex="-1">
+        <dialog class="notes-sheet" id="notes-sheet" aria-label="How you worked" tabindex="-1">
           <div class="notes-head">
-            <span class="notes-kicker">Notes from your agent</span>
+            <span class="notes-kicker">How you worked</span>
             <label class="switch notes-hide">
               <input type="checkbox" id="notes-hide" />
               <span class="point" aria-hidden="true"></span>
@@ -117,7 +117,7 @@
             <button type="button" class="notes-close" id="notes-close">Close</button>
           </div>
           <div class="notes-list" id="notes-list"></div>
-          <p class="notes-foot">Grounded in your recap's numbers. Personal notes hide with the switch above. None of this is in the card or the clip.</p>
+          <p class="notes-foot">Every number is from your recap, set against your own usual. Personal lines hide with the switch above. None of this is in the card or the clip.</p>
         </dialog>
         <dialog class="text-view" id="text-view" aria-labelledby="text-view-title">
           <div class="text-view-head">

@@ -4,7 +4,7 @@ import { C_COOL, C_DIM, C_INK, C_WARM, COOL_A, COOL_B, DUST, WARM_A, WARM_B, hex
 import * as T from "../type";
 import * as Col from "../column";
 import { clamp, lerp, ramp, smooth } from "../util";
-import { held, paceOf, type Pace } from "../pace";
+import { held, paceOf, withNote, type Pace } from "../pace";
 import { QUIET_LIGHT, blendLight, copyPoints, lightAtEnd, type PlannedBeat, type Prior } from "./plan";
 
 export const DAY_MS = 3800;
@@ -34,8 +34,8 @@ export function clockWords(f: Facts): { peaks: (string | null)[]; overnight: (st
 /** How long each of the clock's beats plays (`pace.ts`). */
 export function clockPace(f: Facts): [Pace, Pace | null] {
   const w = clockWords(f);
-  if (!w.overnight) return [paceOf(SINGLE_MS, f.latest ? SETTLE.quietLatest : SETTLE.quiet, w.peaks, SETTLE.lastFade), null];
-  return [paceOf(DAY_MS, SETTLE.peaks, w.peaks, SETTLE.peaksFade), paceOf(DAY_MS, SETTLE.overnight, w.overnight, SETTLE.lastFade)];
+  if (!w.overnight) return [withNote(paceOf(SINGLE_MS, f.latest ? SETTLE.quietLatest : SETTLE.quiet, w.peaks, SETTLE.lastFade)), null];
+  return [paceOf(DAY_MS, SETTLE.peaks, w.peaks, SETTLE.peaksFade), withNote(paceOf(DAY_MS, SETTLE.overnight, w.overnight, SETTLE.lastFade))];
 }
 
 const quietLine = (f: Facts) => (f.missing ? "No overnight agent work on record." : f.alone ? "Nothing ran overnight without you." : "They never worked alone.");
@@ -79,7 +79,7 @@ export function clock(c: Context, shape: Shape, prior: Prior) {
   const latestAt = split ? DAY_MS + 870 : facts.latest ? 2290 : 1040;
   const peakAt = split ? DAY_MS + COUNT_MS : facts.latest ? latestAt + 340 : 1320;
   const hoursAt: [number, number] = [740, 940];
-  const geometry = helix(shape);
+  const geometry = helix(shape, shape === "portrait" ? helixShort(facts, !split) : 0);
   const project = projector();
   const field = starfield(d, facts, geometry, project, timing, prior.origin);
   const delay = new Float32Array(d.n);
@@ -121,7 +121,7 @@ export function clock(c: Context, shape: Shape, prior: Prior) {
         drawPeaks(env, wide, facts, t, hoursAt, peaks * fade);
         if (split) drawOvernight(env, wide, facts, t - DAY_MS, fade, m.late);
         else drawQuietNight(env, wide, facts, fade * reveal(t, QUIET_AT, 440, rm), fade * m.late);
-        drawCoverage(ctx, wide, facts, fade * reveal(t, 820, 440, rm));
+        drawCoverage(ctx, wide, facts, fade * reveal(t, 820, 440, rm), env.note, split);
       },
     };
   }
@@ -214,9 +214,10 @@ type Project = ReturnType<typeof projector>;
  * where it faces you and closes to a line where it turns away; a fine dotted spine runs inside each, and every hour is a
  * dotted rung between them, as in a ladder of DNA. The whole helix winds in and keeps turning slowly about its axis.
  */
-function helix(shape: Shape) {
+function helix(shape: Shape, short: number) {
   const wide = shape === "wide";
-  const L = wide ? 428 : 530;
+  // `short`: in portrait the helix stops short of a tall foot, so its words sit under "24:00".
+  const L = wide ? 428 : 530 - short;
   const R = wide ? 116 : 156;
   const PITCH = wide ? 7.6 : 9;
   const BAND = wide ? 2.8 : 3.2;
@@ -277,7 +278,7 @@ function helix(shape: Shape) {
       const roll = lerp(-1.7, 0, enter) + (rm ? 0 : 0.00009 * t);
       // Seen a little from below, then, for the overnight beat, from above, so the night end comes forward.
       const turn = lerp(0.5, 0.15, enter) - 0.34 * focus;
-      return wide ? { roll, turn, slant: 0.07, f: 1500, cx: 1352, cy: 556 } : { roll, turn, slant: 0, f: 1900, cx: 540, cy: 1150 };
+      return wide ? { roll, turn, slant: 0.07, f: 1500, cx: 1352, cy: 556 } : { roll, turn, slant: 0, f: 1900, cx: 540, cy: 1150 - short };
     },
   };
 }
@@ -551,12 +552,29 @@ function drawQuietNight({ ctx, stateFacts }: Env, wide: boolean, facts: Facts, a
   }
   // In portrait the helix fills the middle: the latest night sits above it, near its gold star, and the line under
   // "24:00", clear of the note at the foot.
-  Col.label(ctx, shape, label, 1772, alpha, C_COOL);
+  Col.label(ctx, shape, label, quietLineY(facts), alpha, C_COOL);
   if (facts.latest) Col.support(ctx, shape, facts.latest.label, 592 - Col.GAP.portrait.labelSupport, late, C_WARM);
 }
 
-function drawCoverage(ctx: CanvasRenderingContext2D, wide: boolean, facts: Facts, fade: number) {
-  Col.note(ctx, wide ? "wide" : "portrait", null, facts.coverage, fade);
+/** In portrait the quiet night's line sits under the helix, just above the foot's coverage. */
+const quietLineY = (facts: Facts) => Math.min(1772, Col.footTop("portrait", null, facts.coverage) - 72);
+
+/**
+ * How much shorter the portrait helix runs, so "24:00" keeps clear of the words under it: on a quiet night a two-line
+ * scene note above the quiet line, else the foot's coverage. Its label's baseline stands at 1709 at full length and
+ * rises 2 for each unit taken off.
+ */
+const helixShort = (facts: Facts, quiet: boolean) => {
+  const note = Col.STYLE.note;
+  const below = quiet
+    ? quietLineY(facts) - Col.STYLE.label.portrait - note.size * 0.6 - (Col.SCENE_NOTE.lines - 1) * note.size * note.lead
+    : Col.footTop("portrait", null, facts.coverage);
+  return Math.max(0, Math.ceil((1709 - (below - (quiet ? 66 : 44))) / 2));
+};
+
+/** The foot: the coverage line, and on the scene's last beat its note, kept above a quiet night's line in portrait. */
+function drawCoverage(ctx: CanvasRenderingContext2D, wide: boolean, facts: Facts, fade: number, note: string | null | undefined, split: boolean) {
+  Col.note(ctx, wide ? "wide" : "portrait", null, facts.coverage, fade, note ?? null, wide || split ? Infinity : quietLineY(facts) - Col.STYLE.label.portrait);
 }
 
 /**

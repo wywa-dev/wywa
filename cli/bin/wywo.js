@@ -7,9 +7,10 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import { smarterMode } from "../lib/agent/mode.js";
+import { agentHome } from "../lib/agent/service.js";
 import { HELP, parseArgs, UsageError } from "../lib/args.js";
 import { bin, binDir, PLATFORM, platformName, platformPackage, SUPPORTED, supportedNames } from "../lib/bins.js";
-import { scan } from "../lib/engine.js";
+import { evidenceScan, scan } from "../lib/engine.js";
 import { composeUrls, facts, POST_UPLOAD_PROMISE, postText } from "../lib/facts.js";
 import { findHomes, homeCount, searchedPaths } from "../lib/homes.js";
 import { LINKS_OFF, linksEnabled, makeLink, postLinks, removeLink } from "../lib/link.js";
@@ -193,8 +194,7 @@ async function main() {
     terminalRun: linksEnabled && interactive ? randomUUID() : undefined,
   };
   let template, scanned;
-  let sample = [];
-  let sampleFor;
+  let evidenceFor;
   let pageReady = false;
   let readingHandoff;
   const agent = smarterMode(o, HOME, () => { if (pageReady) writeStory(); }, interrupt);
@@ -215,20 +215,20 @@ async function main() {
     const t0 = Date.now();
     status.set(() => `  ${cool("✧")} ${dim("Reading your agents' history")}  ${dim(secs(Date.now() - t0))}`);
     const engine = bin(dir, "wrapped");
-    const sampleAgents = agent.sampleAgents();
     try {
-      ({ recap, json: scanned, sample } = await scan(engine, o, { yieldToBrowser: Boolean(readingPage), sampleAgents }));
+      ({ recap, json: scanned } = await scan(engine, o, { yieldToBrowser: Boolean(readingPage) }));
     } catch (e) {
       return fail(e.message);
     }
     if (stopping) return;
     status.clear();
+    // Each agent reads only sessions recorded under the home its own call uses, scanned apart from the recap's.
+    const own = { claude: agentHome("claude", process.env, HOME), codex: agentHome("codex", process.env, HOME) };
     const samples = new Map();
-    sampleFor = async (agents) => {
-      if (agents.every((name) => sampleAgents.includes(name))) return sample.filter((row) => agents.includes(row.agent));
+    evidenceFor = async (agents) => {
       const key = [...agents].sort().join(",");
       if (!samples.has(key)) {
-        samples.set(key, scan(engine, o, { yieldToBrowser: true, sampleAgents: agents }).then((data) => data.sample, () => []));
+        samples.set(key, evidenceScan(engine, o, agents, own, { piRoute: agent.piRoute(), pi: homes.pi }).then((data) => ({ sample: data.sample, dossiers: data.dossiers }), () => ({ sample: [], dossiers: {} })));
       }
       return samples.get(key);
     };
@@ -250,7 +250,7 @@ async function main() {
   readingPage?.stop();
   const files = await startOutput();
   template ??= readTemplate(templateFile);
-  const factsFiles = agent.attach(recap, sample, outDir, sampleFor);
+  const factsFiles = agent.attach(recap, { sample: [], dossiers: {} }, outDir, evidenceFor);
   const storedRecap = join(outDir, "recap.json");
   if (!recapFile || (resolve(recapFile) !== resolve(storedRecap) && lstatSync(storedRecap, { throwIfNoEntry: false }))) {
     writeRecap(storedRecap, scanned ?? JSON.stringify(recap, null, 2) + "\n");

@@ -10,9 +10,30 @@
 # In a text block holding one of these, only the text after it is the person's.
 \## My request for Codex:
 
-[delegation-markers]
-# A user message that opens with one of these was sent by another agent.
-<codex_delegation>
+[local-commands]
+status
+statusline
+model
+permissions
+sandbox-add-read-dir
+approvals
+diff
+copy
+clear
+new
+resume
+fork
+rename
+logout
+exit
+quit
+help
+debug-config
+mcp
+skills
+apps
+experimental
+init
 
 [script-clients]
 # Originators that mean a script drove the session.

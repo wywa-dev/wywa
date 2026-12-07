@@ -11,7 +11,7 @@ export const HOME_LINK = "What is this?";
 
 /** The SPEC's smarter-mode promise, quoted word for word by README.md and the terminal. */
 export const SMARTER_MODE_PROMISE =
-  "With the smarter mode on, your own claude or codex reads a summary of your numbers and a sample of your messages. Each message goes back only to the service that already received it. Nothing goes to a service you don't already use.";
+  "With the smarter mode on, your own claude or codex reads a summary of your numbers and a sample of your messages. Each message and session dossier goes only to the service your agent is set up to use now, and never to a proxy or a service you haven't set up. Where wywa can't verify that service, it sends your agent no messages and no dossier.";
 
 export const ARCHETYPE_NAMES = Object.fromEntries(Object.entries(ARCHETYPES).map(([id, a]) => [id, a.name]));
 

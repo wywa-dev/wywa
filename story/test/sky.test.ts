@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { sampleRecap } from "../../fixtures/gen";
 import { planStory } from "../src/scenes";
 import { contextOf } from "../src/story";
-import { contradictions } from "../scripts/contradictions.mjs";
+import { contradictions } from "../../share-link/shared/claims.mjs";
 import { drawn } from "./drawn";
 
 const said = (r: unknown, id: string, shape: "portrait" | "wide") => {

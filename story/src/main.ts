@@ -7,7 +7,7 @@ import { composeUrls, POST_UPLOAD_PROMISE } from "../../share-link/shared/post.m
 import { CARD_SHAPES, CARD_SPECS, type CardShape } from "./card";
 import { HINT_MS, HINT_FADE_MS, HINT_REDUCED_FADE_MS } from "./column";
 import { Fullscreen } from "./fullscreen";
-import { drawerOf, notesFor, slotOf, type AgentInsights, type InsightsSlot } from "./insights";
+import { detailOf, notesFor, slotOf, type AgentInsights, type InsightsSlot } from "./insights";
 import { Renderer, WEBGL_FAILED } from "./gl";
 import { PLAY_STILL_MS, PlayScreen } from "./play-screen";
 import { ReadingScreen, type Reading } from "./reading";
@@ -231,7 +231,7 @@ async function reshape() {
     if (old) {
       const fresh = old.canvas.cloneNode(false) as HTMLCanvasElement;
       old.canvas.style.visibility = "hidden";
-      await load(window.story!.recap, isSample, { at: pos, canvas: fresh, notes: old.notesAt(pos) });
+      await load(window.story!.recap, isSample, { at: pos, canvas: fresh, notes: old.notesAt(pos), film: old.film() });
     } else if (readingScreen && lastReading) {
       const gone = readingScreen;
       const next = new ReadingScreen(lastReading, reduced, backingFor(FRAMES[shape]), shape);
@@ -309,6 +309,7 @@ function seek(ms: number) {
   const to = clampTime(ms);
   if (story && to < pos) {
     story.setNotes(latestNotes, to - 1);
+    if (to === 0) story.setFilm(latestNotes);
     showNotes();
     retell();
     speak("");
@@ -320,8 +321,10 @@ function seek(ms: number) {
 /**
  * The smarter mode's notes reach the page in its `wywo-insights` slot, for the recap named in its `wywo-recap` slot,
  * and again whenever the command rewrites the page: first the notes, then the sampled voices, or a refreshed cache.
- * New notes reach beats not yet entered. Earlier beats pick them up on replay or a step back. A well-formed `none`
- * clears notes from every beat immediately. A half-written slot, `pending` or notes for another recap change nothing.
+ * The film takes its scene notes whole, at its first frame: notes that arrive while it plays reach the Detail View at
+ * once and the stage on the next play-through, so no beat on screen changes its note. The sampled ranges reach beats
+ * not yet entered. A well-formed `none` clears the agent's words from every beat at once, and each scene's note from
+ * the rules is there in the same frame. A half-written slot, `pending` or notes for another recap change nothing.
  * A file rewritten for another recap leaves this tab's notes alone.
  */
 const initialSlot = slotOf(document.getElementById("wywo-insights")?.textContent ?? "");
@@ -336,6 +339,7 @@ function takeInsights(slot: InsightsSlot, id: { hash?: string } | null) {
   else if (slot.state === "ready") latestNotes = notesFor(slot, id?.hash) ?? latestNotes;
   else return;
   story?.setNotes(latestNotes, pos);
+  if (story && (pos === 0 || !latestNotes)) story.setFilm(latestNotes);
   fallback?.setNotes(latestNotes);
   showNotes();
   retell();
@@ -343,15 +347,17 @@ function takeInsights(slot: InsightsSlot, id: { hash?: string } | null) {
 
 
 /**
- * The Agent notes drawer on the card scene, from the notes the card beat draws with; personal ones go with Hide. Its
- * list is built again only when what it lists changes, so a poll never clears a selection or a scroll in it.
+ * The Detail View, "How you worked", offered from the first frame: the portrait, the habits behind it, each scene's
+ * note and the projects. The rules write it from the recap; the smarter mode's notes, as they arrive, put each agent's
+ * words in place of the rules' and add what it read in its own sessions. Personal entries go with Hide. Its list is
+ * built again only when what it shows changes, so a poll never clears a selection or a scroll in it.
  */
 let notesShown = "";
 function showNotes() {
-  const d = drawerOf(story?.notesAt(story.durationMs) ?? null, hideBox.checked);
-  const any = d.insights.length + d.scenes.length + d.projects.length > 0;
-  notesBtn.hidden = !any;
-  if (!any) setNotesOpen(false);
+  const base = story?.synthesis ?? fallback?.synthesis;
+  notesBtn.hidden = !base;
+  if (!base) return setNotesOpen(false);
+  const d = detailOf(base, latestNotes, hideBox.checked);
   const key = JSON.stringify(d);
   if (key === notesShown) return;
   notesShown = key;
@@ -371,8 +377,16 @@ function showNotes() {
     el.append(h, p);
     return el;
   };
+  const portrait = document.createElement("p");
+  portrait.className = "notes-portrait";
+  portrait.textContent = d.portrait;
+  const by = document.createElement("p");
+  by.className = "notes-by";
+  by.textContent = d.portraitBy === "agent" ? "In your own agent's words, from the sessions it already had." : "Read from your recap by fixed rules.";
   notesList.replaceChildren(
-    ...d.insights.map((x) => item(x.title, x.body, x.personal ? "personal" : "")),
+    portrait,
+    by,
+    ...d.cards.map((x) => item(x.title, x.body, [x.by === "rules" ? "" : x.by, x.personal ? "personal" : ""].filter(Boolean).join(" · "))),
     ...d.scenes.map((x) => item(SCENE_TITLES[x.scene], x.text, x.personal ? "personal" : "")),
     ...(d.projects.length ? [item("What you built", d.projects.map((p) => `${p.label}: ${p.summary}`).join(" · "), "personal")] : []),
   );
@@ -439,7 +453,7 @@ trapKeys(notesSheet, () => setNotesOpen(false));
  * Tab inside, and closes on Escape or Close, giving focus back. Where the story cannot be drawn, the same words come
  * from scenes planned without WebGL. It is written again whenever personal text is shown or hidden or notes arrive.
  */
-let fallback: (Told & { setNotes(n: AgentInsights | null): void }) | null = null;
+let fallback: Awaited<ReturnType<typeof storyWords>> | null = null;
 const told = (): Told | null => story ?? fallback;
 const textOpen = () => textView.open;
 function showText() {
@@ -609,7 +623,6 @@ function updateChrome() {
   const showShare = !playScreen.active && !!card && pos >= card.startMs + (reduced() ? commandAt(true) : 1200);
   if (shareEl.hidden === showShare) shareEl.hidden = !showShare;
   if (showShare) fadeHint();
-  if (!showShare && notesOpen()) setNotesOpen(false);
   if (!showShare && cardPreviewOpen()) setCardPreview(false, { restoreFocus: false });
   const showCmd = !playScreen.active && !cardPreviewOpen() && !!card && pos > card.startMs + commandAt(reduced());
   if (cmdBtn.hidden === showCmd) cmdBtn.hidden = !showCmd;
@@ -655,7 +668,7 @@ let dropRequest = 0;
 /**
  * Builds and draws the next story before replacing the current one. A shape change keeps its place and score.
  */
-async function load(recap: Recap, fromSample: boolean, again?: { at: number; canvas: HTMLCanvasElement; notes: AgentInsights | null; drop?: number }) {
+async function load(recap: Recap, fromSample: boolean, again?: { at: number; canvas: HTMLCanvasElement; notes: AgentInsights | null; film?: AgentInsights | null; drop?: number }) {
   const invalid = recapError(recap);
   if (invalid) throw new Error(invalid);
   const t0 = performance.now();
@@ -677,6 +690,7 @@ async function load(recap: Recap, fromSample: boolean, again?: { at: number; can
   try {
     built.setNotes(again ? again.notes : latestNotes, -1);
     if (again && drop === undefined) built.setNotes(latestNotes, startAt);
+    built.setFilm(again && drop === undefined ? again.film ?? null : latestNotes);
     built.renderAt(showPlay ? PLAY_STILL_MS : startAt);
   } catch (error) {
     built.dispose();

@@ -24,6 +24,7 @@ Usage: npx wywa [options]
   --agent MODE         use your signed-in claude or codex for notes, or turn it off
   --facts-out          write the facts and JSON schema for the calling agent
   --insights FILE      add grounded notes from a calling agent
+  --pi-route MODE       where smarter mode sends Pi sessions: direct (default), family or off
   --numbers             also print the numbers when output is not a terminal
   --no-download         Linux: skip downloads and use a verified cached copy if available
   --yes-download        Linux, in a terminal: download it without asking
@@ -92,6 +93,10 @@ export function parseArgs(argv) {
       case "--agent":
         o.agent = value(i++, a);
         if (!["claude", "codex", "off"].includes(o.agent)) throw new UsageError("--agent wants claude, codex or off");
+        break;
+      case "--pi-route":
+        o.piRoute = value(i++, a);
+        if (!["direct", "family", "off"].includes(o.piRoute)) throw new UsageError("--pi-route wants direct, family or off");
         break;
       case "--facts-out": o.factsOut = true; break;
       case "--insights": o.insights = resolve(value(i++, a)); break;

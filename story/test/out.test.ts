@@ -3,7 +3,7 @@ import { sampleRecap } from "../../fixtures/gen";
 import { planStory } from "../src/scenes";
 import { contextOf } from "../src/story";
 import { drawn } from "./drawn";
-import { saidIn } from "../scripts/contradictions.mjs";
+import { saidIn } from "../../share-link/shared/claims.mjs";
 import { audit } from "../src/type";
 
 /** The run's settled words, each wrapped line joined into its sentence. */

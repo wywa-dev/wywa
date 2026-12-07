@@ -2,11 +2,11 @@
 //! on summaries, never on raw records.
 
 use crate::archetype::{self, Features};
+use crate::behaviour::{self, RunEnd};
 use crate::authorship::{Decision, Prompt, PromptSource, Start, Tier};
 use crate::event::SourceId;
 use crate::model;
 use crate::recap::*;
-use crate::ruleset::TOOL_KINDS;
 use crate::session::{Act, SessionSummary};
 use crate::time::{ymd, Clock, Minutes, Ms, MINUTE};
 use crate::timeline::MonthlyTimeline;
@@ -16,23 +16,27 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 pub const PRESENCE_WINDOW_MINUTES: Ms = 5;
 /// The most sessions drawn for the peak day.
 const FLEET_MAX: usize = 500;
-const RUN_TOOL_KINDS: usize = 200;
 const PROJECTS_SHOWN: usize = 12;
 
 pub struct Input<'a> {
     pub sessions: &'a [SessionSummary],
     pub decisions: &'a [Decision],
     pub orphan_prompts: &'a [Prompt],
+    /// Of the orphan prompts from prompt history, when each was sent and the folder the history names.
+    pub orphan_folders: &'a [(Ms, String)],
     pub from: NaiveDate,
     pub to: NaiveDate,
     pub home: String,
     pub engine: Engine,
     /// Homes read per source, and whether T3 Code's record was read.
-    pub homes: [u64; 3],
+    pub homes: [u64; SourceId::ALL.len()],
     /// Days each source keeps session records, by its settings.
-    pub retention_days: [Option<u64>; 3],
+    pub retention_days: [Option<u64>; SourceId::ALL.len()],
     pub app_record: bool,
+    pub worktree_roots: &'a HashMap<String, String>,
     pub presence_window_minutes: Ms,
+    pub skipped_records: u64,
+    pub truncated_records: u64,
 }
 
 pub fn median(v: &mut [f64]) -> f64 {
@@ -61,18 +65,29 @@ pub fn ratio(a: u64, b: u64) -> f64 {
     }
 }
 
-struct Run {
-    ms: Ms,
-    tool_calls: u32,
-    start: Ms,
-    session: usize,
-    acts: (usize, usize),
+pub(crate) struct Run {
+    pub ms: Ms,
+    pub tool_calls: u32,
+    pub start: Ms,
+    pub session: usize,
+    pub acts: (usize, usize),
+    pub ended_by: RunEnd,
+    /// Minutes of the run outside every presence window, and those of them between 00:00 and 06:00.
+    pub alone: u64,
+    pub overnight: u64,
+}
+
+impl Run {
+    pub fn minutes(&self) -> u64 {
+        (self.ms / MINUTE) as u64
+    }
 }
 
 /// Stretches a session worked with no prompt or stop from the person: from
 /// a prompt, or from the first record after a quiet gap, to the last record
-/// before the next prompt, stop or gap.
-fn runs_of(i: usize, s: &SessionSummary, breaks: &[Ms], out: &mut Vec<Run>) {
+/// before the next prompt, stop or gap. `stops` are the breaks that were the
+/// person stopping the agent, sorted.
+fn runs_of(i: usize, s: &SessionSummary, breaks: &[Ms], stops: &[Ms], out: &mut Vec<Run>) {
     let mut b = 0usize;
     let mut cur: Option<Run> = None;
     let mut prev: Option<(Ms, Act)> = None;
@@ -83,16 +98,21 @@ fn runs_of(i: usize, s: &SessionSummary, breaks: &[Ms], out: &mut Vec<Run>) {
     };
     for (k, &(ts, act)) in s.acts.iter().enumerate() {
         let mut broke = false;
+        let mut stopped = false;
         while b < breaks.len() && breaks[b] <= ts {
             broke = true;
+            stopped |= stops.binary_search(&breaks[b]).is_ok();
             b += 1;
         }
-        let gap = prev.is_some_and(|(pts, pa)| ts - pts > pa.allowed_gap());
+        let gap = prev.is_some_and(|(pts, pa)| !pa.joins(ts - pts));
         if broke || gap || cur.is_none() {
+            if let Some(r) = cur.as_mut() {
+                r.ended_by = if stopped { RunEnd::Stop } else if broke && !gap { RunEnd::Prompt } else { RunEnd::Quiet };
+            }
             close(&mut cur, out);
             let prompt = breaks.get(b.wrapping_sub(1)).copied().filter(|&t| broke && ts - t <= act.allowed_gap().max(crate::session::IDLE_GAP));
             let start = prompt.map_or(ts, |t| t.min(ts));
-            cur = Some(Run { ms: 0, tool_calls: 0, start, session: i, acts: (k, k) });
+            cur = Some(Run { ms: 0, tool_calls: 0, start, session: i, acts: (k, k), ended_by: RunEnd::Quiet, alone: 0, overnight: 0 });
         }
         let r = cur.as_mut().unwrap();
         r.ms = ts - r.start;
@@ -106,6 +126,9 @@ fn runs_of(i: usize, s: &SessionSummary, breaks: &[Ms], out: &mut Vec<Run>) {
 }
 
 fn depth(i: usize, ds: &[Decision], memo: &mut Vec<u8>) -> u8 {
+    if ds[i].is_scripted() {
+        return 1;
+    }
     if memo[i] != 0 {
         return memo[i];
     }
@@ -124,6 +147,7 @@ fn session_sources(source: SourceId, decision: &Decision) -> [Option<PromptSourc
 }
 
 pub struct Extra {
+    pub behaviour: crate::dossier::Behaviour,
     pub alone_by_window: Vec<(Ms, u64)>,
     pub prompts_with_session: u64,
     /// The longest run's session and its records by kind, with its three
@@ -132,7 +156,23 @@ pub struct Extra {
 }
 
 pub fn build(input: Input) -> (Recap, Extra) {
-    let Input { sessions: ss, decisions: ds, orphan_prompts, from, to, home, engine, homes, retention_days, app_record, presence_window_minutes } = input;
+    let Input {
+        sessions: ss,
+        decisions: ds,
+        orphan_prompts,
+        orphan_folders,
+        from,
+        to,
+        home,
+        engine,
+        homes,
+        retention_days,
+        app_record,
+        worktree_roots,
+        presence_window_minutes,
+        skipped_records,
+        truncated_records,
+    } = input;
     let mut clock = Clock::default();
     let from_ms = clock.start_of(from);
     let to_ms = clock.start_of(to.succ_opt().unwrap()) - 1;
@@ -184,7 +224,8 @@ pub fn build(input: Input) -> (Recap, Extra) {
     let window = presence_window_minutes * MINUTE;
     let mut work = Minutes::new(from_ms, to_ms);
     let mut summed = 0u64;
-    let labels = crate::project::labels_for(ss, ds, &home);
+    let refs = crate::project::labels_for(ss, ds, &home, worktree_roots);
+    let orphan_refs = crate::project::folder_refs(orphan_folders.iter().map(|(_, f)| f.as_str()), ss, &refs, &home);
     let mut project_work: HashMap<&str, Minutes> = HashMap::new();
     for (i, s) in ss.iter().enumerate() {
         let sources = session_sources(s.source, &ds[i]);
@@ -192,8 +233,8 @@ pub fn build(input: Input) -> (Recap, Extra) {
         for &(a, b) in &s.intervals {
             work.set(a, b);
         }
-        if let Some(l) = labels[i].as_deref() {
-            let m = project_work.entry(l).or_insert_with(|| Minutes::new(from_ms, to_ms));
+        if let Some(p) = refs[i].as_ref() {
+            let m = project_work.entry(p.key.as_str()).or_insert_with(|| Minutes::new(from_ms, to_ms));
             for &(a, b) in &s.intervals {
                 m.set(a, b);
             }
@@ -214,6 +255,7 @@ pub fn build(input: Input) -> (Recap, Extra) {
     let mut work_by_day = vec![(0u64, 0u64); n_days];
     let mut alone_grid = vec![vec![0u64; 24]; 7];
     let mut overnight = 0u64;
+    let mut night = Minutes::new(from_ms, to_ms);
     for t in work.ones() {
         if let Some(d) = day_index(&mut clock, t) {
             work_by_day[d].0 += 1;
@@ -224,6 +266,7 @@ pub fn build(input: Input) -> (Recap, Extra) {
         alone_grid[wd][h] += 1;
         if h < 6 {
             overnight += 1;
+            night.set(t, t);
         }
         if let Some(d) = day_from_unix(unix_day) {
             work_by_day[d].1 += 1;
@@ -232,35 +275,25 @@ pub fn build(input: Input) -> (Recap, Extra) {
 
     let mut runs: Vec<Run> = Vec::new();
     for (i, s) in ss.iter().enumerate() {
-        if ds[i].subagent {
+        if ds[i].subagent || ds[i].is_scripted() {
             continue;
         }
         let mut breaks: Vec<Ms> = ds[i].prompts.iter().map(|p| p.ts).chain(ds[i].interruptions.iter().copied()).collect();
         breaks.sort();
-        runs_of(i, s, &breaks, &mut runs);
+        let mut stops = ds[i].interruptions.clone();
+        stops.sort();
+        runs_of(i, s, &breaks, &stops, &mut runs);
+    }
+    for r in runs.iter_mut().filter(|r| r.ms > 0) {
+        let end = r.start + r.ms;
+        r.alone = alone.count_in(r.start, end).min(r.minutes());
+        r.overnight = night.count_in(r.start, end).min(r.alone);
     }
     let longest = runs.iter().max_by(|a, b| a.ms.cmp(&b.ms).then(b.start.cmp(&a.start)));
     let mut run_minutes: Vec<f64> = runs.iter().filter(|r| r.ms > 0).map(|r| r.ms as f64 / MINUTE as f64).collect();
     let median_run = median(&mut run_minutes);
     let longest_run = match longest {
-        Some(r) => {
-            let minutes = (r.ms / MINUTE) as u64;
-            let end = r.start + r.ms;
-            LongestRun {
-                minutes,
-                minutes_alone: alone.count_in(r.start, end).min(minutes),
-                tool_calls: r.tool_calls as u64,
-                source: ss[r.session].source.id().into(),
-                started_at: clock.iso(r.start),
-                ended_at: Some(clock.iso(end)),
-                tool_kinds: ss[r.session].acts[r.acts.0..=r.acts.1]
-                    .iter()
-                    .filter_map(|(_, a)| a.tool_kind().map(|k| TOOL_KINDS[k as usize]))
-                    .take(RUN_TOOL_KINDS)
-                    .collect(),
-                project_label: labels[r.session].clone().unwrap_or_default(),
-            }
-        }
+        Some(r) => behaviour::run_detail(r, ss, &refs, &clock),
         None => LongestRun {
             minutes: 0,
             minutes_alone: 0,
@@ -270,14 +303,25 @@ pub fn build(input: Input) -> (Recap, Extra) {
             ended_at: None,
             tool_kinds: Vec::new(),
             project_label: String::new(),
+            tool_mix: Vec::new(),
+            ended_by: None,
+            minutes_alone_overnight: 0,
+            max_parallel: 0,
+            route: None,
         },
     };
+    let stretches = behaviour::alone_stretches(&alone, &present, &night);
+    let unattended = behaviour::unattended(&stretches, ss, &refs, &clock);
+    let run_stats = behaviour::run_stats(&runs);
+    let standout_runs = behaviour::standouts(&runs, longest, ss, &refs, &clock);
+    let (sessions_by_day, agent_started_by_day) = behaviour::sessions_by_day(ss, ds, n_days, |t| day_index(&mut clock, t.clamp(from_ms, to_ms)));
     let longest_run_records = longest.map(|r| {
         let acts = &ss[r.session].acts[r.acts.0..=r.acts.1];
         let mut kinds: BTreeMap<&'static str, u64> = BTreeMap::new();
         for (_, a) in acts {
             *kinds.entry(match a {
                 Act::Msg(_) => "message",
+                Act::Start | Act::End => "turn",
                 Act::Stop => "stop",
                 Act::Tool(_) | Act::Done(_) => "tool",
                 Act::Other => "other",
@@ -343,9 +387,9 @@ pub fn build(input: Input) -> (Recap, Extra) {
     let mut memo = vec![0u8; ds.len()];
     let deepest = (0..ds.len()).map(|i| depth(i, ds, &mut memo)).max().unwrap_or(1).max(1) as u64;
     let peak_day = (peak > 0).then(|| clock.day(peak_at));
-    let (peak_fleet, peak_ids) = match peak_day {
+    let (peak_fleet, peak_ids, peak_scripted) = match peak_day {
         Some(day) => fleet_on(ss, ds, day, peak_at, &mut clock),
-        None => (PeakDay { date: ymd(from), ..PeakDay::default() }, Vec::new()),
+        None => (PeakDay { date: ymd(from), ..PeakDay::default() }, Vec::new(), 0),
     };
 
     let mut voices = [0u64; 3];
@@ -360,43 +404,61 @@ pub fn build(input: Input) -> (Recap, Extra) {
     }
     let all_voices: u64 = voices.iter().sum();
 
-    let mut project_rows: HashMap<&str, (u64, u64, Ms, Ms)> = HashMap::new();
+    let mut project_rows: HashMap<&str, (&str, Option<&str>, bool, u64, u64, Ms, Ms)> = HashMap::new();
     for (i, s) in ss.iter().enumerate() {
-        let (Some(l), Some(a), Some(b)) = (labels[i].as_deref(), s.intervals.first(), s.intervals.last()) else { continue };
-        let row = project_rows.entry(l).or_insert((0, 0, a.0, b.1));
-        row.2 = row.2.min(a.0);
-        row.3 = row.3.max(b.1);
+        let (Some(p), Some(a), Some(b)) = (refs[i].as_ref(), s.intervals.first(), s.intervals.last()) else { continue };
+        let row = project_rows.entry(p.key.as_str()).or_insert((p.label.as_str(), p.group.as_deref(), p.bucket, 0, 0, a.0, b.1));
+        row.5 = row.5.min(a.0);
+        row.6 = row.6.max(b.1);
         if !ds[i].subagent {
-            row.0 += 1;
+            row.3 += 1;
         }
-        row.1 += ds[i].prompts.iter().filter(|p| p.ts >= from_ms && p.ts <= to_ms).count() as u64;
+        row.4 += ds[i].prompts.iter().filter(|pr| pr.ts >= from_ms && pr.ts <= to_ms).count() as u64;
     }
-    let mut projects: Vec<ProjectUsage> = project_rows
+    let mut keyed_projects: Vec<(String, ProjectUsage)> = project_rows
         .iter()
-        .filter(|(_, r)| r.0 > 0)
-        .map(|(l, (sessions, prompts, a, b))| ProjectUsage {
-            label: l.to_string(),
-            sessions: *sessions,
-            prompts: *prompts,
-            minutes: project_work.get(l).map_or(0, Minutes::count),
-            minutes_alone: project_work.get(l).map_or(0, |m| m.overlap(&alone)),
-            first_activity: ymd(clock.day(*a)),
-            last_activity: ymd(clock.day(*b)),
-            sources: Vec::new(),
-            stack: Vec::new(),
-            tool_mix: Vec::new(),
-            shipping: Shipping::default(),
+        .filter(|(_, r)| r.3 > 0 && !r.2)
+        .map(|(&k, &(label, group, _, sessions, prompts, a, b))| {
+            (
+                k.to_string(),
+                ProjectUsage {
+                    label: label.to_string(),
+                    group: group.map(str::to_string),
+                    sessions,
+                    prompts,
+                    minutes: project_work.get(k).map_or(0, Minutes::count),
+                    minutes_alone: project_work.get(k).map_or(0, |m| m.overlap(&alone)),
+                    first_activity: ymd(clock.day(a)),
+                    last_activity: ymd(clock.day(b)),
+                    sources: Vec::new(),
+                    stack: Vec::new(),
+                    tool_mix: Vec::new(),
+                    shipping: Shipping::default(),
+                },
+            )
         })
         .collect();
-    projects.sort_by(|a, b| b.minutes_alone.cmp(&a.minutes_alone).then(b.prompts.cmp(&a.prompts)).then(a.label.cmp(&b.label)));
-    let n_projects = projects.len() as u64;
-    projects.truncate(PROJECTS_SHOWN);
-    crate::project::fill(&mut projects, &labels, ss);
+    keyed_projects.sort_by(|(ka, a), (kb, b)| {
+        b.minutes_alone
+            .cmp(&a.minutes_alone)
+            .then(b.prompts.cmp(&a.prompts))
+            .then(a.label.cmp(&b.label))
+            .then(ka.cmp(kb))
+    });
+    let n_projects = keyed_projects
+        .iter()
+        .map(|(k, p)| (p.group.is_some(), p.group.as_deref().unwrap_or(k.as_str())))
+        .collect::<HashSet<_>>()
+        .len() as u64;
+    keyed_projects.truncate(PROJECTS_SHOWN);
+    let mut file_id = crate::project::FileIdentity::new(ss, &refs);
+    crate::project::fill(&mut keyed_projects, &refs, ss, &mut file_id);
+    let projects: Vec<ProjectUsage> = keyed_projects.into_iter().map(|(_, p)| p).collect();
 
     let mut files: HashSet<u64> = HashSet::new();
     let (mut tool_calls, mut spawns, mut commits, mut prs, mut tests) = (0u64, 0u64, 0u64, 0u64, 0u64);
-    for s in ss {
-        files.extend(s.files.iter().copied());
+    for (i, s) in ss.iter().enumerate() {
+        files.extend(s.files.iter().filter_map(|p| file_id.key(p, s.cwd.as_deref(), refs[i].as_ref())));
         tool_calls += s.tool_calls as u64;
         spawns += s.spawns as u64;
         commits += s.commits as u64;
@@ -406,6 +468,8 @@ pub fn build(input: Input) -> (Recap, Extra) {
 
     let top_level = ds.iter().filter(|d| !d.subagent).count() as u64;
     let n_sub = ds.len() as u64 - top_level;
+    let scripted_sessions = ds.iter().filter(|d| d.is_scripted()).count() as u64;
+    let interactive_sessions = top_level.saturating_sub(scripted_sessions);
     let agent_started = ds.iter().filter(|d| !d.subagent && d.started_by_agents()).count() as u64;
 
     let mut sessions_first: BTreeMap<&'static str, (u64, Ms, Ms)> = BTreeMap::new();
@@ -436,12 +500,11 @@ pub fn build(input: Input) -> (Recap, Extra) {
     }
     let mut sources = Vec::new();
     let mut partial = false;
-    for (source, n_homes, retention) in [
-        (PromptSource::Claude, homes[0], retention_days[0]),
-        (PromptSource::Codex, homes[1], retention_days[1]),
-        (PromptSource::Pi, homes[2], retention_days[2]),
-        (PromptSource::T3, app_record as u64, None),
-    ] {
+    let source_specs = SourceId::ALL
+        .into_iter()
+        .map(|s| (PromptSource::of(s), homes[s as usize], retention_days[s as usize]))
+        .chain(std::iter::once((PromptSource::T3, app_record as u64, None)));
+    for (source, n_homes, retention) in source_specs {
         if n_homes == 0 {
             continue;
         }
@@ -473,6 +536,7 @@ pub fn build(input: Input) -> (Recap, Extra) {
             sessions: kept,
             prompts_from: ymd(clock.day(prompts_from)),
             sessions_from: ymd(clock.day(sessions_from)),
+            agent_work_from: ses.map(|(_, a, _)| ymd(clock.day(a))),
             retention_days: retention,
             last_activity: ymd(clock.day(last)),
         });
@@ -485,40 +549,78 @@ pub fn build(input: Input) -> (Recap, Extra) {
     let empty = ymd(from);
     let active_days = (0..n_days).filter(|&d| prompts_by_day[d] > 0 || work_by_day[d].0 > 0).count() as u64;
 
-    let mut active_parallel: Vec<f64> = (0..n_days).filter(|&d| work_by_day[d].0 > 0).map(|d| max_by_day[d] as f64).collect();
+    let mut interactive_edges: Vec<(Ms, i32)> = Vec::new();
+    for (s, d) in ss.iter().zip(ds) {
+        if d.is_scripted() {
+            continue;
+        }
+        for &(a, b) in &s.intervals {
+            interactive_edges.push((a, 1));
+            interactive_edges.push((b, -1));
+        }
+    }
+    interactive_edges.sort_by(|x, y| x.0.cmp(&y.0).then(x.1.cmp(&y.1)));
+    let (mut i_live, mut i_peak) = (0i32, 0i32);
+    let mut i_max_by_day = vec![0u64; n_days];
+    let mut i_cur_day = 0usize;
+    for (t, e) in interactive_edges {
+        let d = day_index(&mut clock, t).unwrap_or(if t < from_ms { 0 } else { n_days - 1 });
+        while i_cur_day < d {
+            i_cur_day += 1;
+            i_max_by_day[i_cur_day] = i_max_by_day[i_cur_day].max(i_live.max(0) as u64);
+        }
+        i_live += e;
+        i_max_by_day[d] = i_max_by_day[d].max(i_live.max(0) as u64);
+        if i_live > i_peak {
+            i_peak = i_live;
+        }
+    }
+    let mut active_parallel: Vec<f64> = i_max_by_day.iter().copied().filter(|&m| m > 0).map(|m| m as f64).collect();
     let active_work_days = active_parallel.len() as u64;
     let mut weeks_by_family: HashMap<&'static str, HashSet<i64>> = HashMap::new();
-    for s in ss {
+    let mut active_weeks: HashSet<i64> = HashSet::new();
+    let mut interactive_source_sessions: HashMap<SourceId, u64> = HashMap::new();
+    for (s, d) in ss.iter().zip(ds) {
+        if d.is_scripted() {
+            continue;
+        }
         for r in &s.responses {
             weeks_by_family.entry(model::family(&s.models[r.model as usize])).or_default().insert(r.ts.div_euclid(7 * 86_400_000));
         }
+        for x in &s.intervals {
+            active_weeks.insert(x.0.div_euclid(7 * 86_400_000));
+        }
+        if !d.subagent && !s.intervals.is_empty() {
+            *interactive_source_sessions.entry(s.source).or_default() += 1;
+        }
     }
-    let active_weeks: HashSet<i64> = ss.iter().flat_map(|s| s.intervals.iter().map(|x| x.0.div_euclid(7 * 86_400_000))).collect();
     let mut families: Vec<&'static str> = weeks_by_family
         .iter()
         .filter(|(f, w)| **f != "other" && ratio(w.len() as u64, active_weeks.len() as u64) >= archetype::STEADY_WEEKS)
         .map(|(f, _)| *f)
         .collect();
     families.sort();
-    let source_sessions: Vec<u64> = ["claude-code", "codex", "pi"].iter().map(|k| sessions_first.get(k).map_or(0, |s| s.0)).collect();
-    let sources_in_use = source_sessions.iter().filter(|&&n| ratio(n, top_level) >= archetype::STEADY_SHARE).count() as u64;
+    let sources_in_use = SourceId::ALL
+        .iter()
+        .filter(|k| ratio(interactive_source_sessions.get(k).copied().unwrap_or(0), interactive_sessions) >= archetype::STEADY_SHARE)
+        .count() as u64;
     let prompts_without_session = orphan_prompts.iter().filter(|p| p.ts >= from_ms && p.ts <= to_ms).count() as u64;
     let features = Features {
         minutes: work.count(),
         prompts: all_prompts.len() as u64,
         prompts_without_session,
         active_days,
-        peak_parallel: peak.max(0) as u64,
+        peak_parallel: i_peak.max(0) as u64,
         median_parallel: median(&mut active_parallel),
         minutes_alone: alone.count(),
         minutes_alone_overnight: overnight,
         longest_run_minutes: longest_run.minutes,
-        median_run_minutes: median_run,
+        median_run_minutes: round(median_run, 1),
         runs: run_minutes.len() as u64,
         active_work_days,
         prompts_with_session,
         interruptions,
-        sessions: top_level,
+        sessions: interactive_sessions,
         agent_started,
         deepest,
         families,
@@ -526,9 +628,37 @@ pub fn build(input: Input) -> (Recap, Extra) {
     };
 
     let session_days = SourceId::ALL.map(|source| sessions_first.get(source.id()).map(|&(_, ts, _)| clock.day(ts)));
+    let expired_sources = SourceId::ALL.map(|source| {
+        sources.iter().any(|s| {
+            s.id == source.id()
+                && !s.prompts_from.is_empty()
+                && !s.sessions_from.is_empty()
+                && s.prompts_from < s.sessions_from
+        })
+    });
+    let in_period = |t: Ms| t >= from_ms && t <= to_ms;
+    fn label(r: Option<&crate::project::ProjectRef>) -> Option<&str> {
+        r.filter(|r| !r.bucket).map(|r| r.label.as_str())
+    }
+    let mut foldered: HashMap<Ms, u32> = HashMap::new();
+    for &(ts, _) in orphan_folders {
+        *foldered.entry(ts).or_default() += 1;
+    }
+    let unfoldered = orphan_prompts.iter().filter(|p| {
+        let left = foldered.get_mut(&p.ts).filter(|n| **n > 0);
+        left.map(|n| *n -= 1).is_none()
+    });
+    let chapter_prompts = session_prompts
+        .iter()
+        .map(|(i, p)| (p.ts, label(refs[*i].as_ref())))
+        .chain(orphan_folders.iter().zip(&orphan_refs).map(|(&(ts, _), r)| (ts, label(r.as_ref()))))
+        .chain(unfoldered.map(|p| (p.ts, None)))
+        .filter(|(ts, _)| in_period(*ts))
+        .collect::<Vec<_>>();
     let timeline = Timeline {
         months: monthly.finish(&sources, &prompts_by_day, &work, &max_by_day, &present, &mut clock),
-        generations: models.generations(&session_days, &mut clock),
+        generations: models.generations(&session_days, &expired_sources, &mut clock),
+        chapters: behaviour::chapters(chapter_prompts.into_iter(), &mut clock),
     };
     let (models, tokens) = models.finish(&mut clock);
 
@@ -545,8 +675,10 @@ pub fn build(input: Input) -> (Recap, Extra) {
         coverage: Coverage {
             prompts_from: all_prompts.first().map_or(empty.clone(), |p| ymd(clock.day(p.ts))),
             agent_work_from: first_work.map_or(empty.clone(), |t| ymd(clock.day(t))),
-            partial,
+            partial: partial || skipped_records > 0 || truncated_records > 0,
             prompts_without_session,
+            skipped_records: (skipped_records > 0).then_some(skipped_records),
+            truncated_records: (truncated_records > 0).then_some(truncated_records),
         },
         sources,
         totals: Totals {
@@ -554,6 +686,7 @@ pub fn build(input: Input) -> (Recap, Extra) {
             sessions: top_level,
             subagent_sessions: n_sub,
             agent_started_sessions: agent_started,
+            scripted_sessions,
             tool_calls,
             tokens,
             active_days,
@@ -580,17 +713,23 @@ pub fn build(input: Input) -> (Recap, Extra) {
             alone_by_weekday_hour: alone_grid,
             longest_run,
             median_run_minutes: round(median_run, 1),
+            runs: run_stats,
+            standout_runs,
+            tool_mix: behaviour::all_tools(ss),
+            unattended,
         },
         trust: Trust {
             corrections: Steps { count: corrections, rate: round(ratio(corrections, prompts_with_session), 4), by_day: corrections_by_day },
             interruptions: Steps { count: interruptions, rate: round(ratio(interruptions, prompts_with_session), 4), by_day: interruptions_by_day },
         },
         fleet: Fleet {
-            peak_parallel: PeakParallel { sessions: peak.max(0) as u64, at: clock.iso(peak_at), session_ids: peak_ids },
+            peak_parallel: PeakParallel { sessions: peak.max(0) as u64, at: clock.iso(peak_at), session_ids: peak_ids, scripted: peak_scripted },
             max_parallel_by_day: max_by_day,
             subagents_spawned: spawns,
             deepest_delegation: deepest,
             peak_day: peak_fleet,
+            sessions_by_day,
+            agent_started_by_day,
         },
         voices: Voices { person: voices[0], agent: voices[1], uncertain: voices[2], app_record_share: round(ratio(app_voices, all_voices), 4) },
         projects,
@@ -598,14 +737,19 @@ pub fn build(input: Input) -> (Recap, Extra) {
         archetype: archetype::pick(&features),
         timeline,
     };
-    (recap, Extra { alone_by_window, prompts_with_session, longest_run_records })
+    let behaviour = crate::dossier::Behaviour {
+        labels: refs.iter().map(|r| r.as_ref().filter(|r| !r.bucket).map(|r| r.label.clone())).collect(),
+        runs: runs.iter().filter(|r| r.ms > 0).map(|r| crate::dossier::RunView { session: r.session, start: r.start, ms: r.ms, stopped: r.ended_by == RunEnd::Stop }).collect(),
+        stretches,
+    };
+    (recap, Extra { behaviour, alone_by_window, prompts_with_session, longest_run_records })
 }
 
 /// Every session working between `day_start` and `day_end`, with its first
 /// and last moment of work inside that day, and the ids of those working at
 /// `peak_at`. Over `FLEET_MAX`, the sessions live at the peak come first,
 /// then the longest.
-fn fleet_on(ss: &[SessionSummary], ds: &[Decision], day: NaiveDate, peak_at: Ms, clock: &mut Clock) -> (PeakDay, Vec<u64>) {
+fn fleet_on(ss: &[SessionSummary], ds: &[Decision], day: NaiveDate, peak_at: Ms, clock: &mut Clock) -> (PeakDay, Vec<u64>, u64) {
     let day_start = clock.start_of(day);
     let day_end = clock.start_of(day.succ_opt().unwrap());
     let mut rows: Vec<(bool, Ms, Ms, usize)> = Vec::new();
@@ -626,10 +770,20 @@ fn fleet_on(ss: &[SessionSummary], ds: &[Decision], day: NaiveDate, peak_at: Ms,
     }
     let total = rows.len() as u64;
     let active: HashSet<usize> = rows.iter().map(|r| r.3).collect();
-    let started_by_agents = rows.iter().filter(|r| {
+    let peak_scripted = rows.iter().filter(|r| r.0 && ds[r.3].is_scripted()).count() as u64;
+    let (mut started_by_person, mut started_by_agents, mut started_by_script, mut started_by_unknown) = (0u64, 0u64, 0u64, 0u64);
+    for r in &rows {
         let d = &ds[r.3];
-        d.start == Start::Agent || d.subagent || d.parent.is_some_and(|p| active.contains(&p))
-    }).count() as u64;
+        if d.start == Start::Agent || d.subagent || (d.start != Start::Script && d.parent.is_some_and(|p| active.contains(&p))) {
+            started_by_agents += 1;
+        } else if d.start == Start::Script {
+            started_by_script += 1;
+        } else if d.start == Start::Unknown {
+            started_by_unknown += 1;
+        } else {
+            started_by_person += 1;
+        }
+    }
     if rows.len() > FLEET_MAX {
         rows.sort_by(|x, y| y.0.cmp(&x.0).then((y.2 - y.1).cmp(&(x.2 - x.1))).then(x.1.cmp(&y.1)));
         rows.truncate(FLEET_MAX);
@@ -654,10 +808,12 @@ fn fleet_on(ss: &[SessionSummary], ds: &[Decision], day: NaiveDate, peak_at: Ms,
     (PeakDay {
         date: ymd(day),
         total,
-        started_by_person: total - started_by_agents,
+        started_by_person,
         started_by_agents,
+        started_by_script,
+        started_by_unknown,
         sessions,
-    }, live)
+    }, live, peak_scripted)
 }
 
 #[cfg(test)]
@@ -694,12 +850,15 @@ mod tests {
         a.emit(Event::Activity { ts: 62 * m });
         let s = a.finish(0).unwrap();
         let mut runs = Vec::new();
-        runs_of(0, &s, &[0, 61 * m], &mut runs);
-        let got: Vec<(Ms, Ms, u32)> = runs.iter().map(|r| (r.start, r.ms, r.tool_calls)).collect();
-        assert_eq!(got, vec![(0, 43 * m, 2), (60 * m, 0, 0), (61 * m, m, 0)]);
+        runs_of(0, &s, &[0, 61 * m], &[], &mut runs);
+        let got: Vec<(Ms, Ms, u32, RunEnd)> = runs.iter().map(|r| (r.start, r.ms, r.tool_calls, r.ended_by)).collect();
+        assert_eq!(got, vec![(0, 43 * m, 2, RunEnd::Quiet), (60 * m, 0, 0, RunEnd::Prompt), (61 * m, m, 0, RunEnd::Quiet)]);
         runs.clear();
-        runs_of(0, &s, &[-7 * 24 * 60 * m, 61 * m], &mut runs);
+        runs_of(0, &s, &[-7 * 24 * 60 * m, 61 * m], &[], &mut runs);
         assert_eq!(runs[0].start, 0, "a prompt long before the session's records does not start its run");
+        runs.clear();
+        runs_of(0, &s, &[0, 61 * m], &[61 * m], &mut runs);
+        assert_eq!(runs[1].ended_by, RunEnd::Stop, "a run the person stopped ends by a stop");
     }
 
     #[test]

@@ -13,6 +13,8 @@ use tiny_skia::{Paint, PathBuilder, Pixmap, Stroke, Transform};
 /// docs/SPEC.md, How your year changed: the months that qualify, and when the current month may be one.
 const MIN_ACTIVE_DAYS: u64 = 5;
 const MIN_PRESENT_MINUTES: f64 = 20.0 * 60.0;
+const STEADY_ACTIVE_DAYS: u64 = 20;
+const STEADY_PRESENT_MINUTES: f64 = 8.0 * 60.0;
 const CURRENT_FROM_DAY: u32 = 21;
 const MIN_MONTHS: usize = 3;
 
@@ -78,24 +80,110 @@ pub fn year_of(r: &Recap) -> Option<Year> {
     }
     let (ty, tm, td) = day_of(&r.period.to).or_else(|| day_of(&r.generated_at))?;
     let now = key(ty, tm);
-    let rows: std::collections::BTreeMap<i32, &crate::recap::TimelineRow> = r.timeline.months.iter().filter_map(|x| Some((month_key(&x.month)?, &x.all))).collect();
-    let qualifies = |k: i32, row: &crate::recap::TimelineRow| {
-        (k < now || (k == now && td >= CURRENT_FROM_DAY)) && row.active_days >= MIN_ACTIVE_DAYS && row.present_minutes >= MIN_PRESENT_MINUTES
+    let rows: std::collections::BTreeMap<i32, &crate::recap::TimelineMonth> = r.timeline.months.iter().filter_map(|x| Some((month_key(&x.month)?, x))).collect();
+    let clamp = |v: f64| if v.is_finite() && v > 0.0 { v } else { 0.0 };
+    let qualifies_row = |k: i32, row: &crate::recap::TimelineRow| {
+        let present = clamp(row.present_minutes);
+        (k < now || (k == now && td >= CURRENT_FROM_DAY))
+            && ((row.active_days >= MIN_ACTIVE_DAYS && present >= MIN_PRESENT_MINUTES)
+                || (row.active_days >= STEADY_ACTIVE_DAYS && present >= STEADY_PRESENT_MINUTES))
     };
-    let good: Vec<i32> = rows.iter().filter(|(k, row)| qualifies(**k, row)).map(|(k, _)| *k).collect();
+    let raw_good: Vec<i32> = rows.iter().filter(|(k, m)| qualifies_row(**k, &m.all)).map(|(k, _)| *k).collect();
+    if raw_good.len() < MIN_MONTHS {
+        return None;
+    }
+    let (raw_a, raw_b) = (raw_good[0], raw_good[raw_good.len() - 1]);
+    let fmt_ym = |k: i32| format!("{:04}-{:02}", k.div_euclid(12), k.rem_euclid(12) + 1);
+    let raw_first = fmt_ym(raw_a);
+    let raw_last = fmt_ym(raw_b);
+    let non_t3: Vec<&crate::recap::Source> = r.sources.iter().filter(|s| !s.id.is_empty() && s.id != "t3").collect();
+    let expired: std::collections::HashSet<&str> = non_t3
+        .iter()
+        .filter(|s| {
+            let (Some(pf), Some(sf)) = (s.prompts_from.as_deref(), s.sessions_from.as_deref()) else {
+                return false;
+            };
+            let sf_ym = sf.get(0..7).unwrap_or("");
+            pf < sf && sf_ym > raw_first.as_str() && sf_ym <= raw_last.as_str()
+        })
+        .map(|s| s.id.as_str())
+        .collect();
+    let comparable: Option<Vec<&str>> = if expired.is_empty() {
+        None
+    } else {
+        let c: Vec<&str> = non_t3
+            .iter()
+            .filter(|s| {
+                !expired.contains(s.id.as_str())
+                    && s.sessions > 0
+                    && s.sessions_from.as_deref().is_some_and(|sf| !sf.is_empty())
+            })
+            .map(|s| s.id.as_str())
+            .collect();
+        if c.is_empty() {
+            return None;
+        }
+        Some(c)
+    };
+    let row_for = |m: &crate::recap::TimelineMonth| -> crate::recap::TimelineRow {
+        match &comparable {
+            None => m.all.clone(),
+            Some(ids) => {
+                if let Some(comp) = &m.comparable {
+                    return comp.clone();
+                }
+                let mut agent = 0.0;
+                let mut present = 0.0;
+                let mut days = 0u64;
+                let mut run = 0.0f64;
+                let mut parallel = 0u64;
+                for id in ids {
+                    if let Some(s) = m.sources.get(*id) {
+                        agent += clamp(s.agent_minutes);
+                        present += clamp(s.present_minutes);
+                        days = days.saturating_add(s.active_days);
+                        run = run.max(clamp(s.longest_run_minutes));
+                        parallel = parallel.saturating_add(s.max_parallel);
+                    }
+                }
+                crate::recap::TimelineRow {
+                    agent_minutes: agent,
+                    present_minutes: clamp(m.all.present_minutes).min(present),
+                    active_days: m.all.active_days.min(days),
+                    longest_run_minutes: clamp(m.all.longest_run_minutes).min(run),
+                    max_parallel: m.all.max_parallel.min(parallel),
+                }
+            }
+        }
+    };
+    let good: Vec<i32> = if comparable.is_some() {
+        rows.iter().filter(|(k, m)| qualifies_row(**k, &row_for(m))).map(|(k, _)| *k).collect()
+    } else {
+        raw_good
+    };
     if good.len() < MIN_MONTHS {
         return None;
+    }
+    if comparable.is_some() {
+        let total_agent: f64 = good.iter().filter_map(|k| rows.get(k)).map(|m| clamp(row_for(m).agent_minutes)).sum();
+        if !(total_agent > 0.0) {
+            return None;
+        }
     }
     let (a, b) = (good[0], good[good.len() - 1]);
     let months = (a..=b)
         .map(|k| {
-            let row = rows.get(&k).copied().filter(|row| qualifies(k, row));
+            let row = rows.get(&k).map(|m| row_for(m)).filter(|row| qualifies_row(k, row));
+            let ratio = row.as_ref().map(|x| {
+                let present = clamp(x.present_minutes);
+                if present > 0.0 { clamp(x.agent_minutes) / present } else { 0.0 }
+            });
             Month {
                 y: k.div_euclid(12),
                 m: (k.rem_euclid(12) + 1) as u32,
-                ratio: row.map(|x| x.agent_minutes / x.present_minutes),
-                run_minutes: row.map(|x| x.longest_run_minutes).unwrap_or(0.0),
-                parallel: row.map(|x| x.max_parallel).unwrap_or(0),
+                ratio,
+                run_minutes: row.as_ref().map(|x| clamp(x.longest_run_minutes)).unwrap_or(0.0),
+                parallel: row.as_ref().map(|x| x.max_parallel).unwrap_or(0),
             }
         })
         .collect();
@@ -104,17 +192,22 @@ pub fn year_of(r: &Recap) -> Option<Year> {
 
 /// As the scene draws it: one decimal under 100, whole above.
 pub fn ratio_text(r: f64) -> String {
-    let tenth = (r * 10.0).round() / 10.0;
+    let v = if r.is_finite() && r > 0.0 { r } else { 0.0 };
+    let tenth = (v * 10.0).round() / 10.0;
+    let tenth = if tenth == 0.0 { 0.0 } else { tenth };
     if tenth < 100.0 {
         format!("{tenth:.1}")
     } else {
-        format!("{}", r.round())
+        format!("{}", v.round())
     }
 }
 
 /// "14.6 h", as the scene labels a run.
 pub fn run_text(minutes: f64) -> String {
-    format!("{:.1} h", (minutes / 60.0 * 10.0).round() / 10.0)
+    let m = if minutes.is_finite() && minutes > 0.0 { minutes } else { 0.0 };
+    let h = (m / 60.0 * 10.0).round() / 10.0;
+    let h = if h == 0.0 { 0.0 } else { h };
+    format!("{h:.1} h")
 }
 
 /// The three pairs, first month then last, each with its label: what the card draws and `wywo-render check` prints.
@@ -433,8 +526,45 @@ mod tests {
 
     #[test]
     fn numbers_read_as_the_scene_draws_them() {
-        assert_eq!([ratio_text(1.649), ratio_text(12.25), ratio_text(99.96), ratio_text(140.4)], ["1.6", "12.3", "100", "140"]);
-        assert_eq!([run_text(108.0), run_text(876.0), run_text(20.0)], ["1.8 h", "14.6 h", "0.3 h"]);
+        assert_eq!([ratio_text(1.649), ratio_text(12.25), ratio_text(99.96), ratio_text(140.4), ratio_text(-0.0001)], ["1.6", "12.3", "100", "140", "0.0"]);
+        assert_eq!([run_text(108.0), run_text(876.0), run_text(20.0), run_text(-0.01)], ["1.8 h", "14.6 h", "0.3 h", "0.0 h"]);
+    }
+
+    #[test]
+    fn comparable_year_uses_comparable_denominator_and_excludes_prompt_only_sources() {
+        let disjoint: Recap = serde_json::from_value(json!({
+            "schema": 1,
+            "generatedAt": "2026-04-05T10:00:00+00:00",
+            "period": { "from": "2026-01-01", "to": "2026-04-05" },
+            "sources": [
+                { "id": "claude-code", "sessions": 30, "promptsFrom": "2026-01-01", "sessionsFrom": "2026-03-01" },
+                { "id": "codex", "sessions": 40, "promptsFrom": "2026-01-01", "sessionsFrom": "2026-01-01" }
+            ],
+            "agentWork": { "minutes": 4800 },
+            "timeline": {
+                "months": [
+                    { "month": "2026-01", "all": { "agentMinutes": 1200.0, "presentMinutes": 1200.0, "longestRunMinutes": 60.0, "maxParallel": 1, "activeDays": 10 }, "sources": { "codex": { "agentMinutes": 1200.0, "presentMinutes": 1200.0, "longestRunMinutes": 60.0, "maxParallel": 1, "activeDays": 10 } } },
+                    { "month": "2026-02", "all": { "agentMinutes": 1200.0, "presentMinutes": 1200.0, "longestRunMinutes": 60.0, "maxParallel": 1, "activeDays": 10 }, "sources": { "codex": { "agentMinutes": 1200.0, "presentMinutes": 1200.0, "longestRunMinutes": 60.0, "maxParallel": 1, "activeDays": 10 } } },
+                    { "month": "2026-03", "all": { "agentMinutes": 2400.0, "presentMinutes": 3600.0, "longestRunMinutes": 120.0, "maxParallel": 3, "activeDays": 20 }, "sources": { "claude-code": { "agentMinutes": 1200.0, "presentMinutes": 2400.0, "longestRunMinutes": 120.0, "maxParallel": 2, "activeDays": 10 }, "codex": { "agentMinutes": 1200.0, "presentMinutes": 1200.0, "longestRunMinutes": 60.0, "maxParallel": 1, "activeDays": 10 } } }
+                ]
+            }
+        })).unwrap();
+        assert_eq!(shown(&disjoint), Some(("January".into(), "March".into(), [s("1.0", "1.0"), s("1.0 h", "1.0 h"), s("1", "1")])));
+
+        let mut prompt_only = disjoint.clone();
+        prompt_only.sources[1].sessions = 0;
+        prompt_only.sources[1].sessions_from = None;
+        assert!(year_of(&prompt_only).is_none());
+
+        let mut with_union = disjoint.clone();
+        with_union.timeline.months[2].comparable = Some(crate::recap::TimelineRow {
+            agent_minutes: 4800.0,
+            present_minutes: 1200.0,
+            longest_run_minutes: 90.0,
+            max_parallel: 2,
+            active_days: 10,
+        });
+        assert_eq!(shown(&with_union), Some(("January".into(), "March".into(), [s("1.0", "4.0"), s("1.0 h", "1.5 h"), s("1", "2")])));
     }
 
     /// The headline pair, scaled to a 270 px-wide thumbnail, keeps a cap height of at least 18 px on every size: what
