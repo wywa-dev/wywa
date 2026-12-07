@@ -135,7 +135,9 @@ mode.attach(recap, { sample: [], dossiers: {} }, ${JSON.stringify(box)}, (agents
 await mode.done();
 console.log(JSON.stringify(mode.slot()));
 `;
-    const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/PROXY$|^ANTHROPIC_|^CLAUDE|^OPENAI_|^CODEX|^T3CODE/i.test(k)));
+    // The box is the person's whole home, so no XDG folder may point outside it: GitHub's Linux runners set
+    // XDG_CONFIG_HOME to the real home's .config, where wywa would find no smarter-mode choice and send nothing.
+    const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/PROXY$|^ANTHROPIC_|^CLAUDE|^OPENAI_|^CODEX|^T3CODE|^XDG_/i.test(k)));
     const r = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
       encoding: "utf8", timeout: 60_000, env: { ...clean, HOME: box, PATH: `${bin}:${clean.PATH}`, CANARY_SECRET: "never-passed", ...env },
     });
@@ -177,6 +179,8 @@ for (const [name, setup] of Object.entries(cases)) {
   }
   const patterns = slot.data?.patterns ?? [];
   check(`${name}: a pattern that repeats what the person typed is dropped`, Object.values(canaries(patterns)).every((n) => n === 0) && patterns.every((p) => p.kind === "delegates"));
+  // Every other check of a case passes when nothing is sent, so the clean case must show that something was.
+  if (name === "clean") check("clean: each agent is sent its own history, and nothing is withheld", AGENTS.every((agent) => summary.clean[agent].canaries[agent] > 0) && !summary.clean.withheld.length, summary.clean.withheld.join("; "));
   if (name === "env") {
     check("env: claude is sent nothing, and the terminal says why", summary.env.claude.calls === 0 && /claude no messages and no dossier: ANTHROPIC_BASE_URL/.test(stderr));
     check("env: codex still reads its own, and writes the notes in claude's place", summary.env.codex.kinds.includes("dossier") && summary.env.codex.kinds.includes("notes") && summary.env.codex.canaries.codex > 0);

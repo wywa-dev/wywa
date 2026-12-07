@@ -851,7 +851,8 @@ impl FileIdentity {
             }
             if let Some(p) = pref.as_ref().filter(|p| !p.bucket) {
                 if let Some(dir_root) = p.key.strip_prefix("dir:") {
-                    if !dir_root.contains("/worktrees/") && !dir_root.contains("/.worktrees/") {
+                    let low = dir_root.to_ascii_lowercase();
+                    if !low.contains("/worktrees/") && !low.contains("/.worktrees/") {
                         let canon = canonical_root_dir(dir_root);
                         id.register_root(&canon);
                     }
@@ -973,8 +974,9 @@ impl FileIdentity {
         }
         if let Some(proj) = project.filter(|p| !p.bucket) {
             if let Some(dir_root) = proj.key.strip_prefix("dir:") {
-                let canon_root = canonical_root_dir(dir_root);
-                if let Some(rel) = norm.strip_prefix(dir_root).and_then(|r| r.strip_prefix('/')) {
+                let norm_dir = folder_key(dir_root);
+                let canon_root = canonical_root_dir(&norm_dir);
+                if let Some(rel) = norm.strip_prefix(norm_dir.as_ref()).and_then(|r| r.strip_prefix('/')) {
                     return Some(hash(format!("dir:{canon_root}\0{rel}").as_bytes()));
                 }
                 if let Some(after) = norm.strip_prefix(&canon_root) {
@@ -1206,7 +1208,7 @@ mod tests {
         assert_eq!(project_label("/Users/x/WorkspaceApp/Agents/agent-11111111-2222-3333-4444-555555555555", &home, None).name(), "WorkspaceApp");
         assert_eq!(project_label("/Users/x/code/2026-05-10-spike-a1b2c3d4", &home, None).name(), "other");
 
-        let aurora_dir = ProjectRef { key: "dir:/users/x/code/aurora".into(), label: "aurora".into(), group: None, bucket: false };
+        let aurora_dir = ProjectRef { key: format!("dir:{}", folder_key("/Users/x/code/aurora")), label: "aurora".into(), group: None, bucket: false };
         let aurora_git = ProjectRef { key: "git:aurora".into(), label: "aurora".into(), group: None, bucket: false };
         let api_a = ProjectRef { key: "dir:/work/team-a/api".into(), label: "api".into(), group: None, bucket: false };
         let api_b = ProjectRef { key: "dir:/work/team-b/api".into(), label: "api".into(), group: None, bucket: false };
@@ -1225,6 +1227,34 @@ mod tests {
         assert_eq!(main, wt2);
         assert_eq!(git_main, git_wt);
         assert_ne!(a_file, b_file, "unrelated repos sharing basename must keep distinct file keys");
+
+        // Linux-shaped home layout with mixed-case repo, subfolder cwd, and mixed-case worktrees.
+        use crate::authorship::{decide, Input};
+        use crate::event::{Event, Sink, SourceId, Tokens};
+        use crate::session::SessionAcc;
+        let make = |id: &str, cwd: &str, edit: &str, ts: i64| {
+            let mut acc = SessionAcc::new(SourceId::Codex, id.into(), 0, i64::MAX);
+            acc.emit(Event::Session { id: Some(id), parent: None, cwd: Some(cwd), origin: None });
+            acc.emit(Event::Prompt { ts, key: ts as u64, text: "edit", quoted: false });
+            acc.emit(Event::Response { ts: ts + 500, key: None, model: "gpt-5", tokens: Tokens::default() });
+            acc.emit(Event::FileEdit { ts: ts + 1000, path: edit });
+            acc.emit(Event::Activity { ts: ts + 62_000 });
+            acc.finish(0).unwrap()
+        };
+        let linux_sessions = [
+            make("lnx-main", "/home/x/code/Aurora", "/home/x/code/Aurora/src/lib.rs", 1_000),
+            make("lnx-sub", "/home/x/code/Aurora/packages/ui", "/home/x/code/Aurora/src/lib.rs", 100_000),
+            make("lnx-wt", "/home/x/.t3/Worktrees/Aurora/feat-1", "/home/x/.t3/Worktrees/Aurora/feat-1/src/lib.rs", 200_000),
+        ];
+        let linux_out = decide(Input { sessions: &linux_sessions, history: vec![], app: None });
+        let linux_refs = labels_for(&linux_sessions, &linux_out.decisions, "/home/x", &HashMap::new());
+        let mut linux_id = FileIdentity::new(&linux_sessions, &linux_refs);
+        let k_lnx_main = linux_id.key("/home/x/code/Aurora/src/lib.rs", linux_sessions[0].cwd.as_deref(), linux_refs[0].as_ref());
+        let k_lnx_sub = linux_id.key("/home/x/code/Aurora/src/lib.rs", linux_sessions[1].cwd.as_deref(), linux_refs[1].as_ref());
+        let k_lnx_wt = linux_id.key("/home/x/.t3/Worktrees/Aurora/feat-1/src/lib.rs", linux_sessions[2].cwd.as_deref(), linux_refs[2].as_ref());
+        assert!(k_lnx_main.is_some());
+        assert_eq!(k_lnx_main, k_lnx_sub);
+        assert_eq!(k_lnx_main, k_lnx_wt);
     }
 
     #[test]
