@@ -246,17 +246,18 @@ impl SessionAcc {
         self.turns = Some(crate::dossier::Turns::default());
     }
 
-    /// The session's sampled messages, when its route's allowlist passed. A Pi session's go to the agent its model
-    /// family names, for a scan that routes Pi by family to decide on.
-    pub fn take_sample(&mut self) -> Option<Sample> {
+    /// The session's sampled messages, when the scan samples for its agent (`permitted`) and its route's allowlist
+    /// passed. A Pi session's go to the agent its model family names when that agent is permitted, and otherwise to no
+    /// one, so they take no place in the sample.
+    pub fn take_sample(&mut self, permitted: &[SourceId]) -> Option<Sample> {
         if self.excluded_id().is_some() {
             return None;
         }
         if self.s.source == SourceId::Pi {
-            let agent = self.turns.as_ref()?.pi_route()?;
+            let agent = self.turns.as_ref()?.pi_route().filter(|agent| permitted.contains(agent))?;
             return self.sample.take().map(|s| s.route(agent));
         }
-        if self.allowed_route() { self.sample.take() } else { None }
+        if permitted.contains(&self.s.source) && self.allowed_route() { self.sample.take() } else { None }
     }
 
     fn allowed_route(&self) -> bool {
@@ -630,6 +631,19 @@ mod tests {
         assert_eq!(verdicts, [Some("orchestrator brief"), Some("loop"), Some("loop"), Some("loop"), None]);
         assert!(s.msgs[4].correction);
         assert!(s.first.words > 0 && !s.first.alt.is_empty());
+    }
+
+    #[test]
+    fn a_session_gives_its_sample_only_to_a_scan_that_samples_for_its_agent() {
+        let sampled = |permitted: &[SourceId]| {
+            let mut a = SessionAcc::new(SourceId::ClaudeCode, "s".into(), 0, i64::MAX);
+            a.sample_messages();
+            a.emit(Event::Model { name: "claude-opus-4-6" });
+            a.emit(Event::Prompt { ts: 1, key: 1, text: "fix the build", quoted: false });
+            a.take_sample(permitted).is_some()
+        };
+        assert!(sampled(&[SourceId::ClaudeCode]));
+        assert!(!sampled(&[SourceId::Codex]), "a scan sampling for codex alone gets no claude rows, whoever calls it");
     }
 
     #[test]

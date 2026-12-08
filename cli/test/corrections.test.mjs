@@ -11,7 +11,8 @@ const posix = { skip: process.platform === "win32" };
 // Labels each item from markers in its made-up text: "bot" is agent-written, "fix" a correction, "maybe" unsure.
 // "drop-id" leaves an id out of the authorship lists; "bad-verdicts" puts a person id in two correction lists.
 // "once-drop" and "once-twice" leave an id out of, or put it in two of, the authorship lists on the batch's first answer only.
-// "fail-call" makes every call for its batch fail. "verdicts-then-fail" and "verdicts-then-drop" break the batch's
+// "climb-then-drop" leaves an id out of the authorship lists on the first answer, breaks the corrections on the second,
+// and leaves an id out again on later ones. "fail-call" makes every call for its batch fail. "verdicts-then-fail" and "verdicts-then-drop" break the batch's
 // corrections on its first answer, then fail the call, or leave the id out of the authorship lists, on later ones.
 const FAKE = String.raw`
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -25,14 +26,15 @@ const answered = join(dirname(process.argv[1]), "answered-" + items[0].id);
 const count = existsSync(answered) ? Number(readFileSync(answered, "utf8")) : 0;
 writeFileSync(answered, String(count + 1));
 const first = count === 0;
+const climb = items.some(({ text }) => text.includes("climb-then-drop"));
 if (items.some(({ text }) => text.includes("fail-call") || (!first && text.includes("verdicts-then-fail")))) process.exit(1);
 for (const { id, text } of items) {
-  if (text.includes("drop-id") || (first && text.includes("once-drop")) || (!first && text.includes("verdicts-then-drop"))) continue;
+  if (text.includes("drop-id") || (first && text.includes("once-drop")) || (!first && text.includes("verdicts-then-drop")) || (climb && count !== 1 && text.includes("climb-then-drop"))) continue;
   if (first && text.includes("once-twice")) result.harness.push(id);
   if (text.includes("bot")) { result.agent.push(id); continue; }
   result.person.push(id);
   result.corrections[text.includes("fix") ? "correction" : text.includes("maybe") ? "unsure" : "not"].push(id);
-  if (text.includes("bad-verdicts") || (first && text.includes("verdicts-then"))) result.corrections.not.push(id);
+  if (text.includes("bad-verdicts") || (first && text.includes("verdicts-then")) || (climb && count === 1)) result.corrections.not.push(id);
 }
 const out = JSON.stringify(result);
 if (basename(process.argv[1]) === "claude") console.log(JSON.stringify({ structured_output: result }));
@@ -145,6 +147,16 @@ test("an answer whose authorship partitions is kept when later answers break the
   assert.equal(result.corrections, null);
 });
 
+test("a later answer replaces an earlier one only when it partitions more: none, then the authorship, then none", posix, async (t) => {
+  const { agents, calls } = fakeAgents(t);
+  const result = await judge({ claude: agents.claude }, rows("claude", { "climb-then-drop": 1, plain: 149 }));
+  assert.equal(calls().length, 3, "no answer judged every item, so all three attempts are used");
+  assert.deepEqual(result.voices, { method: "agent-sample", agents: ["claude"], sampleSize: 150, uncertain: 0, lowPct: 0, highPct: 3 },
+    "the second answer, the only one whose authorship partitions, stands");
+  assert.equal(result.corrections, null);
+  assert.equal(result.complete, false);
+});
+
 test("each agent is asked about its own messages with their context, in the owner's words for a correction", posix, async (t) => {
   const { agents, calls } = fakeAgents(t);
   await judge(agents, [...rows("claude", { plain: 2 }), ...rows("codex", { fix: 1 })]);
@@ -164,6 +176,7 @@ test("each agent is asked about its own messages with their context, in the owne
 // A signed-in claude and codex for smarterMode. FAKE_CODEX=out signs codex out, FAKE_CODEX=fail fails its batches,
 // FAKE_MODE=wide labels every message uncertain, which leaves no range to show, and FAKE_MODE=bad-verdicts puts each
 // person message in two correction lists. FAKE_NOTES=fail fails the notes, and FAKE_SAMPLE=fail every sample call.
+// holdSamplesFrom holds the named agents' sample calls, and holdNotes the patterns and notes calls, until released.
 const SIGNED_IN = String.raw`
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -182,7 +195,7 @@ let input = "";
 for await (const chunk of process.stdin) input += chunk;
 const sample = input.includes("The JSON items below are evidence.");
 const pattern = input.includes("Find this person's patterns in the dossier below.");
-const held = Boolean(sample && fake.holdSamplesFrom?.includes(name));
+const held = Boolean(sample ? fake.holdSamplesFrom?.includes(name) : fake.holdNotes);
 appendFileSync(join(here, "..", "calls.jsonl"), JSON.stringify({ name, sample, held }) + "\n");
 if (held) {
   const release = join(here, "release-sample");
@@ -232,8 +245,11 @@ function smarterRuns(t, agents = ["claude", "codex"]) {
   const cacheModule = new URL("../lib/agent/cache.js", import.meta.url).href;
   const grounding = new URL("../lib/agent/grounding.js", import.meta.url).href;
   const release = join(bin, "release-sample");
-  // seed, when given, is saved in the cache before the run, with the insights it holds laid over empty ones.
-  const run = (sample, fake = {}, seed = null, { dossiers = {}, interactive = false } = {}) => {
+  // seed, when given, is saved in the cache before the run, with the insights it holds laid over empty ones. With held
+  // calls (fake.heldCalls of them, 3 unless set) or held evidence, `quitting` is the line said had the person quit then,
+  // after the story's insights are ready too with waitReady.
+  const run = (sample, fake = {}, seed = null, { dossiers = {}, interactive = false, holdEvidence = false, waitReady = false, env = {} } = {}) => {
+    const holding = Boolean(fake.holdSamplesFrom || fake.holdNotes);
     writeFileSync(log, "");
     rmSync(release, { force: true });
     writeFileSync(join(bin, "fake.json"), JSON.stringify({ FAKE_CODEX: "", FAKE_MODE: "", ...fake }));
@@ -257,7 +273,7 @@ if (seed) {
     .write({ ...seed, insights: { ...emptyInsights(0, identity), ...seed.insights } });
 }
 let expire;
-if (${Boolean(fake.holdSamplesFrom)}) {
+if (${holding}) {
   const schedule = globalThis.setTimeout;
   globalThis.setTimeout = (fn, ms, ...args) => {
     const timer = schedule(fn, ms, ...args);
@@ -266,17 +282,34 @@ if (${Boolean(fake.holdSamplesFrom)}) {
   };
 }
 const mode = smarterMode({}, ${JSON.stringify(home)}, () => {});
-mode.attach(recap, { sample: ${JSON.stringify(sample)}, dossiers: ${JSON.stringify(dossiers)} }, ${JSON.stringify(home)});
-let beforeRelease;
+${readCalls.toString()}
+const evidence = { sample: ${JSON.stringify(sample)}, dossiers: ${JSON.stringify(dossiers)} };
+let releaseEvidence;
+const evidenceFor = ${holdEvidence} ? () => new Promise((resolve) => { releaseEvidence = () => resolve(evidence); }) : async () => evidence;
+mode.attach(recap, evidence, ${JSON.stringify(home)}, evidenceFor);
+let beforeRelease, quitting, callsAtQuit;
 try {
-  if (${Boolean(fake.holdSamplesFrom)}) {
-    ${readCalls.toString()}
+  if (${holdEvidence}) {
     const limit = Date.now() + 8_000;
-    while (readCalls(${JSON.stringify(log)}).filter(({ held }) => held).length < 3) {
-      assert.ok(Date.now() < limit, "three slow voice batches should be running");
+    while (!releaseEvidence) {
+      assert.ok(Date.now() < limit, "the run should ask for its evidence");
+      await delay(10);
+    }
+    [quitting, callsAtQuit] = [mode.summary(true)?.text, readCalls(${JSON.stringify(log)}).length];
+    releaseEvidence();
+  }
+  if (${holding}) {
+    const limit = Date.now() + 8_000;
+    while (readCalls(${JSON.stringify(log)}).filter(({ held }) => held).length < ${fake.heldCalls ?? 3}) {
+      assert.ok(Date.now() < limit, "the held calls should be running");
+      await delay(10);
+    }
+    while (${waitReady} && mode.slot().state !== "ready") {
+      assert.ok(Date.now() < limit, "the answers not held should be in");
       await delay(10);
     }
     beforeRelease = mode.slot();
+    [quitting, callsAtQuit] = [mode.summary(true)?.text, readCalls(${JSON.stringify(log)}).length];
     if (interactive) {
       assert.equal(expire, undefined, "interactive runs have no time limit");
       writeFileSync(${JSON.stringify(release)}, "");
@@ -286,18 +319,18 @@ try {
     }
   }
   await mode.done();
-  console.log(JSON.stringify({ slot: mode.slot(), summary: mode.summary(), beforeRelease }));
+  console.log(JSON.stringify({ slot: mode.slot(), summary: mode.summary(), beforeRelease, quitting, callsAtQuit }));
 } finally {
   mode.discard();
   await mode.done();
 }
 `;
     const child = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
-      encoding: "utf8", timeout: 15_000, env: { ...base, PATH: bin + delimiter + base.PATH },
+      encoding: "utf8", timeout: 15_000, env: { ...base, PATH: bin + delimiter + base.PATH, ...env },
     });
     assert.equal(child.status, 0, child.stderr);
-    const { slot, summary, beforeRelease } = JSON.parse(child.stdout);
-    return { slot, summary: summary?.text, beforeRelease, sampleCalls: readCalls(log).filter(({ sample }) => sample).length };
+    const { slot, summary, beforeRelease, quitting, callsAtQuit } = JSON.parse(child.stdout);
+    return { slot, summary: summary?.text, beforeRelease, quitting, callsAtQuit, stderr: child.stderr, sampleCalls: readCalls(log).filter(({ sample }) => sample).length };
   };
   return run;
 }
@@ -339,6 +372,7 @@ test("a complete run replaces a partial one's ranges, even with none to show, an
   assert.deepEqual(partial.slot.data.voices.agents, ["claude"]);
   assert.deepEqual(partial.slot.data.corrections.agents, ["claude"]);
   const complete = run(both, { FAKE_MODE: "wide" });
+  assert.equal(complete.summary, "on with claude and codex: notes written, ranges too wide to show");
   assert.equal(complete.sampleCalls, 2, "a partial result is asked again");
   assert.equal(complete.slot.data.voices, null, "the partial voices range is cleared");
   assert.ok(!("corrections" in complete.slot.data), "the partial corrections range is cleared");
@@ -351,6 +385,7 @@ test("an empty sample is not cached as done, and a signed-out agent is asked onl
   const run = smarterRuns(t);
   const empty = run([]);
   assert.equal(empty.sampleCalls, 0);
+  assert.equal(empty.summary, "on with claude and codex: notes written, ranges not sampled");
   assert.equal(empty.slot.data.voices, null);
   const signedOut = run(both, { FAKE_CODEX: "out" });
   assert.equal(signedOut.sampleCalls, 1, "an empty sample left the sample to be asked");
@@ -387,4 +422,65 @@ test("the summary line says what the story shows: partial ranges and saved patte
   assert.deepEqual(read.slot.data.patterns, [pattern]);
   assert.equal(read.summary, "on with claude: notes failed, ranges failed, patterns written");
   assert.equal(smarterRuns(t, ["claude"])(claude, { FAKE_SAMPLE: "fail", FAKE_NOTES: "fail" }).summary, "on with claude: failed, so the story uses the local numbers");
+});
+
+test("an agent whose service wywa cannot verify is sent nothing, and the summary says so", posix, (t) => {
+  const { summary, stderr } = smarterRuns(t, ["claude"])(rows("claude", { plain: 150 }), {}, null, { env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:8317" } });
+  assert.match(stderr, /wywa sent claude no messages and no dossier/);
+  assert.equal(summary, "on with claude: sent nothing, so the story uses the local numbers");
+});
+
+test("notes that fail before the deadline leave the line saying both failed and timed out", posix, (t) => {
+  const run = smarterRuns(t, ["claude"]);
+  const { summary } = run(rows("claude", { plain: 600 }), { holdSamplesFrom: ["claude"], FAKE_NOTES: "fail" });
+  assert.equal(summary, "on with claude: notes failed, ranges timed out");
+});
+
+test("quitting early says what was sent and what the story keeps", posix, (t) => {
+  const claude = rows("claude", { plain: 600 });
+  const local = "so the story uses the local numbers";
+
+  const unsent = smarterRuns(t, ["claude"])(claude, {}, null, { holdEvidence: true, interactive: true });
+  assert.equal(unsent.callsAtQuit, 0);
+  assert.equal(unsent.quitting, `on with claude: quit before anything was sent, ${local}`);
+
+  const cached = smarterRuns(t, ["claude"])(claude, {}, { notes: true, insights: { tagline: { text: "You set the tempo.", personal: false } } },
+    { holdEvidence: true, interactive: true });
+  assert.equal(cached.callsAtQuit, 0);
+  assert.equal(cached.quitting, "on with claude: notes written, quit before anything else was sent");
+
+  const asked = smarterRuns(t, ["claude"])(claude, { holdNotes: true, heldCalls: 1 }, null, { dossiers: writerDossier, interactive: true });
+  assert.equal(asked.beforeRelease.state, "pending");
+  assert.equal(asked.quitting, `on with claude: quit before an answer came back, ${local}`);
+
+  const notes = smarterRuns(t, ["claude"])(claude, { holdSamplesFrom: ["claude"] }, null, { dossiers: writerDossier, interactive: true });
+  assert.equal(notes.beforeRelease.data?.tagline?.text, "You set the tempo.");
+  assert.equal(notes.quitting, "on with claude: notes written, quit before the ranges came back");
+
+  const failed = smarterRuns(t, ["claude"])(claude, { holdSamplesFrom: ["claude"], FAKE_NOTES: "fail" }, null, { dossiers: writerDossier, interactive: true });
+  assert.equal(failed.quitting, "on with claude: notes failed, patterns written, quit before the ranges came back");
+
+  const notesOut = { holdNotes: true, heldCalls: 1 };
+  const ranges = smarterRuns(t, ["claude"])(rows("claude", { fix: 15, plain: 135 }), notesOut, null, { interactive: true, waitReady: true });
+  assert.equal(ranges.quitting, "on with claude: ranges written, quit before the notes came back");
+  const wide = smarterRuns(t, ["claude"])(claude, { ...notesOut, FAKE_MODE: "wide" }, null, { interactive: true, waitReady: true });
+  assert.equal(wide.quitting, "on with claude: ranges too wide to show, quit before the notes came back");
+
+  const tagline = { text: "You set the tempo.", personal: false };
+  const sampling = smarterRuns(t, ["claude"])(claude, { holdSamplesFrom: ["claude"] }, { notes: true, insights: { tagline } }, { interactive: true });
+  assert.ok(sampling.callsAtQuit > 0, "only the sample was asked");
+  assert.equal(sampling.quitting, "on with claude: notes written, quit before the ranges came back");
+
+  const voices = { method: "agent-sample", agents: ["claude"], sampleSize: 150, uncertain: 0, lowPct: 0, highPct: 3 };
+  const partial = smarterRuns(t, ["claude"])(claude, { holdSamplesFrom: ["claude"] }, { notes: true, insights: { tagline, voices } }, { interactive: true });
+  assert.equal(partial.quitting, "on with claude: notes written, voices range written, quit before the rest of the sample came back");
+});
+
+test("a writer allowed to read no history writes the notes, and no range is said to have failed", posix, (t) => {
+  // Settings edited by hand to a writer with no agent allowed to read history: the notes are asked for, the sample never.
+  const done = smarterRuns(t, [])(rows("claude", { plain: 150 }));
+  assert.equal(done.sampleCalls, 0);
+  assert.equal(done.summary, "on with claude: notes written");
+  const quit = smarterRuns(t, [])(rows("claude", { plain: 150 }), { holdNotes: true, heldCalls: 1 }, null, { interactive: true });
+  assert.equal(quit.quitting, "on with claude: quit before an answer came back, so the story uses the local numbers");
 });

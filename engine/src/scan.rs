@@ -280,7 +280,7 @@ struct ScannedFile {
     future: u64,
 }
 
-fn scan_file(job: &Job, order: usize, pi_files: &pi::Files, from: Ms, to: Ms, future_cutoff: Ms, sample: Option<&Mutex<Sample>>, app: Option<&AppRecord>) -> io::Result<ScannedFile> {
+fn scan_file(job: &Job, order: usize, pi_files: &pi::Files, from: Ms, to: Ms, future_cutoff: Ms, sample: Option<(&Mutex<Sample>, &[SourceId])>, app: Option<&AppRecord>) -> io::Result<ScannedFile> {
     let file = open_input(&job.canonical_path)?;
     let mut acc = SessionAcc::new(job.source, String::new(), from, to);
     if sample.is_some() {
@@ -365,9 +365,9 @@ fn scan_file(job: &Job, order: usize, pi_files: &pi::Files, from: Ms, to: Ms, fu
     c.bad = bad;
     c.decoded_bytes = decoded;
     let excluded = acc.excluded_id().map(str::to_ascii_lowercase);
-    let local = acc.take_sample();
+    let local = sample.and_then(|(_, permitted)| acc.take_sample(permitted));
     let session = acc.finish(job.size);
-    if let (Some(pool), Some(local), Some(session)) = (sample, local, &session) {
+    if let (Some((pool, _)), Some(local), Some(session)) = (sample, local, &session) {
         let app_voices = app.and_then(|record| record.sessions.get(&session.id.to_ascii_lowercase()))
             .is_some_and(|record| record.started_by != Who::System);
         if !app_voices {
@@ -426,7 +426,7 @@ pub fn scan_all(jobs: &[Job], from: Ms, to: Ms, future_cutoff: Ms, sample: &[Sou
     let pool = (!sample.is_empty()).then(Mutex::<Sample>::default);
     let pi_files = pi_parent_files(jobs);
     // Jobs come largest first. One file per task, so the largest files never share one thread's block.
-    let results: Vec<_> = jobs.par_iter().enumerate().with_max_len(1).map(|(order, job)| scan_file(job, order, &pi_files, from, to, future_cutoff, pool.as_ref().filter(|_| sample.contains(&job.source) || (pi_family && job.source == SourceId::Pi)), app)).collect();
+    let results: Vec<_> = jobs.par_iter().enumerate().with_max_len(1).map(|(order, job)| scan_file(job, order, &pi_files, from, to, future_cutoff, pool.as_ref().filter(|_| sample.contains(&job.source) || (pi_family && job.source == SourceId::Pi)).map(|p| (p, sample)), app)).collect();
     let mut out = Scans { sample: pool.map(|p| p.into_inner().unwrap()), ..Scans::default() };
     let mut seen: HashMap<_, Vec<&Path>> = HashMap::new();
     let mut pi_ids: HashMap<(SourceId, String), (String, usize, bool)> = HashMap::new();

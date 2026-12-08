@@ -476,5 +476,8 @@ fn non_activity_and_corrupt_lines_never_inflate_counts() {
     want["generatedAt"] = json!("");
     got["engine"]["scanMs"] = json!(0);
     want["engine"]["scanMs"] = json!(0);
+    // The version moves with every release; what this fixture pins is what the engine counts.
+    got["engine"]["version"] = json!("");
+    want["engine"]["version"] = json!("");
     assert_eq!(got, want, "non-activity/golden.json does not match what the engine writes");
 }

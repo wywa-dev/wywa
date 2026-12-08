@@ -14,6 +14,12 @@ export const PI_ROUTES = ["direct", "family", "off"];
 /** With no terminal, how long the command waits for the agents before it writes what it has. */
 const UNATTENDED_MS = 90_000;
 
+/** The summary's words for the sampled ranges the story shows, or null when it shows none. */
+function rangesShown({ voices, corrections } = {}) {
+  if (voices && corrections) return "ranges written";
+  return voices || corrections ? `${voices ? "voices" : "corrections"} range written` : null;
+}
+
 export function smarterMode(options, home, onChange, interrupt) {
   const caller = options.factsOut || options.insights || process.env.CLAUDECODE || process.env.CODEX_THREAD_ID || process.env.T3CODE_THREAD_ID;
   const isClaude = Boolean(process.env.CLAUDECODE);
@@ -36,9 +42,13 @@ export function smarterMode(options, home, onChange, interrupt) {
   let activeRun;
   let settled = false;
   let abandoned = false;
-  // What the terminal's summary line says of this run: who was asked, why no sampled range shows when none does, and
+  // What the terminal's summary line says of this run: who was asked, whether anything was handed to them yet, which
+  // parts (notes, ranges) were asked for and which are still to come, why no sampled range shows when none does, and
   // whether the mode already said it was turned off.
   let asked = [];
+  let sent = false;
+  let started = new Set();
+  let waiting = new Set();
   let rangeStatus = null;
   let toldOff = false;
   let resolveScan;
@@ -103,6 +113,9 @@ export function smarterMode(options, home, onChange, interrupt) {
     if (abandoned) return;
     // A writer signed out is passed over as a withheld one is: another agent the person allowed writes in its place.
     asked = [];
+    sent = false;
+    started = new Set();
+    waiting = new Set();
     rangeStatus = null;
     if (!pref.agents.concat(pref.agent).some((name) => agents[name]) || !(data.recap.totals?.prompts > 0 || data.recap.totals?.sessions > 0)) {
       if (!agents[pref.agent]) tellAway(pref.agent, null);
@@ -131,6 +144,10 @@ export function smarterMode(options, home, onChange, interrupt) {
     const base = writer ? buildFactsPack(recap, tier, writer) : null;
     const deadline = !interactive ? setTimeout(() => controller.abort(), UNATTENDED_MS) : null;
     const isCurrent = () => !abandoned && activeRun === controller;
+    const send = (...request) => {
+      if (isCurrent()) sent = true;
+      return runAgent(...request);
+    };
     const update = (patch, merge) => {
       if (!isCurrent()) return;
       saved = { ...saved, ...patch, insights: merge(saved.insights ?? emptyInsights(tier, identity, base?.threadId)) };
@@ -149,7 +166,7 @@ export function smarterMode(options, home, onChange, interrupt) {
       : evidence.then(async ({ dossiers }) => {
         const dossier = scopedDossier(dossiers?.[name], tier);
         if (!dossier || signal.aborted) return [];
-        const response = await runAgent(name, scope[name], patternsRequest(dossier), signal);
+        const response = await send(name, scope[name], patternsRequest(dossier), signal);
         if (!response || signal.aborted) return null;
         const own = (recap.projects ?? []).filter((p) => (p.sources ?? []).includes(AGENT_SOURCE[name])).map((p) => p.label);
         const found = groundPatterns(response, dossier, recap, { route: name, tier, withheld: tier === 1 ? names.filter((label) => !own.includes(label)) : names });
@@ -164,7 +181,7 @@ export function smarterMode(options, home, onChange, interrupt) {
       const patterns = (own ?? []).map(({ kind, title, body }) => ({ kind, title, body }));
       const dossier = dossiers?.[writer] ?? null;
       const pack = buildFactsPack(recap, tier, writer, dossier);
-      return { pack, dossier, response: runAgent(writer, agents[writer], notesRequest(pack, patterns), signal) };
+      return { pack, dossier, response: send(writer, agents[writer], notesRequest(pack, patterns), signal) };
     }).catch(() => null);
     const notes = notesQueued?.then(async (queued) => {
       if (!queued) return;
@@ -174,7 +191,10 @@ export function smarterMode(options, home, onChange, interrupt) {
       const shown = dossierTexts(dossier);
       const clean = groundInsights(raw, pack, recap, identity, { echo: shown });
       update({ notes: true }, ({ voices, corrections, patterns: kept }) => ({ ...clean, patterns: kept ?? [], voices, ...(corrections && { corrections }) }));
-    }).catch(() => {});
+    }).catch(() => {}).finally(() => {
+      if (isCurrent()) waiting.delete("notes");
+    });
+    if (notes) for (const set of [started, waiting]) set.add("notes");
     const sampling = Object.fromEntries(open.map((name) => [name, scope[name]]));
     const answered = open.length > 0 && open.every((name) => saved.sampledAgents?.includes(name));
     if (answered) rangeStatus = "too wide to show";
@@ -182,6 +202,7 @@ export function smarterMode(options, home, onChange, interrupt) {
       if (signal.aborted) return;
       const requests = authorshipRequests(sample, sampling);
       if (!requests.length) return void (rangeStatus = "not sampled");
+      if (isCurrent()) sent = true;
       const { voices, corrections, complete } = await refineVoices(requests, sampling, signal);
       if (complete && isCurrent()) rangeStatus = "too wide to show";
       if (!voices && !corrections && !complete) return;
@@ -190,7 +211,9 @@ export function smarterMode(options, home, onChange, interrupt) {
         : { ...insights, voices: voices ?? insights.voices, ...((corrections ?? kept) && { corrections: corrections ?? kept }) });
     }).catch(() => {}).finally(() => {
       if (isCurrent() && signal.aborted && !rangeStatus) rangeStatus = "timed out";
+      if (isCurrent()) waiting.delete("ranges");
     });
+    if (judged) for (const set of [started, waiting]) set.add("ranges");
     work = Promise.all([notes, judged, ...Object.values(read)]).then(() => {
       clearTimeout(deadline);
       if (!isCurrent()) return;
@@ -198,6 +221,23 @@ export function smarterMode(options, home, onChange, interrupt) {
       onChange();
     });
     await work;
+  }
+
+  /** The summary's words for a run the person quit: what the story keeps, and what was never sent or never came back. */
+  function quitLine() {
+    const patterns = saved.insights?.patterns;
+    const shown = rangesShown(saved.insights);
+    const over = (part) => sent && started.has(part) && !waiting.has(part);
+    const kept = [
+      saved.notes ? "notes written" : over("notes") ? "notes failed" : null,
+      shown ?? (over("ranges") ? `ranges ${rangeStatus ?? "failed"}` : null),
+      !saved.notes && patterns?.length ? "patterns written" : null,
+    ].filter(Boolean);
+    const local = "so the story uses the local numbers";
+    if (!sent) return kept.length ? `${kept.join(", ")}, quit before anything else was sent` : `quit before anything was sent, ${local}`;
+    if (!kept.length) return `quit before an answer came back, ${local}`;
+    const left = [waiting.has("notes") && "the notes", waiting.has("ranges") && (shown ? "the rest of the sample" : "the ranges")].filter(Boolean);
+    return `${kept.join(", ")}, quit before ${left.length ? left.join(" and ") : "the rest"} came back`;
   }
 
   return {
@@ -227,22 +267,21 @@ export function smarterMode(options, home, onChange, interrupt) {
     /**
      * The terminal's line on the smarter mode, `final` once its agents are done, or null when it was never offered, an
      * agent runs wywa, or the person just turned it off with `a`. It says what the story shows, from the saved insights.
-     * `quitting` names work the person left before it finished.
+     * `quitting` says what the person left: whether anything was sent, what the story keeps, and what never came back.
      */
     summary(quitting = false) {
       if (caller || !pref || abandoned) return null;
       if (!enabled()) return toldOff ? null : { final: true, text: "off" };
       const who = `on with ${(asked.length ? asked : [pref.agent]).join(" and ")}`;
       const line = (text) => ({ final: settled, text: `${who}: ${text}` });
-      if (!settled) return line(quitting ? "stopped before the notes and ranges were written" : "writing the notes and ranges");
-      if (!asked.length) return line("sent nothing, so the story uses the local numbers");
+      if (!settled) return line(quitting ? quitLine() : "writing the notes and ranges");
+      if (!asked.length && !sent) return line("sent nothing, so the story uses the local numbers");
       const { voices, corrections, patterns } = saved.insights ?? {};
       const timedOut = rangeStatus === "timed out";
       if (!saved.notes && !voices && !corrections && !patterns?.length && !timedOut) return line("failed, so the story uses the local numbers");
       if (saved.notes && voices && corrections && !timedOut) return line("notes and ranges written");
-      const ranges = voices && corrections ? "ranges written"
-        : voices || corrections ? `${voices ? "voices" : "corrections"} range written`
-          : `ranges ${rangeStatus ?? "failed"}`;
+      // A range never asked for, as when no agent may read history, is not said to have failed.
+      const ranges = rangesShown(saved.insights) ?? (started.has("ranges") || rangeStatus ? `ranges ${rangeStatus ?? "failed"}` : null);
       const timeout = timedOut && (voices || corrections) ? "sampling timed out" : null;
       const kept = !saved.notes && patterns?.length ? "patterns written" : null;
       return line([`notes ${saved.notes ? "written" : "failed"}`, ranges, timeout, kept].filter(Boolean).join(", "));
