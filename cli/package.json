@@ -1,6 +1,6 @@
 {
   "name": "wywa",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "while you were away: an animated story of what your coding agents ran without you. Private by default.",
   "keywords": [
     "claude-code",
@@ -32,10 +32,10 @@
     "node": ">=18"
   },
   "optionalDependencies": {
-    "wywa-darwin-arm64": "0.1.0",
-    "wywa-darwin-x64": "0.1.0",
-    "wywa-linux-x64": "0.1.0",
-    "wywa-linux-arm64": "0.1.0",
-    "wywa-win32-x64": "0.1.0"
+    "wywa-darwin-arm64": "0.1.1",
+    "wywa-darwin-x64": "0.1.1",
+    "wywa-linux-x64": "0.1.1",
+    "wywa-linux-arm64": "0.1.1",
+    "wywa-win32-x64": "0.1.1"
   }
 }
