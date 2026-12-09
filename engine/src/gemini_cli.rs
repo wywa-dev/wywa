@@ -127,7 +127,7 @@ fn tool_ran(status: Option<&str>) -> bool {
     )
 }
 
-fn read_one(path: &Path, from: Ms, to: Ms) -> (Option<SessionSummary>, u64, u64) {
+fn read_one(path: &Path, from: Ms, to: Ms, export_meta: bool) -> (Option<SessionSummary>, u64, u64) {
     let Ok(meta) = fs::metadata(path) else { return (None, 0, 0) };
     let bytes = meta.len();
     if bytes > MAX_SESSION_FILE_BYTES {
@@ -137,18 +137,25 @@ fn read_one(path: &Path, from: Ms, to: Ms) -> (Option<SessionSummary>, u64, u64)
     let Ok(o) = serde_json::from_reader::<_, GeminiSession>(BufReader::new(file)) else {
         return (None, bytes, 0);
     };
-    let sid = o
-        .session_id
-        .as_deref()
-        .filter(|s| !s.is_empty())
-        .map(str::to_ascii_lowercase)
-        .unwrap_or_else(|| {
-            path.file_stem()
+    let (sid, from_filename) = match o.session_id.as_deref().filter(|s| !s.is_empty()) {
+        Some(s) => (s.to_ascii_lowercase(), false),
+        None => {
+            let stem = path
+                .file_stem()
                 .and_then(|s| s.to_str())
                 .unwrap_or("gemini")
-                .to_ascii_lowercase()
-        });
+                .to_ascii_lowercase();
+            let non_canon = !crate::session::is_canonical_id(&stem);
+            (stem, non_canon)
+        }
+    };
     let mut acc = SessionAcc::new(SourceId::GeminiCli, sid.clone(), from, to);
+    if export_meta {
+        acc.enable_export_meta();
+    }
+    if from_filename {
+        acc.mark_id_from_filename();
+    }
     acc.emit(Event::Session { id: Some(&sid), parent: None, cwd: None, origin: None });
     for m in o.messages {
         let Some(ts) = m.timestamp.as_deref().and_then(|s| parse_ts(s.as_bytes())) else {
@@ -221,11 +228,16 @@ fn read_one(path: &Path, from: Ms, to: Ms) -> (Option<SessionSummary>, u64, u64)
     (acc.finish(bytes), bytes, 0)
 }
 
+#[cfg(test)]
 pub fn read(paths: &[PathBuf], from: Ms, to: Ms) -> ReadResult {
+    read_with_options(paths, from, to, false)
+}
+
+pub fn read_with_options(paths: &[PathBuf], from: Ms, to: Ms, export_meta: bool) -> ReadResult {
     // Cap concurrent file parsing so large JSON files do not spike RSS across all cores.
     let items: Vec<(Option<SessionSummary>, u64, u64)> = paths
         .chunks(4)
-        .flat_map(|chunk| chunk.par_iter().map(|p| read_one(p, from, to)).collect::<Vec<_>>())
+        .flat_map(|chunk| chunk.par_iter().map(|p| read_one(p, from, to, export_meta)).collect::<Vec<_>>())
         .collect();
     let mut sessions = Vec::new();
     let mut bytes = 0u64;

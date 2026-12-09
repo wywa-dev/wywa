@@ -123,7 +123,13 @@ const fullscreen = new Fullscreen(stage, fsBtn, () => {
   if (notesOpen()) placeNotes();
   if (cardPreviewOpen()) placeCardPreview();
 });
-const openOnPlayScreen = () => !q.has("paused") && !q.has("t");
+const seekParam = (): number | null => {
+  const raw = q.get("t");
+  if (raw === null || !raw.trim()) return null;
+  const v = Number(raw);
+  return Number.isFinite(v) ? v : null;
+};
+const openOnPlayScreen = () => !q.has("paused") && seekParam() === null;
 const frameTime = () => (playScreen.active ? PLAY_STILL_MS : pos);
 
 let story: Story | null = null;
@@ -758,7 +764,7 @@ async function load(recap: Recap, fromSample: boolean, again?: { at: number; can
     built.dispose();
     return false;
   }
-  const startAt = clampTime(again?.at ?? Number(q.get("t") ?? 0), built.durationMs);
+  const startAt = clampTime(again?.at ?? seekParam() ?? 0, built.durationMs);
   const showPlay =
     drop !== undefined
       ? !q.has("paused") && (playScreen.active || !sound.unlocked)

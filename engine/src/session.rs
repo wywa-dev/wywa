@@ -69,8 +69,10 @@ pub struct Msg {
     pub loop_key: Option<u64>,
     pub template: Option<u64>,
     pub correction: bool,
+    pub first: Option<FirstMessage>,
 }
 
+#[derive(Clone)]
 pub struct ResponseRec {
     pub ts: Ms,
     pub key: Option<u64>,
@@ -99,6 +101,14 @@ pub struct SessionSummary {
     pub sample_route: bool,
     pub source: SourceId,
     pub id: String,
+    /// True when `id` fell back to a non-canonical transcript filename or folder name and must be salted on export.
+    pub id_from_filename: bool,
+    /// True when `parent` fell back to a non-canonical parent folder name and must be salted on export.
+    pub parent_from_filename: bool,
+    /// Original session UUID for Pi/Oh My Pi sessions, used for cross-machine deduplication.
+    pub dedup_id: Option<String>,
+    /// Content digest of the underlying transcript lines so same-ID files with different text stay distinct.
+    pub content_digest: Option<u64>,
     /// The session that started this one, by the file's own record.
     pub parent: Option<String>,
     pub origin: Origin,
@@ -106,6 +116,16 @@ pub struct SessionSummary {
     pub cwd: Option<String>,
     pub repo: Option<String>,
     pub repo_key: Option<String>,
+    /// Precomputed project reference from an imported session export (no paths).
+    pub precomputed_project: Option<Option<crate::project::ProjectRef>>,
+    /// Precomputed hashed file identities from an imported session export (no paths).
+    pub precomputed_file_keys: Option<Vec<u64>>,
+    /// Precomputed case-folded hashed file identities for cross-OS merging.
+    pub precomputed_file_keys_folded: Option<Vec<u64>>,
+    /// Precomputed timestamped hashed file edits from an imported session export.
+    pub precomputed_file_edits: Option<Vec<(u64, Ms)>>,
+    /// Precomputed case-folded timestamped hashed file edits for cross-OS merging.
+    pub precomputed_file_edits_folded: Option<Vec<(u64, Ms)>>,
     pub client: Option<String>,
     pub msgs: Vec<Msg>,
     pub first: FirstMessage,
@@ -120,11 +140,20 @@ pub struct SessionSummary {
     pub abort_before: HashMap<u64, Ms>,
     pub models: Vec<String>,
     pub responses: Vec<ResponseRec>,
+    /// Timestamped usage updates for responses that streamed across multiple timestamps (export only).
+    pub response_updates: Vec<ResponseRec>,
     pub tool_calls: u32,
     pub spawns: u32,
     pub commits: u32,
     pub pull_requests: u32,
     pub test_runs: u32,
+    /// Timestamps of spawn tool calls, commits, PRs, test runs, file edits and stack hits for exact clipping.
+    pub spawn_ts: Vec<Ms>,
+    pub commit_ts: Vec<(Ms, u32)>,
+    pub pr_ts: Vec<(Ms, u32)>,
+    pub test_ts: Vec<(Ms, u32)>,
+    pub file_edit_ts: Vec<(Ms, String)>,
+    pub stack_ts: Vec<(Ms, &'static str, u64)>,
     pub files: HashSet<String>,
     pub stack: Stack,
     /// Stretches of work: records at most `IDLE_GAP` apart, or `TOOL_GAP`
@@ -155,7 +184,9 @@ pub struct SessionAcc {
     s: SessionSummary,
     from: Ms,
     to: Ms,
+    record_export_meta: bool,
     response_index: HashMap<u64, usize>,
+    response_last_update: HashMap<u64, usize>,
     model_index: HashMap<String, u16>,
     first_msg: Option<(Ms, FirstMessage)>,
     first_user: Option<(Ms, bool)>,
@@ -172,6 +203,13 @@ pub struct SessionAcc {
 }
 
 pub fn model_on_route(source: SourceId, name: &str) -> bool {
+    if let Some((fam, _, _)) = crate::model::parse_unlisted_model(name) {
+        return match source {
+            SourceId::ClaudeCode => fam == "claude",
+            SourceId::Codex => fam == "gpt",
+            _ => false,
+        };
+    }
     match source {
         SourceId::ClaudeCode => name.starts_with("claude-") && !name.contains('@'),
         SourceId::Codex => (name.starts_with("gpt-") && !name.starts_with("gpt-oss"))
@@ -181,6 +219,515 @@ pub fn model_on_route(source: SourceId, name: &str) -> bool {
     }
 }
 
+const MULTI_VENDOR_ROUTERS: &[&str] = &[
+    "azure",
+    "bedrock",
+    "cerebras",
+    "fireworks",
+    "github-copilot",
+    "groq",
+    "nvidia-nim",
+    "opencode",
+    "openrouter",
+    "together",
+    "vertex",
+];
+
+const PRIVATE_CODENAME_DENYLIST: &[&str] = &[
+    "client", "customer", "tenant", "org", "corp", "company", "private", "internal", "custom",
+    "local", "fork", "staging", "prod", "production", "dev", "sandbox", "secret", "confidential",
+    "project", "team", "user", "personal", "my", "test", "finetune", "ft", "lora", "merged",
+    "tuned", "endpoint", "deploy", "deployment", "proxy", "alias", "wrapper", "faux",
+    "deterministic", "dummy", "mock", "fake",
+];
+
+const EXACT_PUBLIC_MODEL_IDS: &[&str] = &["k2p5", "big-pickle", "ox-alpha-free"];
+
+const WEIGHT_EXTENSIONS: &[&str] = &[
+    ".gguf",
+    ".ggml",
+    ".safetensors",
+    ".onnx",
+    ".bin",
+    ".mlx",
+    ".pt",
+    ".pth",
+    ".ckpt",
+    ".pb",
+    ".tflite",
+    ".h5",
+    ".weights",
+    ".pkl",
+    ".tar",
+    ".zip",
+    ".gz",
+    ".zst",
+];
+
+fn strip_public_model_tags(model: &str) -> Option<&str> {
+    let mut m = model;
+    if let Some(idx) = m.find('[') {
+        let tag = &m[idx..];
+        if !matches!(tag, "[1m]" | "[200k]" | "[128k]" | "[2m]") {
+            return None;
+        }
+        m = &m[..idx];
+    }
+    if let Some((head, tag)) = m.rsplit_once(':') {
+        let ok_tag = matches!(
+            tag,
+            "thinking" | "high" | "medium" | "low" | "xhigh" | "minimal" | "max" | "free"
+                | "exacto" | "nitro" | "floor" | "online" | "beta" | "extended" | "latest"
+        ) || (tag.len() <= 2 && tag.bytes().all(|b| b.is_ascii_digit()));
+        if !ok_tag {
+            return None;
+        }
+        m = head;
+    }
+    if let Some((head, ver)) = m.rsplit_once('@') {
+        let is_date = ver.len() == 8 && ver.bytes().all(|b| b.is_ascii_digit()) && (ver.starts_with("202") || ver.starts_with("203"));
+        let is_rev = ver.len() == 3 && ver.bytes().all(|b| b.is_ascii_digit());
+        if !is_date && !is_rev && !matches!(ver, "latest" | "default") {
+            return None;
+        }
+        m = head;
+    }
+    (!m.is_empty()).then_some(m)
+}
+
+fn is_numeric_version_tok(tok: &str) -> bool {
+    let t = tok.strip_prefix('v').unwrap_or(tok);
+    if t.is_empty() {
+        return false;
+    }
+    let mut parts = t.split('.');
+    parts.all(|p| !p.is_empty() && p.len() <= 4 && p.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn is_date_tok(tok: &str) -> bool {
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    (tok.len() == 8 && digits(tok) && (tok.starts_with("202") || tok.starts_with("203")))
+        || (tok.len() == 4 && digits(tok))
+        || (tok.len() == 2 && digits(tok))
+}
+
+fn is_size_tok(tok: &str) -> bool {
+    let b = tok.as_bytes();
+    if let Some(stem) = tok.strip_suffix('b') {
+        if is_numeric_version_tok(stem) && stem.len() <= 5 {
+            return true;
+        }
+        if let Some((x, y)) = stem.split_once('x') {
+            return is_numeric_version_tok(x) && x.len() <= 4 && is_numeric_version_tok(y) && y.len() <= 4;
+        }
+        if let Some(rest) = stem.strip_prefix('a').or_else(|| stem.strip_prefix('e')) {
+            return is_numeric_version_tok(rest) && rest.len() <= 4;
+        }
+    }
+    if let Some(stem) = tok.strip_suffix('k').or_else(|| tok.strip_suffix('m')).or_else(|| tok.strip_suffix('e')) {
+        return !stem.is_empty() && stem.len() <= 4 && stem.bytes().all(|c| c.is_ascii_digit());
+    }
+    b.len() == 4 && b.iter().all(u8::is_ascii_digit)
+}
+
+fn is_public_codename_tok(tok: &str) -> bool {
+    (3..=12).contains(&tok.len())
+        && tok.bytes().all(|b| b.is_ascii_lowercase())
+        && !PRIVATE_CODENAME_DENYLIST.contains(&tok)
+}
+
+fn is_known_variant_tok(tok: &str) -> bool {
+    matches!(
+        tok,
+        "latest" | "preview" | "exp" | "experimental" | "beta" | "alpha"
+            | "thinking" | "think" | "instruct" | "chat" | "code" | "coder"
+            | "fast" | "lite" | "mini" | "nano" | "micro" | "small" | "medium"
+            | "large" | "pro" | "plus" | "max" | "ultra" | "turbo" | "air"
+            | "high" | "low" | "xhigh" | "minimal" | "fp8" | "bf16" | "free"
+            | "reasoning" | "reasoner" | "vision" | "audio" | "realtime"
+            | "search" | "image" | "tts" | "transcribe" | "deep" | "research"
+            | "base" | "light" | "heavy" | "instant" | "next" | "super"
+            | "omni" | "vl" | "math" | "distill" | "zero" | "online"
+            | "default" | "standard" | "extra"
+            | "flash" | "tiered" | "auto" | "review" | "contributor"
+    )
+}
+
+fn is_version_like(tok: &str) -> bool {
+    is_numeric_version_tok(tok)
+        || tok.strip_suffix('o').is_some_and(is_numeric_version_tok)
+        || tok.strip_suffix('v').is_some_and(is_numeric_version_tok)
+        || tok.strip_prefix('v').is_some_and(is_numeric_version_tok)
+        || tok.strip_prefix('r').is_some_and(is_numeric_version_tok)
+        || tok.strip_prefix('k').is_some_and(is_numeric_version_tok)
+        || tok.strip_prefix('m').is_some_and(is_numeric_version_tok)
+}
+
+fn all_tokens_allowed(tokens: &[&str], extra: &[&str]) -> bool {
+    tokens.iter().all(|&tok| {
+        !tok.is_empty()
+            && (is_numeric_version_tok(tok)
+                || is_date_tok(tok)
+                || is_size_tok(tok)
+                || extra.contains(&tok)
+                || is_known_variant_tok(tok))
+    })
+}
+
+/// Validates `tokens`, permitting at most one unknown non-denylisted codename (3-12 lowercase
+/// letters) at an index accepted by `allow_codename_at`.
+fn tokens_with_codename(
+    tokens: &[&str],
+    extra: &[&str],
+    allow_codename_at: impl Fn(usize) -> bool,
+) -> bool {
+    let mut used_codename = false;
+    for (idx, &tok) in tokens.iter().enumerate() {
+        if tok.is_empty() {
+            return false;
+        }
+        if is_numeric_version_tok(tok)
+            || is_date_tok(tok)
+            || is_size_tok(tok)
+            || extra.contains(&tok)
+            || is_known_variant_tok(tok)
+        {
+            continue;
+        }
+        if !used_codename && allow_codename_at(idx) && is_public_codename_tok(tok) {
+            used_codename = true;
+            continue;
+        }
+        return false;
+    }
+    true
+}
+
+fn adjacent_to_version(tokens: &[&str], idx: usize) -> bool {
+    (idx > 0 && is_version_like(tokens[idx - 1]))
+        || (idx + 1 < tokens.len() && is_version_like(tokens[idx + 1]))
+}
+
+fn vendor_allows_model(provider: &str, raw_model: &str) -> bool {
+    let Some(base) = strip_public_model_tags(raw_model) else {
+        return false;
+    };
+    let tokens: Vec<&str> = base.split('-').collect();
+    match provider {
+        "anthropic" => {
+            if tokens.first() != Some(&"claude") || tokens.len() < 2 {
+                return false;
+            }
+            let rest = &tokens[1..];
+            let has_ver = rest.iter().any(|t| is_numeric_version_tok(t));
+            let has_known_tier = rest.iter().any(|t| matches!(*t, "opus" | "sonnet" | "haiku"));
+            tokens_with_codename(
+                rest,
+                &["opus", "sonnet", "haiku", "advisor", "computer", "use"],
+                |idx| !has_known_tier && has_ver && (idx == 0 || adjacent_to_version(rest, idx)),
+            )
+        }
+        "openai" => match tokens.as_slice() {
+            ["gpt", "oss", rest @ ..] => {
+                !rest.is_empty()
+                    && is_size_tok(rest[0])
+                    && rest.iter().all(|&t| {
+                        is_size_tok(t)
+                            || is_numeric_version_tok(t)
+                            || is_date_tok(t)
+                            || matches!(
+                                t,
+                                "safeguard" | "fp8" | "bf16" | "instruct" | "preview"
+                                    | "low" | "medium" | "high" | "xhigh" | "minimal" | "free"
+                            )
+                    })
+            }
+            ["gpt", "image" | "audio" | "realtime", rest @ ..] => {
+                all_tokens_allowed(rest, &["mini", "preview", "latest"])
+            }
+            ["gpt", ver, rest @ ..] => {
+                let valid_ver = is_numeric_version_tok(ver)
+                    || ver.strip_suffix('o').is_some_and(is_numeric_version_tok);
+                valid_ver
+                    && tokens_with_codename(
+                        rest,
+                        &["codex", "4o", "computer", "use"],
+                        |idx| idx == 0 || (idx > 0 && rest[idx - 1] == "codex") || adjacent_to_version(rest, idx),
+                    )
+            }
+            ["codex", rest @ ..] => {
+                let has_ver = rest.iter().any(|t| is_numeric_version_tok(t));
+                !rest.is_empty()
+                    && tokens_with_codename(rest, &["codex"], |idx| has_ver && adjacent_to_version(rest, idx))
+            }
+            ["chatgpt", ver, rest @ ..] => {
+                (ver == &"4o" || is_numeric_version_tok(ver)) && all_tokens_allowed(rest, &[])
+            }
+            [o, rest @ ..] if matches!(*o, "o1" | "o3" | "o4") => {
+                all_tokens_allowed(rest, &["codex"])
+            }
+            _ => false,
+        },
+        "google" => match tokens.as_slice() {
+            ["gemini", rest @ ..] => {
+                let has_ver = rest.iter().any(|t| is_numeric_version_tok(t));
+                !rest.is_empty()
+                    && (is_numeric_version_tok(rest[0]) || matches!(rest[0], "exp" | "pro" | "flash" | "ultra" | "robotics"))
+                    && tokens_with_codename(
+                        rest,
+                        &[
+                            "flash", "live", "computer", "use", "robotics", "er",
+                            "customtools", "generation", "native", "dialog", "grounding",
+                        ],
+                        |idx| has_ver && adjacent_to_version(rest, idx),
+                    )
+            }
+            ["gemma", ver, rest @ ..] => {
+                is_numeric_version_tok(ver)
+                    && tokens_with_codename(rest, &["it", "pt"], |idx| idx == 0 || adjacent_to_version(rest, idx))
+            }
+            ["learnlm" | "imagen" | "veo", ver, rest @ ..] => {
+                is_numeric_version_tok(ver) && all_tokens_allowed(rest, &["generate", "flash"])
+            }
+            _ => false,
+        },
+        "muse" => match tokens.as_slice() {
+            ["muse", rest @ ..] => {
+                !rest.is_empty()
+                    && tokens_with_codename(rest, &[], |idx| idx == 0 || adjacent_to_version(rest, idx))
+            }
+            _ => false,
+        },
+        "meta" | "meta-llama" => match tokens.as_slice() {
+            ["muse", rest @ ..] => {
+                !rest.is_empty()
+                    && tokens_with_codename(rest, &[], |idx| idx == 0 || adjacent_to_version(rest, idx))
+            }
+            [head, rest @ ..] if *head == "llama" || head.strip_prefix("llama").is_some_and(is_numeric_version_tok) => {
+                let has_ver = head.len() > 5 || rest.iter().any(|t| is_numeric_version_tok(t));
+                !rest.is_empty()
+                    && tokens_with_codename(
+                        rest,
+                        &["maverick", "scout", "behemoth", "versatile", "guard"],
+                        |idx| has_ver && (idx == 0 || adjacent_to_version(rest, idx)),
+                    )
+            }
+            _ => false,
+        },
+        "mistralai" => match tokens.as_slice() {
+            ["mistral" | "mixtral" | "codestral" | "devstral" | "ministral" | "pixtral" | "magistral" | "voxtral", rest @ ..] => {
+                all_tokens_allowed(rest, &["tiny", "nemo", "saba", "mamba", "ocr"])
+            }
+            _ => false,
+        },
+        "deepseek" => {
+            tokens.first() == Some(&"deepseek")
+                && tokens.len() >= 2
+                && tokens[1..].iter().all(|&t| {
+                    t.strip_prefix('v').or_else(|| t.strip_prefix('r')).is_some_and(is_numeric_version_tok)
+                        || all_tokens_allowed(&[t], &["prover", "qwen", "llama", "speciale", "terminus"])
+                })
+        }
+        "qwen" => match tokens.as_slice() {
+            [head, rest @ ..]
+                if *head == "qwen"
+                    || *head == "qwq"
+                    || head.strip_prefix("qwen").is_some_and(is_numeric_version_tok) =>
+            {
+                all_tokens_allowed(rest, &["long", "mt", "asr", "omni"])
+            }
+            _ => false,
+        },
+        "x-ai" => {
+            tokens.first() == Some(&"grok")
+                && tokens.len() >= 2
+                && all_tokens_allowed(&tokens[1..], &["non"])
+        }
+        "moonshotai" => match tokens.as_slice() {
+            ["k2p5"] => true,
+            ["kimi", rest @ ..] => {
+                !rest.is_empty()
+                    && rest.iter().all(|&t| {
+                        t.strip_prefix('k').is_some_and(is_numeric_version_tok)
+                            || all_tokens_allowed(&[t], &[])
+                    })
+            }
+            ["moonshot", rest @ ..] => !rest.is_empty() && all_tokens_allowed(rest, &[]),
+            _ => false,
+        },
+        "z-ai" | "zhipu" => {
+            tokens.first() == Some(&"glm")
+                && tokens.len() >= 2
+                && tokens[1..].iter().all(|&t| {
+                    t.strip_suffix('v').is_some_and(is_numeric_version_tok)
+                        || all_tokens_allowed(&[t], &["airx", "flashx", "z1", "x", "v"])
+                })
+        }
+        "minimax" => {
+            tokens.first() == Some(&"minimax")
+                && tokens.len() >= 2
+                && tokens[1..].iter().all(|&t| {
+                    t.strip_prefix('m').is_some_and(is_numeric_version_tok)
+                        || all_tokens_allowed(&[t], &["text", "highspeed", "lightning"])
+                })
+        }
+        "cohere" => match tokens.as_slice() {
+            ["command" | "aya", rest @ ..] | ["c4ai", "command", rest @ ..] => {
+                all_tokens_allowed(rest, &["r", "a", "expanse", "nightly"])
+            }
+            _ => false,
+        },
+        "amazon" => match tokens.as_slice() {
+            ["nova" | "titan", rest @ ..] => {
+                !rest.is_empty() && all_tokens_allowed(rest, &["premier", "sonic", "reel", "canvas", "text", "express"])
+            }
+            _ => false,
+        },
+        "microsoft" => match tokens.as_slice() {
+            [head, rest @ ..] if *head == "phi" || head.strip_prefix("phi").is_some_and(is_numeric_version_tok) => {
+                all_tokens_allowed(rest, &["multimodal"])
+            }
+            ["mai", rest @ ..] => !rest.is_empty() && all_tokens_allowed(rest, &["ds", "r1"]),
+            _ => false,
+        },
+        "perplexity" => match tokens.as_slice() {
+            ["sonar", rest @ ..] => all_tokens_allowed(rest, &["huge"]),
+            ["r1", "1776"] => true,
+            _ => false,
+        },
+        "nvidia" => match tokens.as_slice() {
+            ["nemotron", rest @ ..] => all_tokens_allowed(rest, &["nemotron"]),
+            ["llama", rest @ ..] => rest.contains(&"nemotron") && all_tokens_allowed(rest, &["nemotron"]),
+            _ => false,
+        },
+        "bytedance" => match tokens.as_slice() {
+            ["seed" | "doubao", rest @ ..] => !rest.is_empty() && all_tokens_allowed(rest, &["oss", "seed"]),
+            _ => false,
+        },
+        "stepfun" => {
+            tokens.first() == Some(&"step")
+                && tokens.len() >= 2
+                && all_tokens_allowed(&tokens[1..], &["1v", "o"])
+        }
+        "xiaomi" => {
+            tokens.first() == Some(&"mimo")
+                && tokens.len() >= 2
+                && all_tokens_allowed(&tokens[1..], &["rl", "sft"])
+        }
+        "cursor" => {
+            tokens.first() == Some(&"composer")
+                && tokens.len() >= 2
+                && all_tokens_allowed(&tokens[1..], &[])
+        }
+        _ => false,
+    }
+}
+
+fn is_any_public_model_family(model: &str) -> bool {
+    let mut m = model;
+    for region in ["us.", "eu.", "ap.", "global."] {
+        if let Some(rest) = m.strip_prefix(region) {
+            m = rest;
+            break;
+        }
+    }
+    for vendor_dot in ["anthropic.", "amazon.", "meta.", "mistral.", "cohere.", "deepseek."] {
+        if let Some(rest) = m.strip_prefix(vendor_dot) {
+            m = rest;
+            break;
+        }
+    }
+    if EXACT_PUBLIC_MODEL_IDS.contains(&m) {
+        return true;
+    }
+    [
+        "anthropic", "openai", "google", "muse", "meta-llama", "mistralai", "deepseek", "qwen",
+        "x-ai", "moonshotai", "z-ai", "minimax", "cohere", "amazon", "microsoft", "perplexity",
+        "nvidia", "bytedance", "stepfun", "xiaomi", "cursor",
+    ]
+    .iter()
+    .any(|v| vendor_allows_model(v, m))
+}
+
+fn valid_model_segment(seg: &str) -> bool {
+    !seg.is_empty()
+        && !seg.starts_with('.')
+        && seg
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b':' | b'@' | b'[' | b']'))
+}
+
+/// True when a model identifier is safe to emit in a cross-machine export: no paths,
+/// no weights extensions, no fine-tune IDs, and strictly matches the recognised public
+/// model catalog (with strict dated, version, or published variant suffixes).
+pub fn is_export_safe_model(s: &str) -> bool {
+    let trimmed = s.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    let b = trimmed.as_bytes();
+    let windows_drive = b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':';
+    let low = trimmed.to_ascii_lowercase();
+    if trimmed.starts_with('/')
+        || trimmed.starts_with('\\')
+        || trimmed.starts_with('~')
+        || trimmed.starts_with("./")
+        || trimmed.starts_with("../")
+        || windows_drive
+        || trimmed.contains('\\')
+        || trimmed.contains("..")
+        || low.starts_with("file://")
+        || low.starts_with("ft:")
+        || WEIGHT_EXTENSIONS.iter().any(|ext| low.ends_with(ext))
+    {
+        return false;
+    }
+    if trimmed.contains('/') {
+        let parts: Vec<&str> = low.split('/').collect();
+        if !parts.iter().all(|p| valid_model_segment(p)) {
+            return false;
+        }
+        return match parts.as_slice() {
+            [provider, model] => {
+                vendor_allows_model(provider, model)
+                    || (MULTI_VENDOR_ROUTERS.contains(provider) && is_any_public_model_family(model))
+            }
+            [router, provider, model] => {
+                MULTI_VENDOR_ROUTERS.contains(router) && vendor_allows_model(provider, model)
+            }
+            _ => false,
+        };
+    }
+    if matches!(low.as_str(), "local-model" | "<synthetic>" | "auto" | "default" | "unknown") {
+        return true;
+    }
+    valid_model_segment(&low) && is_any_public_model_family(&low)
+}
+
+/// Replaces any non-export-safe model identifier with `"local-model"` at the export boundary.
+pub fn export_model_id(name: &str) -> &str {
+    if is_export_safe_model(name) {
+        name
+    } else {
+        "local-model"
+    }
+}
+
+/// True when an ID is a standard generated UUID or Claude subagent hex ID (`agent-<hex>`),
+/// carrying no user-authored filename text.
+pub fn is_canonical_id(s: &str) -> bool {
+    let is_uuid = s.len() == 36
+        && s.split('-').map(str::len).eq([8, 4, 4, 4, 12])
+        && s.split('-').all(|part| part.bytes().all(|b| b.is_ascii_hexdigit()));
+    if is_uuid {
+        return true;
+    }
+    if let Some(hex) = s.strip_prefix("agent-") {
+        return (6..=64).contains(&hex.len()) && hex.bytes().all(|b| b.is_ascii_hexdigit());
+    }
+    false
+}
+
 impl SessionAcc {
     pub fn new(source: SourceId, id: String, from: Ms, to: Ms) -> Self {
         SessionAcc {
@@ -188,12 +735,21 @@ impl SessionAcc {
                 sample_route: false,
                 source,
                 id,
+                id_from_filename: false,
+                parent_from_filename: false,
+                dedup_id: None,
+                content_digest: None,
                 parent: None,
                 origin: Origin::Open,
                 origin_rule: None,
                 cwd: None,
                 repo: None,
                 repo_key: None,
+                precomputed_project: None,
+                precomputed_file_keys: None,
+                precomputed_file_keys_folded: None,
+                precomputed_file_edits: None,
+                precomputed_file_edits_folded: None,
                 client: None,
                 msgs: Vec::new(),
                 first: FirstMessage::default(),
@@ -205,11 +761,18 @@ impl SessionAcc {
                 abort_before: HashMap::new(),
                 models: Vec::new(),
                 responses: Vec::new(),
+                response_updates: Vec::new(),
                 tool_calls: 0,
                 spawns: 0,
                 commits: 0,
                 pull_requests: 0,
                 test_runs: 0,
+                spawn_ts: Vec::new(),
+                commit_ts: Vec::new(),
+                pr_ts: Vec::new(),
+                test_ts: Vec::new(),
+                file_edit_ts: Vec::new(),
+                stack_ts: Vec::new(),
                 files: HashSet::new(),
                 stack: Stack::default(),
                 intervals: Vec::new(),
@@ -220,7 +783,9 @@ impl SessionAcc {
             },
             from,
             to,
+            record_export_meta: false,
             response_index: HashMap::new(),
+            response_last_update: HashMap::new(),
             model_index: HashMap::new(),
             first_msg: None,
             first_user: None,
@@ -239,6 +804,26 @@ impl SessionAcc {
 
     pub fn counts(&mut self) -> &mut Counts {
         &mut self.s.counts
+    }
+
+    pub fn enable_export_meta(&mut self) {
+        self.record_export_meta = true;
+    }
+
+    pub fn id(&self) -> &str {
+        &self.s.id
+    }
+
+    pub fn mark_id_from_filename(&mut self) {
+        self.s.id_from_filename = true;
+    }
+
+    pub fn mark_parent_from_filename(&mut self) {
+        self.s.parent_from_filename = true;
+    }
+
+    pub fn id_from_filename(&self) -> bool {
+        self.s.id_from_filename
     }
 
     pub fn sample_messages(&mut self) {
@@ -279,8 +864,9 @@ impl SessionAcc {
             return i;
         }
         let i = self.s.models.len() as u16;
-        self.s.models.push(name.to_string());
-        self.model_index.insert(name.to_string(), i);
+        let owned = name.to_string();
+        self.s.models.push(owned.clone());
+        self.model_index.insert(owned, i);
         i
     }
 
@@ -445,16 +1031,21 @@ impl Sink for SessionAcc {
                 let skill = self.s.source.is_pi_family().then(|| rules::strip_pi_skills(text)).flatten();
                 let text = skill.as_deref().unwrap_or(text);
                 let quoted = quoted || skill.is_some();
-                if self.first_msg.as_ref().is_none_or(|(t, _)| ts < *t) {
-                    self.first_msg = Some((
-                        ts,
-                        FirstMessage {
-                            words: rules::word_count(text) as u32,
-                            lines: text.lines().filter(|l| !l.trim().is_empty()).count() as u32,
-                            structured_lines: text.lines().filter(|l| is_structured_line(l)).count() as u32,
-                            alt: rules::alt_fingerprints(text),
-                        },
-                    ));
+                let is_earliest = self.first_msg.as_ref().is_none_or(|(t, _)| ts < *t);
+                let first_info = if self.record_export_meta || is_earliest {
+                    Some(FirstMessage {
+                        words: rules::word_count(text) as u32,
+                        lines: text.lines().filter(|l| !l.trim().is_empty()).count() as u32,
+                        structured_lines: text.lines().filter(|l| is_structured_line(l)).count() as u32,
+                        alt: rules::alt_fingerprints(text),
+                    })
+                } else {
+                    None
+                };
+                if is_earliest {
+                    if let Some(info) = first_info.as_ref() {
+                        self.first_msg = Some((ts, info.clone()));
+                    }
                 }
                 let machine = if quoted { None } else { rules::machine_reason(text) };
                 let short = rules::word_count(text) <= crate::ruleset::get().common.long_brief_words;
@@ -471,6 +1062,7 @@ impl Sink for SessionAcc {
                     loop_key: rules::loop_key(text),
                     template: rules::template_form(text),
                     correction: machine.is_none() && short && rules::is_correction(text),
+                    first: if self.record_export_meta { first_info } else { None },
                 });
             }
             Event::Relayed { ts, key, text } => {
@@ -490,6 +1082,7 @@ impl Sink for SessionAcc {
                         loop_key: None,
                         template: None,
                         correction: false,
+                        first: None,
                     });
                 }
             }
@@ -508,7 +1101,37 @@ impl Sink for SessionAcc {
                 }
                 let m = self.model(model);
                 match key.and_then(|k| self.response_index.get(&k).copied()) {
-                    Some(i) => self.s.responses[i].tokens.max(&tokens),
+                    Some(i) => {
+                        if self.record_export_meta {
+                            if let Some(k) = key {
+                                if let Some(&u_idx) = self.response_last_update.get(&k) {
+                                    if self.s.response_updates[u_idx].ts == ts {
+                                        self.s.response_updates[u_idx].tokens.max(&tokens);
+                                    } else {
+                                        let new_idx = self.s.response_updates.len();
+                                        self.s.response_updates.push(ResponseRec {
+                                            ts,
+                                            key,
+                                            model: m,
+                                            tokens: tokens.clone(),
+                                        });
+                                        self.response_last_update.insert(k, new_idx);
+                                    }
+                                } else if ts != self.s.responses[i].ts {
+                                    self.s.response_updates.push(self.s.responses[i].clone());
+                                    let new_idx = self.s.response_updates.len();
+                                    self.s.response_updates.push(ResponseRec {
+                                        ts,
+                                        key,
+                                        model: m,
+                                        tokens: tokens.clone(),
+                                    });
+                                    self.response_last_update.insert(k, new_idx);
+                                }
+                            }
+                        }
+                        self.s.responses[i].tokens.max(&tokens);
+                    }
                     None => {
                         if let Some(k) = key {
                             self.response_index.insert(k, self.s.responses.len());
@@ -522,9 +1145,12 @@ impl Sink for SessionAcc {
                 if !self.in_range(ts) {
                     return;
                 }
-                self.s.tool_calls += 1;
+                self.s.tool_calls = self.s.tool_calls.saturating_add(1);
                 if rules::is_spawn_tool(name) {
-                    self.s.spawns += 1;
+                    self.s.spawns = self.s.spawns.saturating_add(1);
+                    if self.record_export_meta {
+                        self.s.spawn_ts.push(ts);
+                    }
                 }
                 if rules::is_start_tool(name) {
                     self.s.sent_calls.push(ts);
@@ -538,29 +1164,65 @@ impl Sink for SessionAcc {
                 }
                 self.saw_work_event = true;
                 let f = shell::read(command);
-                self.s.commits += f.commits;
-                self.s.pull_requests += f.pull_requests;
-                self.s.test_runs += f.test_runs;
+                if f.commits > 0 {
+                    self.s.commits = self.s.commits.saturating_add(f.commits);
+                    if self.record_export_meta {
+                        self.s.commit_ts.push((ts, f.commits));
+                    }
+                }
+                if f.pull_requests > 0 {
+                    self.s.pull_requests = self.s.pull_requests.saturating_add(f.pull_requests);
+                    if self.record_export_meta {
+                        self.s.pr_ts.push((ts, f.pull_requests));
+                    }
+                }
+                if f.test_runs > 0 {
+                    self.s.test_runs = self.s.test_runs.saturating_add(f.test_runs);
+                    if self.record_export_meta {
+                        self.s.test_ts.push((ts, f.test_runs));
+                    }
+                }
+                if self.record_export_meta {
+                    for (tag, count) in f.stack.entries() {
+                        if count > 0 {
+                            self.s.stack_ts.push((ts, tag, count));
+                        }
+                    }
+                }
                 self.s.stack.merge(&f.stack);
             }
             Event::PullRequest { ts } => {
                 if self.in_range(ts) {
                     self.saw_work_event = true;
-                    self.s.pull_requests += 1;
+                    self.s.pull_requests = self.s.pull_requests.saturating_add(1);
+                    if self.record_export_meta {
+                        self.s.pr_ts.push((ts, 1));
+                    }
                 }
             }
             Event::FileEdit { ts, path } => {
                 if self.in_range(ts) {
                     self.saw_work_event = true;
                     let full = edit_path(path, self.s.cwd.as_deref().unwrap_or(""));
+                    if self.record_export_meta {
+                        self.s.file_edit_ts.push((ts, full.clone()));
+                    }
                     self.s.files.insert(full);
-                    self.s.stack.touch(path);
+                    if let Some(tag) = self.s.stack.touch(path) {
+                        if self.record_export_meta {
+                            self.s.stack_ts.push((ts, tag, 1));
+                        }
+                    }
                 }
             }
             Event::FileRead { ts, path } => {
                 if self.in_range(ts) {
                     self.saw_work_event = true;
-                    self.s.stack.touch(path);
+                    if let Some(tag) = self.s.stack.touch(path) {
+                        if self.record_export_meta {
+                            self.s.stack_ts.push((ts, tag, 1));
+                        }
+                    }
                 }
             }
             Event::Repo { url } => {
@@ -683,5 +1345,34 @@ mod tests {
         let s = a.finish(0).unwrap();
         assert_eq!(s.intervals.len(), 4, "4 separate 20s ticks must not merge into one 15m interval: {:?}", s.intervals);
         assert!(s.intervals.iter().all(|(a, b)| b - a == 20_000));
+    }
+
+    #[test]
+    fn export_model_allowlist_covers_public_variants_and_rejects_private_aliases() {
+        for ok in [
+            "claude-opus-4-6[1m]",
+            "anthropic/claude-sonnet-4-5@20250929",
+            "openai/gpt-5.3-codex-spark",
+            "openai/gpt-oss-120b-medium",
+            "google/gemini-3-pro-preview-customtools",
+            "gemini-2.0-flash-preview-image-generation",
+            "qwen/qwen2.5-coder-1.5b-instruct",
+            "minimax/minimax-m2.7",
+            "moonshotai/kimi-k2.5",
+            "z-ai/glm-4.6v",
+        ] {
+            assert!(is_export_safe_model(ok), "expected public model allowed: {ok}");
+        }
+        for bad in [
+            "openai/gpt-oss-client-meridian",
+            "anthropic/claude-opus-4-6-client-acme",
+            "google/gemini-3-pro-private-fork",
+            "my-custom-internal-model",
+            "acme/model-4-6",
+            "/models/local.gguf",
+        ] {
+            assert!(!is_export_safe_model(bad), "expected private alias rejected: {bad}");
+            assert_eq!(export_model_id(bad), "local-model");
+        }
     }
 }

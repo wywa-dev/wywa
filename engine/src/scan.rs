@@ -277,12 +277,27 @@ struct Stamp<'a> {
 struct ScannedFile {
     session: Option<SessionSummary>,
     excluded: Option<String>,
+    excluded_from_filename: bool,
     future: u64,
 }
 
-fn scan_file(job: &Job, order: usize, pi_files: &pi::Files, from: Ms, to: Ms, future_cutoff: Ms, sample: Option<(&Mutex<Sample>, &[SourceId])>, app: Option<&AppRecord>) -> io::Result<ScannedFile> {
+fn scan_file(
+    job: &Job,
+    order: usize,
+    pi_files: &pi::Files,
+    from: Ms,
+    to: Ms,
+    future_cutoff: Ms,
+    sample: Option<(&Mutex<Sample>, &[SourceId])>,
+    app: Option<&AppRecord>,
+    content_digest: bool,
+    export_meta: bool,
+) -> io::Result<ScannedFile> {
     let file = open_input(&job.canonical_path)?;
     let mut acc = SessionAcc::new(job.source, String::new(), from, to);
+    if export_meta {
+        acc.enable_export_meta();
+    }
     if sample.is_some() {
         acc.sample_messages();
     }
@@ -294,12 +309,12 @@ fn scan_file(job: &Job, order: usize, pi_files: &pi::Files, from: Ms, to: Ms, fu
     let mut future = 0;
     let mut bad = 0;
     let mut lines = 0;
+    let mut file_hasher = content_digest.then(|| crate::export::SipHash24::new(0x517cc1b727220a95, 0x9e3779b97f4a7c15));
 
     if job.source == SourceId::ClaudeCode {
         let sid = session_id(&job.path);
         let is_sub = job.parent.is_some() || sid.starts_with("agent-");
         claude::start(is_sub, job.parent.as_deref(), &sid, &mut claude, &mut acc);
-        acc.emit(Event::Session { id: Some(&sid), parent: None, cwd: None, origin: None });
     }
 
     let parent_in_scan = |parent: &Path| {
@@ -317,6 +332,10 @@ fn scan_file(job: &Job, order: usize, pi_files: &pi::Files, from: Ms, to: Ms, fu
     };
     let mut parse = |line: &[u8]| {
         lines += 1;
+        if let Some(h) = &mut file_hasher {
+            h.write(line);
+            h.write(b"\n");
+        }
         if job.source.is_pi_family() {
             let read = pi::line(line, future_cutoff, &mut pi, &mut acc, parent_in_scan);
             bad += u64::from(!read);
@@ -356,17 +375,29 @@ fn scan_file(job: &Job, order: usize, pi_files: &pi::Files, from: Ms, to: Ms, fu
         }
         read
     })?;
-    if job.source == SourceId::Codex {
+    if job.source == SourceId::ClaudeCode {
+        claude::finish(&claude, &mut acc);
+    } else if job.source == SourceId::Codex {
         codex::finish(&mut codex, &mut acc);
-        acc.emit(Event::Session { id: Some(&session_id(&job.path)), parent: None, cwd: None, origin: None });
+        if acc.id().is_empty() {
+            let stem = session_id(&job.path);
+            acc.emit(Event::Session { id: Some(&stem), parent: None, cwd: None, origin: None });
+            if !crate::session::is_canonical_id(&stem) {
+                acc.mark_id_from_filename();
+            }
+        }
     }
     let c = acc.counts();
     c.lines = lines;
     c.bad = bad;
     c.decoded_bytes = decoded;
+    let excluded_from_filename = acc.id_from_filename();
     let excluded = acc.excluded_id().map(str::to_ascii_lowercase);
     let local = sample.and_then(|(_, permitted)| acc.take_sample(permitted));
-    let session = acc.finish(job.size);
+    let mut session = acc.finish(job.size);
+    if let (Some(s), Some(h)) = (&mut session, file_hasher) {
+        s.content_digest = Some(h.finish());
+    }
     if let (Some((pool, _)), Some(local), Some(session)) = (sample, local, &session) {
         let app_voices = app.and_then(|record| record.sessions.get(&session.id.to_ascii_lowercase()))
             .is_some_and(|record| record.started_by != Who::System);
@@ -374,7 +405,7 @@ fn scan_file(job: &Job, order: usize, pi_files: &pi::Files, from: Ms, to: Ms, fu
             pool.lock().unwrap().merge(local, order);
         }
     }
-    Ok(ScannedFile { session, excluded, future: future + pi.future_records })
+    Ok(ScannedFile { session, excluded, excluded_from_filename, future: future + pi.future_records })
 }
 
 fn same_bytes(a: &Path, b: &Path, size: u64) -> bool {
@@ -411,6 +442,7 @@ pub struct Scans {
     pub sessions: Vec<SessionSummary>,
     pub pi_files: pi::Files,
     pub excluded: HashSet<(SourceId, String)>,
+    pub excluded_file_ids: HashSet<String>,
     pub files: u64,
     pub bytes: u64,
     pub unreadable: u64,
@@ -422,16 +454,51 @@ fn is_pi_archive(path: &Path) -> bool {
     path.components().any(|c| c.as_os_str().to_str().is_some_and(|s| s.starts_with("sessions-archive-")))
 }
 
+#[cfg(test)]
 pub fn scan_all(jobs: &[Job], from: Ms, to: Ms, future_cutoff: Ms, sample: &[SourceId], pi_family: bool, app: Option<&AppRecord>) -> Scans {
+    scan_all_with_options(jobs, from, to, future_cutoff, sample, pi_family, app, false, false)
+}
+
+pub fn scan_all_with_options(
+    jobs: &[Job],
+    from: Ms,
+    to: Ms,
+    future_cutoff: Ms,
+    sample: &[SourceId],
+    pi_family: bool,
+    app: Option<&AppRecord>,
+    content_digest: bool,
+    export_meta: bool,
+) -> Scans {
     let pool = (!sample.is_empty()).then(Mutex::<Sample>::default);
     let pi_files = pi_parent_files(jobs);
     // Jobs come largest first. One file per task, so the largest files never share one thread's block.
-    let results: Vec<_> = jobs.par_iter().enumerate().with_max_len(1).map(|(order, job)| scan_file(job, order, &pi_files, from, to, future_cutoff, pool.as_ref().filter(|_| sample.contains(&job.source) || (pi_family && job.source == SourceId::Pi)).map(|p| (p, sample)), app)).collect();
+    let results: Vec<_> = jobs
+        .par_iter()
+        .enumerate()
+        .with_max_len(1)
+        .map(|(order, job)| {
+            scan_file(
+                job,
+                order,
+                &pi_files,
+                from,
+                to,
+                future_cutoff,
+                pool.as_ref()
+                    .filter(|_| sample.contains(&job.source) || (pi_family && job.source == SourceId::Pi))
+                    .map(|p| (p, sample)),
+                app,
+                content_digest,
+                export_meta,
+            )
+        })
+        .collect();
     let mut out = Scans { sample: pool.map(|p| p.into_inner().unwrap()), ..Scans::default() };
     let mut seen: HashMap<_, Vec<&Path>> = HashMap::new();
     let mut pi_ids: HashMap<(SourceId, String), (String, usize, bool)> = HashMap::new();
     for (job, result) in jobs.iter().zip(results) {
-        let Ok(ScannedFile { session, excluded, future }) = result else {
+        let Ok(ScannedFile { session, excluded, excluded_from_filename, future }) = result else {
             out.unreadable += 1;
             continue;
         };
@@ -443,6 +510,8 @@ pub fn scan_all(jobs: &[Job], from: Ms, to: Ms, future_cutoff: Ms, sample: &[Sou
                 id = pi_files.resolve(&job.canonical_path)
                     .map_or_else(|| pi::file_key(&job.canonical_path), str::to_owned);
                 out.pi_files.insert(&job.canonical_path, &id);
+            } else if excluded_from_filename {
+                out.excluded_file_ids.insert(id.to_ascii_lowercase());
             }
             out.excluded.insert((job.source, id));
         }
@@ -454,6 +523,7 @@ pub fn scan_all(jobs: &[Job], from: Ms, to: Ms, future_cutoff: Ms, sample: &[Sou
                 let archived = is_pi_archive(&job.path);
                 let sid = session.id.clone();
                 if !sid.is_empty() {
+                    session.dedup_id = Some(sid.clone());
                     if let Some((prev_key, prev_idx, prev_arch)) = pi_ids.get(&(job.source, sid.clone())).cloned() {
                         if archived || prev_arch {
                             if !archived && prev_arch {

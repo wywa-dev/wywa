@@ -130,14 +130,48 @@ impl Clock {
     }
 }
 
-pub fn first_local_minute(date: NaiveDate) -> Ms {
-    let mut minute = date.and_hms_opt(0, 0, 0).unwrap();
-    loop {
-        if let Some(t) = Local.from_local_datetime(&minute).earliest() {
-            return t.timestamp_millis();
-        }
-        minute += chrono::Duration::minutes(1);
+fn local_date_at_secs(secs: i64) -> NaiveDate {
+    match Local.timestamp_opt(secs, 0) {
+        chrono::LocalResult::Single(t) => t.date_naive(),
+        chrono::LocalResult::Ambiguous(a, _) => a.date_naive(),
+        chrono::LocalResult::None => DateTime::from_timestamp(secs, 0).unwrap().date_naive(),
     }
+}
+
+pub fn first_local_minute(date: NaiveDate) -> Ms {
+    let utc_mid = date.and_hms_opt(0, 0, 0).unwrap().and_utc().timestamp();
+    let offset = match Local.timestamp_opt(utc_mid, 0) {
+        chrono::LocalResult::Single(t) => i64::from(t.offset().fix().local_minus_utc()),
+        chrono::LocalResult::Ambiguous(a, _) => i64::from(a.offset().fix().local_minus_utc()),
+        chrono::LocalResult::None => 0,
+    };
+    let est = utc_mid - offset;
+    if local_date_at_secs(est) == date
+        && local_date_at_secs(est - 1) < date
+        && local_date_at_secs(est - 1800) < date
+        && local_date_at_secs(est - 3600) < date
+    {
+        return est * 1000;
+    }
+    let step = 900i64;
+    let mut lo = est - 3 * 3600;
+    while local_date_at_secs(lo) >= date {
+        lo -= 3600;
+    }
+    let mut hi = lo + step;
+    while local_date_at_secs(hi) < date {
+        lo = hi;
+        hi += step;
+    }
+    while lo + 1 < hi {
+        let mid = lo + (hi - lo) / 2;
+        if local_date_at_secs(mid) >= date {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    hi * 1000
 }
 
 pub fn ymd(d: NaiveDate) -> String {

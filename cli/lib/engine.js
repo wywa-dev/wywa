@@ -1,8 +1,17 @@
+import { randomUUID } from "node:crypto";
+import { closeSync, openSync, renameSync } from "node:fs";
 import { run } from "./proc.js";
+import { removeTemporary, retrySharing } from "./sharing.js";
 
 /** The engine finds every agent home itself; the command passes on only what the person asked for. */
-function engineArgs(o) {
-  const a = ["scan", "--out", "-", "--quiet", "--from", o.from, "--to", o.to];
+function engineArgs(subcommand, o, { salt = null } = {}) {
+  const a = [subcommand, "--out", "-", "--quiet", "--from", o.from, "--to", o.to];
+  if (o.fromMs !== null && o.fromMs !== undefined && o.toMs !== null && o.toMs !== undefined) {
+    a.push("--from-ms", String(o.fromMs), "--to-ms", String(o.toMs));
+  }
+  if (o.tz) a.push("--tz", o.tz);
+  const useSalt = salt ?? o.exportSalt;
+  if (useSalt) a.push("--salt", useSalt);
   for (const d of o.claude) a.push("--claude-dir", d);
   for (const d of o.codex) a.push("--codex-dir", d);
   for (const d of o.pi) a.push("--pi-dir", d);
@@ -11,16 +20,58 @@ function engineArgs(o) {
   return a;
 }
 
+/** Exports a versioned, path-free, text-free session summary without buffering large exports in JS memory. */
+export async function exportScan(binary, o, outPath = "-") {
+  const args = engineArgs("export", o);
+  if (outPath === "-") {
+    const r = await run(binary, args, { stdout: "inherit" });
+    if (r.code !== 0) {
+      const tail = r.err.trim().split("\n").slice(-5).join("\n");
+      const err = new Error(`the export failed (exit ${r.code})${tail ? `\n${tail}` : ""}`);
+      err.exitCode = r.code === 2 ? 2 : 1;
+      throw err;
+    }
+    return;
+  }
+  const tmp = `${outPath}.${randomUUID()}.tmp`;
+  const fd = openSync(tmp, "wx", 0o600);
+  try {
+    let r;
+    try {
+      r = await run(binary, args, { stdout: fd });
+    } finally {
+      closeSync(fd);
+    }
+    if (r.code !== 0) {
+      const tail = r.err.trim().split("\n").slice(-5).join("\n");
+      const err = new Error(`the export failed (exit ${r.code})${tail ? `\n${tail}` : ""}`);
+      err.exitCode = r.code === 2 ? 2 : 1;
+      throw err;
+    }
+    retrySharing(() => renameSync(tmp, outPath));
+  } finally {
+    removeTemporary(tmp);
+  }
+}
+
 /** `yieldToBrowser` lowers the engine's priority, so a browser opening the reading page beside it starts first. */
-export async function scan(binary, o, { yieldToBrowser = false, sampleAgents = [], piRoute = "direct" } = {}) {
-  const args = engineArgs(o);
+export async function scan(binary, o, { yieldToBrowser = false, sampleAgents = [], piRoute = "direct", imports = [], salt = null } = {}) {
+  const args = engineArgs("scan", o, { salt });
+  for (const file of imports) args.push("--import", file);
   for (const agent of sampleAgents) args.push("--sample-agent", agent);
   const sample = sampleAgents.length > 0;
   if (sample) args.push("--pi-route", piRoute);
   const r = await run(binary, args, { background: yieldToBrowser, stdout: "pipe" });
   if (r.code !== 0) {
     const tail = r.err.trim().split("\n").slice(-5).join("\n");
-    throw new Error(`the scan failed (exit ${r.code})${tail ? `\n${tail}` : ""}`);
+    const err = new Error(`the scan failed (exit ${r.code})${tail ? `\n${tail}` : ""}`);
+    err.exitCode = r.code === 2 ? 2 : 1;
+    throw err;
+  }
+  if (r.err) {
+    for (const line of r.err.split("\n")) {
+      if (line.startsWith("warning:")) process.stderr.write(`wywa: ${line}\n`);
+    }
   }
   let document;
   try { document = JSON.parse(r.out); } catch {}

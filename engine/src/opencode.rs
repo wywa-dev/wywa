@@ -124,9 +124,13 @@ fn ensure<'a>(
     forked_sessions: &HashSet<String>,
     from: Ms,
     to: Ms,
+    export_meta: bool,
 ) -> &'a mut SessionAcc {
     accs.entry(sid.to_owned()).or_insert_with(|| {
         let mut acc = SessionAcc::new(SourceId::OpenCode, sid.to_owned(), from, to);
+        if export_meta {
+            acc.enable_export_meta();
+        }
         if let Some(m) = metas.get(sid) {
             let origin = if m.parent.is_some() {
                 Some((Origin::Subagent, "opencode subagent"))
@@ -146,7 +150,12 @@ fn ensure<'a>(
     })
 }
 
+#[cfg(test)]
 pub fn read(path: &Path, from: Ms, to: Ms) -> ReadResult {
+    read_with_options(path, from, to, false)
+}
+
+pub fn read_with_options(path: &Path, from: Ms, to: Ms, export_meta: bool) -> ReadResult {
     let bytes = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let conn = match Connection::open_with_flags(path, flags) {
@@ -402,7 +411,7 @@ pub fn read(path: &Path, from: Ms, to: Ms) -> ReadResult {
                                             recovered = true;
                                         }
                                         Some("assistant") => {
-                                            let acc = ensure(&sid, &mut accs, &metas, &forked_sessions, from, to);
+                                            let acc = ensure(&sid, &mut accs, &metas, &forked_sessions, from, to, export_meta);
                                             if t_c >= from && t_c <= to {
                                                 let tokens = Tokens {
                                                     input: get_i("input").and_then(|v| u64::try_from(v).ok()).unwrap_or(0),
@@ -460,7 +469,7 @@ pub fn read(path: &Path, from: Ms, to: Ms) -> ReadResult {
                                 }
                             }
                             Some("assistant") => {
-                                let acc = ensure(&sid, &mut accs, &metas, &forked_sessions, from, to);
+                                let acc = ensure(&sid, &mut accs, &metas, &forked_sessions, from, to, export_meta);
                                 if t_c >= from && t_c <= to {
                                     let mname = o
                                         .get("modelID")
@@ -525,7 +534,7 @@ pub fn read(path: &Path, from: Ms, to: Ms) -> ReadResult {
             .collect();
         for mid in no_parts {
             if let Some((sid, t_c)) = user_msgs.remove(&mid) {
-                let acc = ensure(&sid, &mut accs, &metas, &forked_sessions, from, to);
+                let acc = ensure(&sid, &mut accs, &metas, &forked_sessions, from, to, export_meta);
                 let key = hash(format!("oc:{mid}").as_bytes());
                 acc.emit(Event::Prompt { ts: t_c, key, text: "", quoted: false });
             }
@@ -580,7 +589,7 @@ pub fn read(path: &Path, from: Ms, to: Ms) -> ReadResult {
                                         if user_truncated.remove(mid) {
                                             *truncated_records += 1;
                                         }
-                                        let acc = ensure(&u_sid, accs, &metas, &forked_sessions, from, to);
+                                        let acc = ensure(&u_sid, accs, &metas, &forked_sessions, from, to, export_meta);
                                         let key = hash(format!("oc:{mid}").as_bytes());
                                         acc.emit(Event::Prompt { ts: u_tc, key, text: text.trim(), quoted: false });
                                     }
@@ -602,7 +611,7 @@ pub fn read(path: &Path, from: Ms, to: Ms) -> ReadResult {
                                     if let Some(t_start) = t_start.filter(|&t| {
                                         t >= from && t <= to && fork_cutoff.is_none_or(|c| t >= c)
                                     }) {
-                                        let acc = ensure(&sid, &mut accs, &metas, &forked_sessions, from, to);
+                                        let acc = ensure(&sid, &mut accs, &metas, &forked_sessions, from, to, export_meta);
                                         let tool = get_s("tool");
                                         let tname = tool.as_deref().unwrap_or("other");
                                         acc.emit(Event::ToolCall { ts: t_start, name: tname, done: t_end.is_none() });
@@ -713,7 +722,7 @@ pub fn read(path: &Path, from: Ms, to: Ms) -> ReadResult {
                                     let has_output = st.and_then(|s| s.get("output")).is_some();
                                     let ran = tool_ran(status, t_end.is_some(), has_output);
                                     if t_start >= from && t_start <= to && fork_cutoff.is_none_or(|c| t_start >= c) {
-                                        let acc = ensure(&sid, &mut accs, &metas, &forked_sessions, from, to);
+                                        let acc = ensure(&sid, &mut accs, &metas, &forked_sessions, from, to, export_meta);
                                         let tname = o.get("tool").and_then(Value::as_str).unwrap_or("other");
                                         acc.emit(Event::ToolCall { ts: t_start, name: tname, done: t_end.is_none() });
                                         if let Some(te) = t_end {
@@ -782,7 +791,7 @@ pub fn read(path: &Path, from: Ms, to: Ms) -> ReadResult {
 
     // Flush any remaining user messages that were not completed during Pass 2.
     for (mid, (sid, t_c)) in user_msgs {
-        let acc = ensure(&sid, &mut accs, &metas, &forked_sessions, from, to);
+        let acc = ensure(&sid, &mut accs, &metas, &forked_sessions, from, to, export_meta);
         let text = user_text.remove(&mid).unwrap_or_default();
         if user_truncated.remove(&mid) {
             truncated_records += 1;
@@ -822,7 +831,7 @@ pub fn read(path: &Path, from: Ms, to: Ms) -> ReadResult {
                                 skipped_records += 1;
                                 continue;
                             };
-                            let acc = ensure(&sid, &mut accs, &metas, &forked_sessions, from, to);
+                            let acc = ensure(&sid, &mut accs, &metas, &forked_sessions, from, to, export_meta);
                             match tp.as_str() {
                                 "user" => {
                                     let raw_text = serde_json::from_str::<Value>(&data)

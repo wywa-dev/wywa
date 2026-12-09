@@ -31,6 +31,20 @@ impl SourceId {
         }
     }
 
+    pub fn from_id(id: &str) -> Option<Self> {
+        match id {
+            "claude-code" => Some(Self::ClaudeCode),
+            "codex" => Some(Self::Codex),
+            "pi" => Some(Self::Pi),
+            "oh-my-pi" => Some(Self::OhMyPi),
+            "opencode" => Some(Self::OpenCode),
+            "antigravity" => Some(Self::Antigravity),
+            "cursor" => Some(Self::Cursor),
+            "gemini-cli" => Some(Self::GeminiCli),
+            _ => None,
+        }
+    }
+
     pub fn is_pi_family(self) -> bool {
         matches!(self, Self::Pi | Self::OhMyPi)
     }
@@ -48,6 +62,27 @@ pub enum Origin {
     Scripted,
 }
 
+impl Origin {
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::Fork => "fork",
+            Self::Subagent => "subagent",
+            Self::Scripted => "scripted",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        match id {
+            "open" => Some(Self::Open),
+            "fork" => Some(Self::Fork),
+            "subagent" => Some(Self::Subagent),
+            "scripted" => Some(Self::Scripted),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub struct Tokens {
     pub input: u64,
@@ -60,11 +95,11 @@ pub struct Tokens {
 
 impl Tokens {
     pub fn add(&mut self, o: &Tokens) {
-        self.input += o.input;
-        self.output += o.output;
-        self.cache_read += o.cache_read;
-        self.cache_write += o.cache_write;
-        self.reasoning += o.reasoning;
+        self.input = self.input.saturating_add(o.input);
+        self.output = self.output.saturating_add(o.output);
+        self.cache_read = self.cache_read.saturating_add(o.cache_read);
+        self.cache_write = self.cache_write.saturating_add(o.cache_write);
+        self.reasoning = self.reasoning.saturating_add(o.reasoning);
     }
 
     pub fn max(&mut self, o: &Tokens) {
@@ -76,7 +111,10 @@ impl Tokens {
     }
 
     pub fn total(&self) -> u64 {
-        self.input + self.output + self.cache_read + self.cache_write
+        self.input
+            .saturating_add(self.output)
+            .saturating_add(self.cache_read)
+            .saturating_add(self.cache_write)
     }
 
     pub fn is_zero(&self) -> bool {

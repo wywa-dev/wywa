@@ -26,6 +26,8 @@ pub struct State {
     is_scripted: bool,
     is_subagent: bool,
     has_parent: bool,
+    has_body_id: bool,
+    dir_parent: Option<String>,
     file_id: String,
     /// Read the agent's reply text, for the sample's context.
     pub replies: bool,
@@ -237,6 +239,11 @@ fn peek(line: &[u8], st: &mut State, sink: &mut impl Sink, ts_out: &mut Option<M
                     cwd(&c, st, sink);
                 }
             }
+            (b"sessionId", Val::Str(s)) if !st.has_body_id || (st.is_subagent && !st.has_parent) => {
+                if let Some(sid) = unescape(s) {
+                    record_session_id(&sid, st, sink);
+                }
+            }
             (b"entrypoint", Val::Str(e)) => record_client(std::str::from_utf8(e).unwrap_or("unknown"), st, sink),
             (b"permissionMode", Val::Str(m)) if m == b"dontAsk" => st.saw_dont_ask = true,
             (b"message", Val::Obj) => {
@@ -338,17 +345,47 @@ fn permission_mode(mode: &str, st: &mut State, sink: &mut impl Sink) {
 
 pub fn start(path_is_subagent: bool, parent: Option<&str>, file_id: &str, st: &mut State, sink: &mut impl Sink) {
     st.is_subagent = path_is_subagent;
-    st.has_parent = parent.is_some();
+    st.has_parent = false;
+    st.has_body_id = false;
+    st.dir_parent = parent.map(str::to_owned);
     st.file_id = file_id.to_owned();
     if path_is_subagent {
-        sink.emit(Event::Session { id: None, parent, cwd: None, origin: Some((Origin::Subagent, "subagent file")) });
+        sink.emit(Event::Session { id: None, parent: None, cwd: None, origin: Some((Origin::Subagent, "subagent file")) });
     }
 }
 
-fn subagent_parent(sid: &str, st: &mut State, sink: &mut impl Sink) {
-    if st.is_subagent && !st.has_parent && !sid.is_empty() && !sid.eq_ignore_ascii_case(&st.file_id) {
-        st.has_parent = true;
-        sink.emit(Event::Session { id: None, parent: Some(sid), cwd: None, origin: None });
+fn record_session_id(sid: &str, st: &mut State, sink: &mut impl Sink) {
+    if sid.is_empty() {
+        return;
+    }
+    if st.is_subagent {
+        if !st.has_parent && !sid.eq_ignore_ascii_case(&st.file_id) {
+            st.has_parent = true;
+            sink.emit(Event::Session { id: None, parent: Some(sid), cwd: None, origin: None });
+        }
+    } else if !st.has_body_id {
+        st.has_body_id = true;
+        sink.emit(Event::Session { id: Some(sid), parent: None, cwd: None, origin: None });
+    }
+}
+
+pub fn finish(st: &State, acc: &mut crate::session::SessionAcc) {
+    if st.is_subagent {
+        let fallback_parent = (!st.has_parent).then_some(st.dir_parent.as_deref()).flatten();
+        acc.emit(Event::Session { id: Some(&st.file_id), parent: fallback_parent, cwd: None, origin: None });
+        if !crate::session::is_canonical_id(&st.file_id) {
+            acc.mark_id_from_filename();
+        }
+        if let Some(p) = fallback_parent {
+            if !crate::session::is_canonical_id(p) {
+                acc.mark_parent_from_filename();
+            }
+        }
+    } else if !st.has_body_id {
+        acc.emit(Event::Session { id: Some(&st.file_id), parent: None, cwd: None, origin: None });
+        if !crate::session::is_canonical_id(&st.file_id) {
+            acc.mark_id_from_filename();
+        }
     }
 }
 
@@ -400,7 +437,7 @@ fn assistant(a: AssistantLine, st: &mut State, sink: &mut impl Sink) {
         permission_mode(m, st, sink);
     }
     if let Some(sid) = a.session_id.as_deref() {
-        subagent_parent(sid, st, sink);
+        record_session_id(sid, st, sink);
     }
     if let Some(c) = a.cwd.as_deref() {
         cwd(c, st, sink);
@@ -535,7 +572,7 @@ fn user(line: &[u8], st: &mut State, sink: &mut impl Sink) -> bool {
         permission_mode(m, st, sink);
     }
     if let Some(sid) = u.session_id.as_deref() {
-        subagent_parent(sid, st, sink);
+        record_session_id(sid, st, sink);
     }
     if let Some(c) = u.cwd.as_deref() {
         cwd(c, st, sink);

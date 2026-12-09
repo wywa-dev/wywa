@@ -66,7 +66,9 @@ export function sky({ d }: Context, shape: Shape): PlannedBeat[] {
   const year = F.parseDate(d.recap.period.to).y;
   /** A period that crosses New Year is named by its own range, never as "this year". */
   const since = F.parseDate(d.recap.period.from).y;
-  const span = since < year ? `${since}–${year}` : String(year);
+  const machines = d.recap.engine?.machines;
+  const machineSuffix = typeof machines === "number" && Number.isInteger(machines) && machines > 1 ? ` · ${machines} machines` : "";
+  const span = `${since < year ? `${since}–${year}` : String(year)}${machineSuffix}`;
   const what = d.recap.totals.prompts === 1 ? "prompt you sent" : "prompts you sent";
   const sent = since < year ? `${what} from ${since} to ${year}.` : `${what} this year.`;
   const calendar = yearDial(d, year);

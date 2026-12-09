@@ -8,11 +8,13 @@ mod claude;
 mod codex;
 mod cursor;
 mod event;
+mod export;
 mod gemini_cli;
 mod history;
 mod homes;
 mod json;
 mod model;
+mod nfc;
 mod opencode;
 mod pi;
 mod project;
@@ -36,18 +38,37 @@ use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
-const USAGE: &str = "usage: wrapped scan [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--claude-dir DIR]... [--codex-dir DIR]... [--pi-dir DIR]... [--session-dir DIR] [--t3-db FILE] [--only-dirs] [--out FILE|-]
+const USAGE: &str = "usage: wrapped scan [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--tz IANA] [--claude-dir DIR]... [--codex-dir DIR]... [--pi-dir DIR]... [--session-dir DIR] [--t3-db FILE] [--only-dirs] [--import FILE]... [--only-imports] [--salt HEX32] [--out FILE|-]
+       wrapped export [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--from-ms MS --to-ms MS] [--tz IANA] [--salt HEX32] [--claude-dir DIR]... [--codex-dir DIR]... [--pi-dir DIR]... [--session-dir DIR] [--t3-db FILE] [--only-dirs] [--out FILE|-]
+       wrapped validate-export FILE [--salt HEX32]
+       wrapped bounds [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--tz IANA] [--each-day]
   checking: [--no-app-record] [--classification-out FILE] [--rules DIR] [--threads N] [--quiet]";
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Command {
+    Scan,
+    Export,
+    ValidateExport,
+    Bounds,
+}
+
 struct Args {
+    command: Command,
     from: NaiveDate,
     to: NaiveDate,
+    from_ms: Option<i64>,
+    to_ms: Option<i64>,
+    each_day: bool,
+    tz: Option<String>,
+    salt: Option<export::ExportSalt>,
     claude: Vec<PathBuf>,
     codex: Vec<PathBuf>,
     pi: Vec<PathBuf>,
     session_dir: Option<PathBuf>,
     t3_db: Option<PathBuf>,
     only_dirs: bool,
+    imports: Vec<PathBuf>,
+    only_imports: bool,
     out: PathBuf,
     no_app_record: bool,
     classification_out: Option<PathBuf>,
@@ -57,6 +78,79 @@ struct Args {
     sample: Vec<SourceId>,
     /// The person routes Pi sessions by model family: each goes to the agent whose family every call named.
     pi_family: bool,
+}
+
+fn tz_is_loadable(tz: &str) -> bool {
+    if matches!(tz, "UTC" | "GMT" | "Etc/UTC" | "Etc/GMT" | "Etc/GMT+0" | "Etc/GMT-0") {
+        return true;
+    }
+    if let Some(rest) = tz.strip_prefix("Etc/GMT") {
+        if let Some(n) = rest.strip_prefix('+').or_else(|| rest.strip_prefix('-')) {
+            if n.parse::<u8>().is_ok_and(|v| v <= 14) {
+                return true;
+            }
+        }
+    }
+    #[cfg(unix)]
+    {
+        let mut dirs: Vec<PathBuf> = Vec::new();
+        if let Some(tzdir) = std::env::var_os("TZDIR").filter(|v| !v.is_empty()) {
+            dirs.push(PathBuf::from(tzdir));
+        }
+        for d in [
+            "/usr/share/zoneinfo",
+            "/var/db/timezone/zoneinfo",
+            "/etc/zoneinfo",
+            "/usr/lib/zoneinfo",
+        ] {
+            dirs.push(PathBuf::from(d));
+        }
+        for base in dirs {
+            let p = base.join(tz);
+            if let Ok(mut f) = std::fs::File::open(&p) {
+                use std::io::Read;
+                let mut magic = [0u8; 4];
+                if f.read_exact(&mut magic).is_ok() && &magic == b"TZif" {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+    #[cfg(not(unix))]
+    {
+        false
+    }
+}
+
+fn validate_iana_tz(s: &str) -> Result<String, String> {
+    if s.is_empty() || s.len() > 64 || s.starts_with('/') || s.ends_with('/') || s.contains("..") {
+        return Err(format!("invalid timezone {s:?}"));
+    }
+    let parts: Vec<&str> = s.split('/').collect();
+    if parts.len() > 3
+        || parts.iter().any(|p| {
+            p.is_empty()
+                || !p.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'+' | b'.'))
+        })
+    {
+        return Err(format!("invalid timezone {s:?}"));
+    }
+    if !tz_is_loadable(s) {
+        return Err(format!("timezone {s:?} could not be loaded on this machine (missing tzdata or unknown zone)"));
+    }
+    Ok(s.to_string())
+}
+
+fn apply_tz(tz: &str) {
+    std::env::set_var("TZ", tz);
+    #[cfg(unix)]
+    {
+        extern "C" {
+            fn tzset();
+        }
+        unsafe { tzset() };
+    }
 }
 
 #[cfg(not(windows))]
@@ -76,15 +170,22 @@ fn env_dir(name: &str) -> Option<PathBuf> {
 }
 
 fn test_scan_paths(args: &Args, expected: &Path) -> Result<(), &'static str> {
-    if !args.only_dirs || !expected.is_absolute() || Path::new(&home()) != expected {
-        return Err("test scans require --only-dirs and HOME set to WYWO_TEST_HOME");
+    if (!args.only_dirs && !args.only_imports) || !expected.is_absolute() || Path::new(&home()) != expected {
+        return Err("test scans require --only-dirs (or --only-imports) and HOME set to WYWO_TEST_HOME");
     }
     let root = expected.canonicalize().map_err(|_| "WYWO_TEST_HOME must exist")?;
     let cwd = std::env::current_dir().map_err(|_| "test scans require a working directory")?;
     let session_dir = args.session_dir.as_ref().map(|p| {
         p.strip_prefix("~").map_or_else(|_| p.clone(), |rest| expected.join(rest))
     });
-    let inputs = args.claude.iter().chain(&args.codex).chain(&args.pi).chain(&session_dir).chain(&args.t3_db);
+    let inputs = args
+        .claude
+        .iter()
+        .chain(&args.codex)
+        .chain(&args.pi)
+        .chain(&session_dir)
+        .chain(&args.t3_db)
+        .chain(&args.imports);
     if inputs.map(|p| cwd.join(p)).any(|p| !inside_test_home(&p, &root)) {
         return Err("test scan input paths must be inside WYWO_TEST_HOME");
     }
@@ -109,20 +210,37 @@ fn inside_test_home(path: &Path, root: &Path) -> bool {
 
 fn parse_args() -> Result<Args, String> {
     let mut it = std::env::args().skip(1);
-    if it.next().as_deref() != Some("scan") {
-        return Err(USAGE.into());
-    }
-    let today = Local::now().date_naive();
+    let command = match it.next().as_deref() {
+        Some("scan") => Command::Scan,
+        Some("export") => Command::Export,
+        Some("validate-export") => Command::ValidateExport,
+        Some("bounds") => Command::Bounds,
+        _ => return Err(USAGE.into()),
+    };
+    let mut from_arg: Option<NaiveDate> = None;
+    let mut to_arg: Option<NaiveDate> = None;
     let mut a = Args {
-        from: NaiveDate::from_ymd_opt(today.year(), 1, 1).unwrap(),
-        to: today,
+        command,
+        from: NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(),
+        to: NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(),
+        from_ms: None,
+        to_ms: None,
+        each_day: false,
+        tz: None,
+        salt: None,
         claude: Vec::new(),
         codex: Vec::new(),
         pi: Vec::new(),
         session_dir: None,
         t3_db: None,
         only_dirs: false,
-        out: PathBuf::from(home()).join(".cache/agent-wrapped/recap.v1.json"),
+        imports: Vec::new(),
+        only_imports: false,
+        out: if command == Command::Export {
+            PathBuf::from("-")
+        } else {
+            PathBuf::from(home()).join(".cache/agent-wrapped/recap.v1.json")
+        },
         no_app_record: false,
         classification_out: None,
         rules: None,
@@ -131,20 +249,69 @@ fn parse_args() -> Result<Args, String> {
         sample: Vec::new(),
         pi_family: false,
     };
+    if command == Command::ValidateExport {
+        let mut target: Option<PathBuf> = None;
+        while let Some(arg) = it.next() {
+            match arg.as_str() {
+                "--salt" => a.salt = Some(export::ExportSalt::from_hex(&it.next().ok_or("missing salt")?)?),
+                _ if !arg.starts_with('-') && target.is_none() => target = Some(PathBuf::from(arg)),
+                _ => return Err(format!("unknown flag {arg}\n{USAGE}")),
+            }
+        }
+        let file = target.ok_or_else(|| format!("validate-export needs a FILE\n{USAGE}"))?;
+        a.imports.push(file);
+        a.only_imports = true;
+        return Ok(a);
+    }
     let date = |s: Option<String>| -> Result<NaiveDate, String> {
         let s = s.ok_or("missing date")?;
         NaiveDate::parse_from_str(&s, "%Y-%m-%d").map_err(|_| format!("bad date {s}"))
     };
+    if command == Command::Bounds {
+        while let Some(flag) = it.next() {
+            match flag.as_str() {
+                "--from" => from_arg = Some(date(it.next())?),
+                "--to" => to_arg = Some(date(it.next())?),
+                "--tz" => a.tz = Some(validate_iana_tz(&it.next().ok_or("missing timezone")?)?),
+                "--each-day" => a.each_day = true,
+                _ => return Err(format!("unknown flag {flag}\n{USAGE}")),
+            }
+        }
+        if let Some(tz) = &a.tz {
+            apply_tz(tz);
+        }
+        let today = Local::now().date_naive();
+        a.to = to_arg.unwrap_or(today);
+        a.from = from_arg.unwrap_or_else(|| NaiveDate::from_ymd_opt(a.to.year(), 1, 1).unwrap());
+        if a.from > a.to {
+            return Err("--from is after --to".into());
+        }
+        return Ok(a);
+    }
     while let Some(flag) = it.next() {
         match flag.as_str() {
-            "--from" => a.from = date(it.next())?,
-            "--to" => a.to = date(it.next())?,
+            "--from" => from_arg = Some(date(it.next())?),
+            "--to" => to_arg = Some(date(it.next())?),
+            "--from-ms" => {
+                let raw = it.next().ok_or("missing --from-ms value")?;
+                let ms: i64 = raw.parse().map_err(|_| format!("bad --from-ms {raw}"))?;
+                a.from_ms = Some(ms);
+            }
+            "--to-ms" => {
+                let raw = it.next().ok_or("missing --to-ms value")?;
+                let ms: i64 = raw.parse().map_err(|_| format!("bad --to-ms {raw}"))?;
+                a.to_ms = Some(ms);
+            }
+            "--tz" => a.tz = Some(validate_iana_tz(&it.next().ok_or("missing timezone")?)?),
+            "--salt" => a.salt = Some(export::ExportSalt::from_hex(&it.next().ok_or("missing salt")?)?),
             "--claude-dir" => a.claude.push(it.next().ok_or("missing dir")?.into()),
             "--codex-dir" => a.codex.push(it.next().ok_or("missing dir")?.into()),
             "--session-dir" => a.session_dir = Some(it.next().ok_or("missing dir")?.into()),
             "--pi-dir" => a.pi.push(it.next().ok_or("missing dir")?.into()),
             "--t3-db" => a.t3_db = Some(it.next().ok_or("missing file")?.into()),
             "--only-dirs" => a.only_dirs = true,
+            "--import" => a.imports.push(it.next().ok_or("missing export file")?.into()),
+            "--only-imports" => a.only_imports = true,
             "--out" => a.out = it.next().ok_or("missing file")?.into(),
             "--no-app-record" => a.no_app_record = true,
             "--classification-out" => a.classification_out = Some(it.next().ok_or("missing file")?.into()),
@@ -166,8 +333,25 @@ fn parse_args() -> Result<Args, String> {
             _ => return Err(format!("unknown flag {flag}\n{USAGE}")),
         }
     }
+    if let Some(tz) = &a.tz {
+        apply_tz(tz);
+    }
+    let today = Local::now().date_naive();
+    a.to = to_arg.unwrap_or(today);
+    a.from = from_arg.unwrap_or_else(|| NaiveDate::from_ymd_opt(a.to.year(), 1, 1).unwrap());
     if a.from > a.to {
         return Err("--from is after --to".into());
+    }
+    match (a.from_ms, a.to_ms) {
+        (Some(f), Some(t)) if f > t => return Err("--from-ms is after --to-ms".into()),
+        (Some(_), None) | (None, Some(_)) => return Err("--from-ms and --to-ms must be given together".into()),
+        _ => {}
+    }
+    if a.command == Command::Export && (!a.sample.is_empty() || !a.imports.is_empty() || a.only_imports) {
+        return Err("export does not accept --sample, --import or --only-imports".into());
+    }
+    if a.only_imports && a.imports.is_empty() {
+        return Err("--only-imports needs at least one --import FILE".into());
     }
     if !a.sample.is_empty() && (a.out.as_os_str() != "-" || std::io::stdout().is_terminal() || a.classification_out.as_ref().is_some_and(|p| p.as_os_str() == "-")) {
         return Err("--sample needs piped recap output and no classification on stdout".into());
@@ -231,11 +415,62 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    if let Some(expected) = env_dir("WYWO_TEST_HOME") {
-        if let Err(reason) = test_scan_paths(&args, &expected) {
-            eprintln!("{reason}");
-            return ExitCode::from(2);
+    if args.command != Command::Bounds {
+        if let Some(expected) = env_dir("WYWO_TEST_HOME") {
+            if let Err(reason) = test_scan_paths(&args, &expected) {
+                eprintln!("{reason}");
+                return ExitCode::from(2);
+            }
         }
+    }
+    if args.command == Command::Bounds {
+        let mut clock = time::Clock::default();
+        let json = if args.each_day {
+            let mut days = Vec::new();
+            let mut d = args.from;
+            while d <= args.to {
+                let next = d.succ_opt().unwrap();
+                days.push(serde_json::json!({
+                    "date": d.format("%Y-%m-%d").to_string(),
+                    "fromMs": clock.start_of(d),
+                    "toMs": clock.start_of(next) - 1,
+                }));
+                d = next;
+            }
+            serde_json::to_vec(&days).expect("bounds serialises")
+        } else {
+            let next = args.to.succ_opt().unwrap();
+            serde_json::to_vec(&serde_json::json!({
+                "fromMs": clock.start_of(args.from),
+                "toMs": clock.start_of(next) - 1,
+            }))
+            .expect("bounds serialises")
+        };
+        if let Err(e) = write(Path::new("-"), &json) {
+            eprintln!("could not write bounds: {e}");
+            return ExitCode::FAILURE;
+        }
+        return ExitCode::SUCCESS;
+    }
+    if args.command == Command::ValidateExport {
+        let path = &args.imports[0];
+        let imp = match export::read_file(path) {
+            Ok(imp) => imp,
+            Err(e) => {
+                eprintln!("{e}");
+                return ExitCode::from(2);
+            }
+        };
+        if let Some(salt) = args.salt.as_ref() {
+            if imp.salt_check != salt.check_value() {
+                eprintln!(
+                    "{}: export was created with a different salt (re-export with the same --export-salt / --salt, or use --host)",
+                    path.display()
+                );
+                return ExitCode::from(2);
+            }
+        }
+        return ExitCode::SUCCESS;
     }
     if let Err(e) = ruleset::init(args.rules.as_deref()) {
         eprintln!("bad rules: {e}");
@@ -246,28 +481,83 @@ fn main() -> ExitCode {
     }
     let t0 = Instant::now();
     let mut clock = time::Clock::default();
-    let from_ms = clock.start_of(args.from);
-    let to_ms = clock.start_of(args.to.succ_opt().unwrap()) - 1;
+    let from_ms = args.from_ms.unwrap_or_else(|| clock.start_of(args.from));
+    let to_ms = args.to_ms.unwrap_or_else(|| clock.start_of(args.to.succ_opt().unwrap()) - 1);
     let future_cutoff = (chrono::Utc::now() + chrono::TimeDelta::days(1)).timestamp_millis();
     let read_to = to_ms.min(future_cutoff);
+    let mut validated_imports = Vec::with_capacity(args.imports.len());
+    for path in &args.imports {
+        match export::read_file(path) {
+            Ok(imp) => validated_imports.push(imp),
+            Err(e) => {
+                eprintln!("{e}");
+                return ExitCode::from(2);
+            }
+        }
+    }
+    if !validated_imports.is_empty() {
+        let expected_check = if let Some(salt) = args.salt.as_ref() {
+            Some(salt.check_value())
+        } else if !args.only_imports {
+            eprintln!("cannot merge exported files with a local scan without a shared --salt (pass the same --export-salt when exporting and scanning, or use --host which coordinates it automatically)");
+            return ExitCode::from(2);
+        } else if validated_imports.len() > 1 {
+            Some(validated_imports[0].salt_check.clone())
+        } else {
+            None
+        };
+        if let Some(expected) = expected_check {
+            for (path, imp) in args.imports.iter().zip(&validated_imports) {
+                if imp.salt_check != expected {
+                    eprintln!(
+                        "{}: export was created with a different salt (re-export with the same --export-salt / --salt, or use --host)",
+                        path.display()
+                    );
+                    return ExitCode::from(2);
+                }
+            }
+        }
+        for (path, imp) in args.imports.iter().zip(&validated_imports) {
+            let narrower_dates = imp.from > args.from || imp.to < args.to;
+            let narrower_ms = imp.from_ms.is_some_and(|m| m > from_ms)
+                || (to_ms <= future_cutoff && imp.to_ms.is_some_and(|m| m < to_ms));
+            if narrower_dates || narrower_ms {
+                eprintln!(
+                    "warning: import {} covers {}..{}, which is narrower than the scan period {}..{} (totals may be missing data)",
+                    path.display(),
+                    imp.from,
+                    imp.to,
+                    args.from,
+                    args.to
+                );
+            }
+        }
+    }
     let home_dir = PathBuf::from(home());
     let isolated_home = env_dir("WYWO_TEST_HOME").is_some();
-    let found = homes::find(&homes::Search {
-        home: &home_dir,
-        claude_config_dir: env_dir("CLAUDE_CONFIG_DIR"),
-        codex_home: env_dir("CODEX_HOME"),
-        pi_agent_dir: env_dir("PI_CODING_AGENT_DIR"),
-        pi_session_dir: args.session_dir.as_deref(),
-        pi_session_env: env_dir("PI_CODING_AGENT_SESSION_DIR"),
-        claude_dirs: &args.claude,
-        codex_dirs: &args.codex,
-        pi_dirs: &args.pi,
-        t3_db: args.t3_db.as_deref(),
-        t3_home: env_dir("T3CODE_HOME"),
-        xdg_data_home: (!isolated_home).then(|| env_dir("XDG_DATA_HOME")).flatten(),
-        appdata: (!isolated_home).then(|| env_dir("APPDATA")).flatten(),
-        only_dirs: args.only_dirs,
-    });
+    let found = if args.only_imports {
+        homes::Homes::default()
+    } else {
+        homes::find(&homes::Search {
+            home: &home_dir,
+            claude_config_dir: env_dir("CLAUDE_CONFIG_DIR"),
+            codex_home: env_dir("CODEX_HOME"),
+            pi_agent_dir: env_dir("PI_CODING_AGENT_DIR"),
+            pi_session_dir: args.session_dir.as_deref(),
+            pi_session_env: env_dir("PI_CODING_AGENT_SESSION_DIR"),
+            claude_dirs: &args.claude,
+            codex_dirs: &args.codex,
+            pi_dirs: &args.pi,
+            t3_db: args.t3_db.as_deref(),
+            t3_home: env_dir("T3CODE_HOME"),
+            xdg_data_home: (!isolated_home).then(|| env_dir("XDG_DATA_HOME")).flatten(),
+            appdata: (!isolated_home).then(|| env_dir("APPDATA")).flatten(),
+            only_dirs: args.only_dirs,
+        })
+    };
+
+    let for_export = args.command == Command::Export;
+    let need_content_digest = for_export || !validated_imports.is_empty();
 
     let t3_path = found.t3.clone().filter(|_| !args.no_app_record);
     let t3_thread = t3_path.map(|p| {
@@ -277,18 +567,18 @@ fn main() -> ExitCode {
         })
     });
     let oc_thread = found.opencode.clone().map(|p| {
-        std::thread::spawn(move || opencode::read(&p, from_ms, read_to))
+        std::thread::spawn(move || opencode::read_with_options(&p, from_ms, read_to, for_export))
     });
     let ag_paths = found.antigravity.clone();
     let ag_thread = (!ag_paths.is_empty()).then(|| {
-        std::thread::spawn(move || antigravity::read(&ag_paths, from_ms, read_to))
+        std::thread::spawn(move || antigravity::read_with_options(&ag_paths, from_ms, read_to, for_export))
     });
     let cur_thread = found.cursor.clone().map(|p| {
-        std::thread::spawn(move || cursor::read(&p, from_ms, read_to))
+        std::thread::spawn(move || cursor::read_with_options(&p, from_ms, read_to, for_export))
     });
     let gem_paths = found.gemini_cli.clone();
     let gem_thread = (!gem_paths.is_empty()).then(|| {
-        std::thread::spawn(move || gemini_cli::read(&gem_paths, from_ms, read_to))
+        std::thread::spawn(move || gemini_cli::read_with_options(&gem_paths, from_ms, read_to, for_export))
     });
 
     let jobs = scan::discover(&found.homes, from_ms);
@@ -322,7 +612,17 @@ fn main() -> ExitCode {
     } else {
         (Some(join_t3(t3_thread)), None)
     };
-    let scans = scan::scan_all(&jobs, from_ms, read_to, future_cutoff, &args.sample, args.pi_family, app_before_scan.as_ref().and_then(|(app, _, _)| app.as_ref()));
+    let scans = scan::scan_all_with_options(
+        &jobs,
+        from_ms,
+        read_to,
+        future_cutoff,
+        &args.sample,
+        args.pi_family,
+        app_before_scan.as_ref().and_then(|(app, _, _)| app.as_ref()),
+        need_content_digest,
+        for_export,
+    );
     let unreadable_files = scans.unreadable + unreadable_history;
     if !scans.excluded.is_empty() {
         hist_entries.retain(|h| !scans.excluded.contains(&(h.source, h.session.clone())));
@@ -364,8 +664,8 @@ fn main() -> ExitCode {
         }
         None => (0, 0, 0, 0),
     };
-    let skipped_records = oc_skipped + ag_skipped + cur_skipped + gem_skipped;
-    let truncated_records = oc_truncated;
+    let mut skipped_records = oc_skipped + ag_skipped + cur_skipped + gem_skipped;
+    let mut truncated_records = oc_truncated;
     let t_scan = t0.elapsed();
 
     let (mut app, t3_ms, t3_error) = app_before_scan.unwrap_or_else(|| join_t3(t3_after_scan));
@@ -377,12 +677,6 @@ fn main() -> ExitCode {
     }
     let t_app = t0.elapsed();
 
-    let outcome = authorship::decide(authorship::Input { sessions: &sessions, history: hist_entries, app: app.as_ref() });
-    let t_decide = t0.elapsed();
-
-    let bytes_on_disk = scans.bytes + hist_bytes + oc_bytes + ag_bytes + cur_bytes + gem_bytes;
-    let n_files = scans.files + hist_files + oc_files + ag_files + cur_files + gem_files;
-    let homes_found = found.homes.len() as u64 + oc_home + ag_home + cur_home + gem_home + app.is_some() as u64;
     let mut home_counts = [0u64; SourceId::ALL.len()];
     let mut retentions = [None; SourceId::ALL.len()];
     for s in SourceId::ALL {
@@ -393,16 +687,108 @@ fn main() -> ExitCode {
     home_counts[SourceId::Antigravity as usize] = ag_home;
     home_counts[SourceId::Cursor as usize] = cur_home;
     home_counts[SourceId::GeminiCli as usize] = gem_home;
+
+    if args.command == Command::Export {
+        let local_mid = export::local_machine_id(&home_dir, env_dir("XDG_CONFIG_HOME").as_deref());
+        let salt = args.salt.unwrap_or_else(export::ExportSalt::random);
+        let doc = export::build(export::ExportInput {
+            sessions: &sessions,
+            history: &hist_entries,
+            app: app.as_ref(),
+            excluded: &scans.excluded,
+            excluded_file_ids: &scans.excluded_file_ids,
+            from: args.from,
+            to: args.to,
+            from_ms,
+            to_ms: read_to,
+            home: &home(),
+            machine_id: local_mid,
+            salt,
+            homes: home_counts,
+            retention_days: retentions,
+            skipped_records,
+            truncated_records,
+        });
+        let json = serde_json::to_vec(&doc).expect("export serialises");
+        let write_res = if args.out.as_os_str() == "-" {
+            write(&args.out, &json)
+        } else {
+            export::write_private_file(&args.out, &json)
+        };
+        if let Err(e) = write_res {
+            eprintln!("could not write the export: {e}");
+            return ExitCode::FAILURE;
+        }
+        return ExitCode::SUCCESS;
+    }
+
+    let mut machine_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut excluded = scans.excluded;
+    if !validated_imports.is_empty() {
+        let mut seen_machines: std::collections::HashSet<String> = std::collections::HashSet::new();
+        if !args.only_imports {
+            let local_mid = export::local_machine_id(&home_dir, env_dir("XDG_CONFIG_HOME").as_deref());
+            machine_ids.insert(local_mid.clone());
+            seen_machines.insert(local_mid);
+        }
+        for imp in &validated_imports {
+            machine_ids.insert(imp.machine_id.clone());
+        }
+        if let Some(salt) = args.salt.as_ref() {
+            if !args.only_imports {
+                export::salt_local_state(&mut sessions, &mut hist_entries, &mut excluded, &scans.excluded_file_ids, app.as_mut(), &home(), salt);
+            }
+        }
+        let mut state = export::MergeState {
+            sessions,
+            history: hist_entries,
+            app,
+            excluded,
+            home_counts,
+            retentions,
+            skipped_records,
+            truncated_records,
+            seen_machines,
+            case_folding: !args.only_imports && cfg!(any(target_os = "macos", target_os = "windows")),
+        };
+        export::merge(&mut state, validated_imports, from_ms, read_to);
+        sessions = state.sessions;
+        hist_entries = state.history;
+        app = state.app;
+        home_counts = state.home_counts;
+        retentions = state.retentions;
+        skipped_records = state.skipped_records;
+        truncated_records = state.truncated_records;
+    }
+
+    let outcome = authorship::decide(authorship::Input { sessions: &sessions, history: hist_entries, app: app.as_ref() });
+    if sessions.iter().any(|s| s.precomputed_project.is_some()) {
+        project::reconcile_dir_projects(&mut sessions, &outcome.decisions);
+    }
+    let t_decide = t0.elapsed();
+
+    let bytes_on_disk = scans.bytes + hist_bytes + oc_bytes + ag_bytes + cur_bytes + gem_bytes;
+    let n_files = scans.files + hist_files + oc_files + ag_files + cur_files + gem_files;
+    let homes_found = home_counts.iter().fold(0u64, |acc, &n| acc.saturating_add(n)).saturating_add(app.is_some() as u64);
+    let machines_count = machine_ids.len() as u64;
     let empty_worktrees = std::collections::HashMap::new();
     let (recap, extra) = analysis::build(analysis::Input {
         sessions: &sessions,
         decisions: &outcome.decisions,
         orphan_prompts: &outcome.orphan_prompts,
         orphan_folders: &outcome.orphan_folders,
+        orphan_labels: &outcome.orphan_labels,
         from: args.from,
         to: args.to,
         home: home(),
-        engine: recap::Engine { version: env!("CARGO_PKG_VERSION").into(), scan_ms: 0, bytes_read: bytes_on_disk, files_read: n_files, homes_found },
+        engine: recap::Engine {
+            version: env!("CARGO_PKG_VERSION").into(),
+            scan_ms: 0,
+            bytes_read: bytes_on_disk,
+            files_read: n_files,
+            homes_found,
+            machines: (machines_count > 1).then_some(machines_count),
+        },
         homes: home_counts,
         retention_days: retentions,
         app_record: app.is_some(),

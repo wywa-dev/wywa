@@ -164,6 +164,8 @@ pub struct Outcome {
     pub orphan_prompts: Vec<Prompt>,
     /// Of those from prompt history, when each was sent and the folder it was sent in, where the history says.
     pub orphan_folders: Vec<(Ms, String)>,
+    /// Of those from imported prompt history, when each was sent and its precomputed project label (no path).
+    pub orphan_labels: Vec<(Ms, String)>,
     pub stats: Stats,
 }
 
@@ -310,13 +312,17 @@ pub fn decide(input: Input) -> Outcome {
 
     let mut hist_groups: BTreeMap<(SourceId, String), Vec<Msg>> = BTreeMap::new();
     let mut hist_folders: HashMap<(SourceId, String), String> = HashMap::new();
+    let mut hist_labels: HashMap<(SourceId, String), String> = HashMap::new();
     for e in history {
         if let Some(folder) = e.project {
             hist_folders.entry((e.source, e.session.clone())).or_insert(folder);
+        } else if let Some(label) = e.precomputed_label {
+            hist_labels.entry((e.source, e.session.clone())).or_insert(label);
         }
         hist_groups.entry((e.source, e.session)).or_default().push(e.msg);
     }
     let mut orphan_folders: Vec<(Ms, String)> = Vec::new();
+    let mut orphan_labels: Vec<(Ms, String)> = Vec::new();
     for v in hist_groups.values_mut() {
         v.sort_by_key(|m| m.ts);
     }
@@ -579,13 +585,15 @@ pub fn decide(input: Input) -> Outcome {
                     orphan_prompts.push(Prompt { ts: m.ts, correction: m.correction, source: PromptSource::of(*source) });
                     if let Some(folder) = hist_folders.get(&(*source, sid.clone())) {
                         orphan_folders.push((m.ts, folder.clone()));
+                    } else if let Some(label) = hist_labels.get(&(*source, sid.clone())) {
+                        orphan_labels.push((m.ts, label.clone()));
                     }
                 }
             }
         }
     }
     orphan_prompts.sort_by_key(|p| p.ts);
-    Outcome { decisions, orphan_prompts, orphan_folders, stats }
+    Outcome { decisions, orphan_prompts, orphan_folders, orphan_labels, stats }
 }
 
 /// Rules alone scored against the app record, over the sessions it has.
@@ -940,7 +948,7 @@ mod tests {
                     started_by: Who::Person,
                     subagent: false,
                     parent: None,
-                    messages: vec![T3Msg { rowid: 1, ts: 10_000, who: Who::Person, correction: false }],
+                    messages: vec![T3Msg { rowid: 1, key: 1, ts: 10_000, who: Who::Person, correction: false }],
                     stops: vec![],
                 },
             );

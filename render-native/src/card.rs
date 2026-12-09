@@ -248,7 +248,7 @@ fn stats(r: &Recap) -> Vec<Stat> {
 pub fn brand_and_period(r: &Recap, look: &Look) -> String {
     let to = r.period.to.as_bytes();
     let year = to.get(..4).filter(|y| y.iter().all(u8::is_ascii_digit) && *y != b"0000" && matches!(to.get(4), None | Some(b'-')));
-    match year {
+    let base = match year {
         Some(_) => {
             let year = &r.period.to[..4];
             let day = (r.period.from == r.period.to).then(|| day_mon(&r.period.to)).unwrap_or_default();
@@ -259,6 +259,10 @@ pub fn brand_and_period(r: &Recap, look: &Look) -> String {
             }
         }
         None => look.brand.clone(),
+    };
+    match r.engine.machines {
+        Some(m) if m > 1 => format!("{base} · {m} machines"),
+        _ => base,
     }
 }
 
@@ -598,5 +602,17 @@ mod tests {
                 assert!(max_delta(1005..1080) < 25, "{}: right margin bleed", shape.file_name());
             }
         }
+    }
+
+    #[test]
+    fn brand_and_period_includes_machine_count_only_when_merged() {
+        let look = crate::look::Look::bundled();
+        let mut r = Recap::load(repo().join("fixtures/recap.sample.json").to_str().unwrap()).unwrap();
+        r.engine.machines = None;
+        assert_eq!(super::brand_and_period(&r, &look), "while you were away · 2026");
+        r.engine.machines = Some(1);
+        assert_eq!(super::brand_and_period(&r, &look), "while you were away · 2026");
+        r.engine.machines = Some(3);
+        assert_eq!(super::brand_and_period(&r, &look), "while you were away · 2026 · 3 machines");
     }
 }

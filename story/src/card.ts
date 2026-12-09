@@ -62,14 +62,18 @@ export function nameAndTag(recap: Recap, shown: string[]): { name: string; tag: 
   return { name: arch.name, tag: parts.join(" · ") };
 }
 
-/** "while you were away · 2026" (or "… · 8 Oct 2026" for a single-day period), matching card.rs `brand_and_period`. */
+/** "while you were away · 2026" (or "… · 8 Oct 2026" for a single-day period, plus " · N machines" when merged), matching card.rs `brand_and_period`. */
 export function cardBrandAndPeriod(recap: Recap): string {
   const to = String(recap.period?.to ?? "");
   const year = to.slice(0, 4);
-  if (!/^\d{4}$/.test(year) || year === "0000" || (to.length > 4 && to[4] !== "-")) return LOOK.brand.name;
-  const from = String(recap.period?.from ?? "");
-  const day = from === to && F.validDate(to) ? F.shortDate(to) : "";
-  return day ? `${LOOK.brand.name} · ${day} ${year}` : `${LOOK.brand.name} · ${year}`;
+  let base = LOOK.brand.name;
+  if (/^\d{4}$/.test(year) && year !== "0000" && !(to.length > 4 && to[4] !== "-")) {
+    const from = String(recap.period?.from ?? "");
+    const day = from === to && F.validDate(to) ? F.shortDate(to) : "";
+    base = day ? `${LOOK.brand.name} · ${day} ${year}` : `${LOOK.brand.name} · ${year}`;
+  }
+  const machines = recap.engine?.machines;
+  return typeof machines === "number" && Number.isInteger(machines) && machines > 1 ? `${base} · ${machines} machines` : base;
 }
 
 /** Safe screen-reader description of a rendered share card; carries no personal text. */

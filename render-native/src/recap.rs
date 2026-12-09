@@ -62,6 +62,7 @@ pub struct TimelineRow {
 #[serde(rename_all = "camelCase", default)]
 pub struct Engine {
     pub scan_ms: u64,
+    pub machines: Option<u64>,
 }
 
 #[derive(Deserialize, Clone, Default)]

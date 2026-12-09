@@ -24,6 +24,8 @@ pub struct Input<'a> {
     pub orphan_prompts: &'a [Prompt],
     /// Of the orphan prompts from prompt history, when each was sent and the folder the history names.
     pub orphan_folders: &'a [(Ms, String)],
+    /// Of the orphan prompts from imported prompt history, when each was sent and its precomputed project label.
+    pub orphan_labels: &'a [(Ms, String)],
     pub from: NaiveDate,
     pub to: NaiveDate,
     pub home: String,
@@ -161,6 +163,7 @@ pub fn build(input: Input) -> (Recap, Extra) {
         decisions: ds,
         orphan_prompts,
         orphan_folders,
+        orphan_labels,
         from,
         to,
         home,
@@ -224,8 +227,26 @@ pub fn build(input: Input) -> (Recap, Extra) {
     let window = presence_window_minutes * MINUTE;
     let mut work = Minutes::new(from_ms, to_ms);
     let mut summed = 0u64;
-    let refs = crate::project::labels_for(ss, ds, &home, worktree_roots);
-    let orphan_refs = crate::project::folder_refs(orphan_folders.iter().map(|(_, f)| f.as_str()), ss, &refs, &home);
+    let raw_local_refs = crate::project::labels_for(ss, ds, &home, worktree_roots);
+    let has_imports = ss.iter().any(|s| s.precomputed_project.is_some());
+    let refs: Vec<Option<crate::project::ProjectRef>> = if has_imports {
+        ss.iter()
+            .zip(&raw_local_refs)
+            .map(|(s, local)| {
+                if let Some(pre) = &s.precomputed_project {
+                    pre.clone()
+                } else {
+                    local.clone().map(|mut r| {
+                        r.key = crate::project::canonical_project_key(&r.key);
+                        r
+                    })
+                }
+            })
+            .collect()
+    } else {
+        raw_local_refs.clone()
+    };
+    let orphan_refs = crate::project::folder_refs(orphan_folders.iter().map(|(_, f)| f.as_str()), ss, &raw_local_refs, &home);
     let mut project_work: HashMap<&str, Minutes> = HashMap::new();
     for (i, s) in ss.iter().enumerate() {
         let sources = session_sources(s.source, &ds[i]);
@@ -451,19 +472,23 @@ pub fn build(input: Input) -> (Recap, Extra) {
         .collect::<HashSet<_>>()
         .len() as u64;
     keyed_projects.truncate(PROJECTS_SHOWN);
-    let mut file_id = crate::project::FileIdentity::new(ss, &refs);
-    crate::project::fill(&mut keyed_projects, &refs, ss, &mut file_id);
+    let mut file_id = crate::project::FileIdentity::new(ss, &raw_local_refs, &home, worktree_roots);
+    crate::project::fill_with_raw(&mut keyed_projects, &refs, &raw_local_refs, ss, &mut file_id);
     let projects: Vec<ProjectUsage> = keyed_projects.into_iter().map(|(_, p)| p).collect();
 
     let mut files: HashSet<u64> = HashSet::new();
     let (mut tool_calls, mut spawns, mut commits, mut prs, mut tests) = (0u64, 0u64, 0u64, 0u64, 0u64);
     for (i, s) in ss.iter().enumerate() {
-        files.extend(s.files.iter().filter_map(|p| file_id.key(p, s.cwd.as_deref(), refs[i].as_ref())));
-        tool_calls += s.tool_calls as u64;
-        spawns += s.spawns as u64;
-        commits += s.commits as u64;
-        prs += s.pull_requests as u64;
-        tests += s.test_runs as u64;
+        if let Some(keys) = &s.precomputed_file_keys {
+            files.extend(keys.iter().copied());
+        } else {
+            files.extend(s.files.iter().filter_map(|p| file_id.key(p, s.cwd.as_deref(), raw_local_refs[i].as_ref())));
+        }
+        tool_calls = tool_calls.saturating_add(s.tool_calls as u64);
+        spawns = spawns.saturating_add(s.spawns as u64);
+        commits = commits.saturating_add(s.commits as u64);
+        prs = prs.saturating_add(s.pull_requests as u64);
+        tests = tests.saturating_add(s.test_runs as u64);
     }
 
     let top_level = ds.iter().filter(|d| !d.subagent).count() as u64;
@@ -641,7 +666,7 @@ pub fn build(input: Input) -> (Recap, Extra) {
         r.filter(|r| !r.bucket).map(|r| r.label.as_str())
     }
     let mut foldered: HashMap<Ms, u32> = HashMap::new();
-    for &(ts, _) in orphan_folders {
+    for &(ts, _) in orphan_folders.iter().chain(orphan_labels.iter()) {
         *foldered.entry(ts).or_default() += 1;
     }
     let unfoldered = orphan_prompts.iter().filter(|p| {
@@ -652,6 +677,7 @@ pub fn build(input: Input) -> (Recap, Extra) {
         .iter()
         .map(|(i, p)| (p.ts, label(refs[*i].as_ref())))
         .chain(orphan_folders.iter().zip(&orphan_refs).map(|(&(ts, _), r)| (ts, label(r.as_ref()))))
+        .chain(orphan_labels.iter().map(|(ts, l)| (*ts, Some(l.as_str()))))
         .chain(unfoldered.map(|p| (p.ts, None)))
         .filter(|(ts, _)| in_period(*ts))
         .collect::<Vec<_>>();

@@ -19,6 +19,8 @@ pub struct Entry {
     pub msg: Msg,
     /// The folder Claude Code recorded the prompt in. Only a project label is ever made from it.
     pub project: Option<String>,
+    /// Precomputed non-bucket project label from an imported export (no path).
+    pub precomputed_label: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -51,6 +53,7 @@ fn entry(source: SourceId, session: &str, ts: Ms, typed: Typed, project: Option<
         source,
         session: session.to_ascii_lowercase(),
         project: project.filter(|p| !p.is_empty()).map(str::to_owned),
+        precomputed_label: None,
         msg: Msg {
             ts,
             key: hash(session.as_bytes()) ^ (ts as u64).rotate_left(29),
@@ -64,6 +67,7 @@ fn entry(source: SourceId, session: &str, ts: Ms, typed: Typed, project: Option<
             loop_key: rules::loop_key(&text),
             template: rules::template_form(&text),
             correction: machine.is_none() && short && rules::is_correction(&text),
+            first: None,
         },
     })
 }

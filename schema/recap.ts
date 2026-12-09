@@ -30,7 +30,7 @@ export interface Recap {
   schema: typeof RECAP_SCHEMA_VERSION;
   generatedAt: LocalDateTime;
   /** SAFE. */
-  engine: { version: string; scanMs: number; bytesRead: number; filesRead: number; homesFound: number };
+  engine: { version: string; scanMs: number; bytesRead: number; filesRead: number; homesFound: number; machines?: number };
   /** What was asked for and what the data covers. SAFE. */
   period: { from: LocalDate; to: LocalDate; firstActivity: LocalDate; lastActivity: LocalDate };
   /** How much of the period each kind of record covers. SAFE. */

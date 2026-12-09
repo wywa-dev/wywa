@@ -66,7 +66,12 @@ pub fn discover(home: &Path, appdata: Option<&Path>) -> Option<PathBuf> {
     candidates.into_iter().find(|p| p.is_file())
 }
 
+#[cfg(test)]
 pub fn read(path: &Path, from: Ms, to: Ms) -> ReadResult {
+    read_with_options(path, from, to, false)
+}
+
+pub fn read_with_options(path: &Path, from: Ms, to: Ms, export_meta: bool) -> ReadResult {
     let bytes = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let conn = match Connection::open_with_flags(path, flags) {
@@ -196,6 +201,9 @@ pub fn read(path: &Path, from: Ms, to: Ms) -> ReadResult {
     let mut sessions = Vec::new();
     for (cid, default_model, bids) in composers {
         let mut acc = SessionAcc::new(SourceId::Cursor, cid.to_ascii_lowercase(), from, to);
+        if export_meta {
+            acc.enable_export_meta();
+        }
         acc.emit(Event::Session { id: Some(&cid.to_ascii_lowercase()), parent: None, cwd: None, origin: None });
         for bid in bids {
             let key_str = format!("bubbleId:{cid}:{bid}");

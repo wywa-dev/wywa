@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { ownedPrefix } from "./output-temps.js";
 import { launch, which } from "./proc.js";
 import { removeTemporary, retrySharing, sharingViolation } from "./sharing.js";
+import { isCodespacesOrRemote } from "./tailscale.js";
 import { overSsh } from "./term.js";
 
 export const pageKeys = Object.freeze({
@@ -117,9 +118,9 @@ export function openReadingPage(template, file, homes, heartbeatMs) {
   };
 }
 
-/** False when no browser can be shown to the person: over SSH, or on Linux with no display. */
+/** False when no browser can be shown to the person: over SSH, in Codespaces/containers, or on Linux with no display. */
 export function canOpenBrowser(env = process.env, platform = process.platform) {
-  if (overSsh(env)) return false;
+  if (overSsh(env) || isCodespacesOrRemote(env)) return false;
   if (platform === "darwin" || platform === "win32") return true;
   return Boolean((env.DISPLAY || env.WAYLAND_DISPLAY) && which("xdg-open"));
 }

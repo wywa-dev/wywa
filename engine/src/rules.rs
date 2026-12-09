@@ -314,47 +314,163 @@ pub fn repo_name(url: &str) -> Option<String> {
     ok.then(|| name.to_string())
 }
 
-/// Canonical repository identity from a git remote URL (host + owner/path, lowercased,
-/// without `.git`), so `https://github.com/org-a/api.git` and `git@github.com:org-a/api.git`
-/// share one key while `org-b/api.git` stays distinct.
-pub fn repo_key(url: &str) -> Option<String> {
+fn strip_default_port<'a>(hostport: &'a str, scheme: &str) -> &'a str {
+    let default_port = match scheme {
+        "ssh" => "22",
+        "https" => "443",
+        "http" => "80",
+        "git" => "9418",
+        _ => return hostport,
+    };
+    if let Some(bracket_end) = hostport.strip_prefix('[').and_then(|s| s.find("]:")) {
+        let port = &hostport[bracket_end + 3..];
+        if port == default_port {
+            return &hostport[..bracket_end + 2];
+        }
+        return hostport;
+    }
+    if let Some((host, port)) = hostport.rsplit_once(':') {
+        if port == default_port && !host.contains(':') {
+            return host;
+        }
+    }
+    hostport
+}
+
+fn is_known_forge(host_only: &str) -> bool {
+    matches!(
+        host_only,
+        "github.com" | "gitlab.com" | "bitbucket.org" | "dev.azure.com" | "ssh.dev.azure.com"
+    )
+}
+
+fn clean_lexical_path(path: &std::path::Path) -> std::path::PathBuf {
+    use std::path::Component;
+    let mut out = std::path::PathBuf::new();
+    for c in path.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+fn normalize_local_remote(raw_path: &str, base_dir: Option<&std::path::Path>) -> Option<String> {
+    let trimmed = raw_path.trim().trim_end_matches(['/', '\\']);
+    if trimmed.is_empty() {
+        return None;
+    }
+    let b = trimmed.as_bytes();
+    let is_windows_abs = b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':';
+    let is_abs = trimmed.starts_with('/') || trimmed.starts_with('\\') || is_windows_abs;
+    let resolved = if is_abs {
+        clean_lexical_path(std::path::Path::new(trimmed))
+    } else {
+        let base = base_dir?;
+        clean_lexical_path(&base.join(trimmed))
+    };
+    let s = crate::project::folder_key(&resolved.to_string_lossy()).into_owned();
+    let s = s.trim_end_matches('/');
+    let s = s.strip_suffix(".git").unwrap_or(s);
+    (!s.is_empty()).then(|| format!("local:{s}"))
+}
+
+/// Canonical repository identity from a git remote URL (host + owner/path, lowercased for known
+/// forges, without `.git`), resolving relative local remotes against `base_dir` when given and
+/// preserving the SSH account for home-relative paths on non-forge hosts.
+pub fn repo_key_in_dir(url: &str, base_dir: Option<&std::path::Path>) -> Option<String> {
     let raw = url.trim();
     if raw.is_empty() || repo_name(raw).is_none() {
         return None;
     }
-    let no_scheme = raw
-        .split_once("://")
-        .map(|(_, rest)| rest)
-        .unwrap_or(raw);
-    let no_user = match no_scheme.split_once('@') {
-        Some((user, rest)) if !user.contains('/') && !user.contains(':') => rest,
-        _ => no_scheme,
-    };
-    // Convert SCP-style `host:owner/repo` (colon before first slash) to `host/owner/repo`.
-    let normalized = match no_user.split_once(':') {
-        Some((host, path)) if !host.contains('/') && !path.is_empty() && !path.chars().next().is_some_and(|c| c.is_ascii_digit()) => {
-            format!("{host}/{path}")
+    if let Some((scheme, rest)) = raw.split_once("://") {
+        let scheme_low = scheme.to_ascii_lowercase();
+        if scheme_low == "file" {
+            let local_path = rest.strip_prefix("localhost").unwrap_or(rest);
+            return normalize_local_remote(local_path, base_dir);
         }
-        _ => no_user.to_string(),
-    };
-    let trimmed = normalized.trim_end_matches('/');
-    let stripped = trimmed.strip_suffix(".git").unwrap_or(trimmed);
-    let key = match stripped.split_once('/') {
-        Some((host, path)) => {
-            let host_low = host.to_ascii_lowercase();
-            let host_only = host_low.split(':').next().unwrap_or(&host_low);
-            if matches!(
-                host_only,
-                "github.com" | "gitlab.com" | "bitbucket.org" | "dev.azure.com" | "ssh.dev.azure.com"
-            ) {
-                format!("{host_low}/{}", path.to_ascii_lowercase())
-            } else {
-                format!("{host_low}/{path}")
+        let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
+        let (user_opt, hostport) = match authority.rsplit_once('@') {
+            Some((u, hp)) => (Some(u), hp),
+            None => (None, authority),
+        };
+        let host_clean = strip_default_port(hostport, &scheme_low);
+        let host_low = host_clean.to_ascii_lowercase();
+        let host_only = host_low.split(':').next().unwrap_or(&host_low);
+        let trimmed_path = path.trim_end_matches('/');
+        let stripped_path = trimmed_path.strip_suffix(".git").unwrap_or(trimmed_path);
+        if stripped_path.is_empty() {
+            return (!host_low.is_empty()).then_some(host_low);
+        }
+        let home_rel_ssh = scheme_low == "ssh"
+            && !is_known_forge(host_only)
+            && stripped_path.starts_with("~/");
+        if home_rel_ssh {
+            let rel = stripped_path.strip_prefix("~/").unwrap_or(stripped_path);
+            let key = match user_opt.filter(|u| !u.is_empty()) {
+                Some("git") => format!("{host_low}/{rel}"),
+                Some(u) => format!("{u}@{host_low}:~{rel}"),
+                None => format!("{host_low}:~{rel}"),
+            };
+            return (!key.is_empty()).then_some(key);
+        }
+        let key = if is_known_forge(host_only) {
+            format!("{host_low}/{}", stripped_path.to_ascii_lowercase())
+        } else {
+            format!("{host_low}/{stripped_path}")
+        };
+        return (!key.is_empty()).then_some(key);
+    }
+
+    if let Some((host_part, path)) = raw.split_once(':').filter(|(h, p)| {
+        !h.is_empty()
+            && !h.contains('/')
+            && !h.contains('\\')
+            && !p.is_empty()
+            && !(h.len() == 1 && h.as_bytes()[0].is_ascii_alphabetic())
+    }) {
+        // SCP-style `[user@]host:path` (including numeric orgs like `git@github.com:37signals/once.git`).
+        let (user_opt, host) = match host_part.rsplit_once('@') {
+            Some((u, h)) => (Some(u), h),
+            None => (None, host_part),
+        };
+        let host_low = host.to_ascii_lowercase();
+        let host_only = host_low.split(':').next().unwrap_or(&host_low);
+        let home_rel = !path.starts_with('/') && !is_known_forge(host_only);
+        let clean_path = if home_rel {
+            path.strip_prefix("~/").unwrap_or(path)
+        } else {
+            path.trim_start_matches('/')
+        };
+        let clean_path = clean_path.trim_end_matches('/');
+        let clean_path = clean_path.strip_suffix(".git").unwrap_or(clean_path);
+        if clean_path.is_empty() {
+            return None;
+        }
+        let key = if home_rel {
+            match user_opt.filter(|u| !u.is_empty()) {
+                Some("git") => format!("{host_low}/{clean_path}"),
+                Some(u) => format!("{u}@{host_low}:~{clean_path}"),
+                None => format!("{host_low}:~{clean_path}"),
             }
-        }
-        None => stripped.to_ascii_lowercase(),
-    };
-    (!key.is_empty()).then_some(key)
+        } else if is_known_forge(host_only) {
+            format!("{host_low}/{}", clean_path.to_ascii_lowercase())
+        } else {
+            format!("{host_low}/{clean_path}")
+        };
+        return (!key.is_empty()).then_some(key);
+    }
+
+    normalize_local_remote(raw, base_dir)
+}
+
+/// Canonical repository identity from a git remote URL without a checkout directory context.
+pub fn repo_key(url: &str) -> Option<String> {
+    repo_key_in_dir(url, None)
 }
 
 /// Identifies a message for the loop rule: the same text, word for word,
@@ -719,6 +835,57 @@ mod tests {
         assert_ne!(
             repo_key("https://github.com/org-a/api.git"),
             repo_key("https://github.com/org-b/api.git"),
+        );
+        let tok_url = format!("https://user:ghp_secret{}{}/org/tokapp.git", "@", "github.com");
+        assert_eq!(
+            repo_key(&tok_url),
+            repo_key("https://github.com/org/tokapp.git"),
+        );
+        assert_eq!(
+            repo_key("ssh://git@github.com:22/org/portapp.git"),
+            repo_key("https://github.com:443/org/portapp.git"),
+        );
+        assert_ne!(
+            repo_key("ssh://git@github.com:2222/org/portapp.git"),
+            repo_key("https://github.com/org/portapp.git"),
+        );
+        assert_eq!(
+            repo_key("git@github.com:37signals/once.git"),
+            repo_key("https://github.com/37signals/once.git"),
+        );
+        assert_ne!(
+            repo_key("alice@gitbox.example:repo.git"),
+            repo_key("bob@gitbox.example:repo.git"),
+        );
+        assert_eq!(
+            repo_key("alice@gitbox.example:repo.git"),
+            repo_key("ssh://alice@gitbox.example/~/repo.git"),
+        );
+        assert_eq!(
+            repo_key("alice@gitbox.example:/srv/git/repo.git"),
+            repo_key("bob@gitbox.example:/srv/git/repo.git"),
+        );
+        assert_eq!(repo_key("gitbox.example:repos/app.git").as_deref(), Some("gitbox.example:~repos/app"));
+        assert_eq!(repo_key("gitbox.example:/repos/app.git").as_deref(), Some("gitbox.example/repos/app"));
+        assert_ne!(repo_key("gitbox.example:repos/app.git"), repo_key("gitbox.example:/repos/app.git"));
+        assert_eq!(repo_key("git@gitbox.example:team/app.git").as_deref(), Some("gitbox.example/team/app"));
+        assert_eq!(
+            repo_key("git@gitbox.example:team/app.git"),
+            repo_key("https://gitbox.example/team/app.git"),
+        );
+        assert_eq!(
+            repo_key("git@gitbox.example:team/app.git"),
+            repo_key("ssh://git@gitbox.example/team/app.git"),
+        );
+        assert_eq!(repo_key("alice@gitbox.example:repo.git").as_deref(), Some("alice@gitbox.example:~repo"));
+        assert_eq!(repo_key("../origin.git"), None);
+        assert_ne!(
+            repo_key_in_dir("../origin.git", Some(std::path::Path::new("/work/a/app"))),
+            repo_key_in_dir("../origin.git", Some(std::path::Path::new("/work/b/app"))),
+        );
+        assert_eq!(
+            repo_key_in_dir("../origin.git", Some(std::path::Path::new("/work/a/c1"))),
+            repo_key_in_dir("../origin.git", Some(std::path::Path::new("/work/a/c2"))),
         );
     }
 

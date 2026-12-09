@@ -31,6 +31,7 @@ fn who(created_by: Option<&str>) -> Who {
 #[derive(Clone, Copy, Debug)]
 pub struct T3Msg {
     pub rowid: i64,
+    pub key: u64,
     pub ts: Ms,
     pub who: Who,
     pub correction: bool,
@@ -398,7 +399,8 @@ pub fn read_from(c: &Connection, from: Ms, to: Ms) -> rusqlite::Result<AppRecord
                 && full(&mut payload)?
                     .and_then(|p| p.text)
                     .is_some_and(|t| rules::word_count(&t) <= crate::ruleset::get().common.long_brief_words && rules::is_correction(&t));
-            let msg = T3Msg { rowid, ts, who: w, correction };
+            let key = crate::event::hash(format!("{tid}\0{mid}").as_bytes());
+            let msg = T3Msg { rowid, key, ts, who: w, correction };
             match run_ptid.and_then(|p| by_provider_thread.get(p)) {
                 Some(sid) => rec.sessions.get_mut(sid).unwrap().messages.push(msg),
                 None => runless.push((mid, tid, msg)),

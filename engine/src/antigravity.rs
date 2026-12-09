@@ -178,7 +178,7 @@ fn unwrap_user_input(raw: &str) -> String {
     inner.trim().to_string()
 }
 
-fn read_one(path: &Path, from: Ms, to: Ms) -> (Option<SessionSummary>, u64, u64) {
+fn read_one(path: &Path, from: Ms, to: Ms, export_meta: bool) -> (Option<SessionSummary>, u64, u64) {
     let Some(id) = conv_id(path) else {
         return (None, 0, 0);
     };
@@ -187,6 +187,12 @@ fn read_one(path: &Path, from: Ms, to: Ms) -> (Option<SessionSummary>, u64, u64)
         return (None, 0, 0);
     };
     let mut acc = SessionAcc::new(SourceId::Antigravity, id.clone(), from, to);
+    if export_meta {
+        acc.enable_export_meta();
+    }
+    if !crate::session::is_canonical_id(&id) {
+        acc.mark_id_from_filename();
+    }
     acc.emit(Event::Session { id: Some(&id), parent: None, cwd: None, origin: None });
     let mut reader = BufReader::new(f);
     let mut line: Vec<u8> = Vec::with_capacity(8192);
@@ -307,8 +313,13 @@ fn read_one(path: &Path, from: Ms, to: Ms) -> (Option<SessionSummary>, u64, u64)
     (acc.finish(bytes), bytes, skipped_records)
 }
 
+#[cfg(test)]
 pub fn read(paths: &[PathBuf], from: Ms, to: Ms) -> ReadResult {
-    let items: Vec<(Option<SessionSummary>, u64, u64)> = paths.par_iter().map(|p| read_one(p, from, to)).collect();
+    read_with_options(paths, from, to, false)
+}
+
+pub fn read_with_options(paths: &[PathBuf], from: Ms, to: Ms, export_meta: bool) -> ReadResult {
+    let items: Vec<(Option<SessionSummary>, u64, u64)> = paths.par_iter().map(|p| read_one(p, from, to, export_meta)).collect();
     let mut sessions = Vec::new();
     let mut bytes = 0u64;
     let mut skipped_records = 0u64;

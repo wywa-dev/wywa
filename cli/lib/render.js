@@ -186,5 +186,6 @@ export function renderer(dir) {
       return JSON.parse((await must(run(exe, ["openh264"], { stdout: "pipe" }))).out);
     },
     player: (score) => exe && { cmd: exe, args: (recap) => ["play", recap, ...(score ? ["--audio", score.wav] : [])] },
+    probe: () => exe && { cmd: exe, args: (out) => ["probe", "--out", out] },
   };
 }

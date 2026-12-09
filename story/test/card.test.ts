@@ -307,3 +307,24 @@ test("large counts fit inside their columns without clipping or overlapping in W
     }
   }
 });
+
+test("multi-machine recaps show the machine count on the opening sky and card brand without host names", () => {
+  const sample = sampleRecap();
+  expect(cardBrandAndPeriod(sample as never)).toBe("while you were away · 2026");
+  const single = { ...sample, engine: { ...sample.engine, machines: 1 } };
+  expect(cardBrandAndPeriod(single as never)).toBe("while you were away · 2026");
+  const merged = { ...sample, engine: { ...sample.engine, machines: 3 } };
+  expect(cardBrandAndPeriod(merged as never)).toBe("while you were away · 2026 · 3 machines");
+  const wide = recordCard(merged, "wide");
+  expect(wide.draws.some((d) => d.s === "while you were away · 2026 · 3 machines")).toBe(true);
+  const c = contextOf(merged as never);
+  const titleBeat = playStory(c, "wide").plan[0].beat;
+  const ctx = blankContext();
+  audit.on = true;
+  audit.draws.length = 0;
+  audit.wraps.length = 0;
+  titleBeat.text({ ctx, hide: false, rm: true }, 900, 1);
+  const titleWords = audit.draws.map((d) => d.s);
+  audit.on = false;
+  expect(titleWords).toContain("2026 · 3 machines");
+});

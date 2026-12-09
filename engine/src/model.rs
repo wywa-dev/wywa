@@ -5,7 +5,78 @@ use crate::time::{ymd, Clock, Ms};
 use chrono::NaiveDate;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+pub const UNLISTED_PREFIX: &str = "unlisted:";
+
+pub fn format_unlisted_model(family: &str, version: Option<&str>, hex_id: &str) -> String {
+    match version {
+        Some(v) if !v.is_empty() => format!("{UNLISTED_PREFIX}{family}:{v}:{hex_id}"),
+        _ => format!("{UNLISTED_PREFIX}{family}:{hex_id}"),
+    }
+}
+
+pub fn parse_unlisted_model(name: &str) -> Option<(&str, Option<&str>, &str)> {
+    let rest = name.strip_prefix(UNLISTED_PREFIX)?;
+    let parts: Vec<&str> = rest.split(':').collect();
+    let is_hex16 = |s: &str| s.len() == 16 && s.bytes().all(|b| b.is_ascii_hexdigit());
+    match parts.as_slice() {
+        [fam, hex] if matches!(*fam, "claude" | "gpt" | "gemini" | "other") && is_hex16(hex) => {
+            Some((*fam, None, *hex))
+        }
+        [fam, ver, hex]
+            if matches!(*fam, "claude" | "gpt" | "gemini" | "other")
+                && is_valid_unlisted_version(ver)
+                && is_hex16(hex) =>
+        {
+            Some((*fam, Some(*ver), *hex))
+        }
+        _ => None,
+    }
+}
+
+pub fn is_valid_unlisted_version(v: &str) -> bool {
+    if v == "4o" {
+        return true;
+    }
+    let mut parts = v.split('.');
+    let Some(major) = parts.next() else {
+        return false;
+    };
+    let ok_num = |n: &str| {
+        matches!(n.len(), 1 | 2)
+            && n.bytes().all(|b| b.is_ascii_digit())
+            && (n.len() == 1 || !n.starts_with('0'))
+    };
+    if !ok_num(major) {
+        return false;
+    }
+    match (parts.next(), parts.next()) {
+        (None, None) => true,
+        (Some(minor), None) => ok_num(minor),
+        _ => false,
+    }
+}
+
+pub fn unlisted_display_label(family: &str, version: Option<&str>) -> String {
+    match (family, version) {
+        ("claude", Some(v)) => format!("Claude {v} (unlisted)"),
+        ("claude", None) => "Claude (unlisted)".into(),
+        ("gpt", Some(v)) => format!("GPT {v} (unlisted)"),
+        ("gpt", None) => "GPT (unlisted)".into(),
+        ("gemini", Some(v)) => format!("Gemini {v} (unlisted)"),
+        ("gemini", None) => "Gemini (unlisted)".into(),
+        _ => "a local model".into(),
+    }
+}
+
 pub fn family(model: &str) -> &'static str {
+    if let Some((fam, _, _)) = parse_unlisted_model(model) {
+        return match fam {
+            "claude" => "claude",
+            "gpt" => "gpt",
+            "gemini" => "gemini",
+            _ => "other",
+        };
+    }
     let m = model.to_ascii_lowercase();
     if m.starts_with("claude") || m.contains("opus") || m.contains("sonnet") || m.contains("haiku")
     {
@@ -92,8 +163,10 @@ impl Models<'_> {
             .into_iter()
             .map(|(name, usage)| {
                 let first = usage.first_by_source.into_iter().flatten().min().unwrap();
+                let display_id = parse_unlisted_model(name)
+                    .map_or_else(|| name.to_string(), |(fam, ver, _)| unlisted_display_label(fam, ver));
                 ModelUsage {
-                    id: name.to_string(),
+                    id: display_id,
                     family: family(name).into(),
                     sessions: usage.sessions.len() as u64,
                     sources: usage
@@ -119,6 +192,12 @@ impl Models<'_> {
             total(&b.tokens)
                 .cmp(&total(&a.tokens))
                 .then(a.id.cmp(&b.id))
+                .then(b.sessions.cmp(&a.sessions))
+                .then(a.first_used.cmp(&b.first_used))
+                .then(a.last_used.cmp(&b.last_used))
+                .then(b.tokens.input.cmp(&a.tokens.input))
+                .then(b.tokens.output.cmp(&a.tokens.output))
+                .then(b.tokens.cache_read.cmp(&a.tokens.cache_read))
         });
         (models, counts(&self.tokens))
     }
@@ -187,7 +266,16 @@ impl Models<'_> {
     }
 }
 
-fn generation(name: &str) -> Option<(&'static str, String)> {
+pub fn generation(name: &str) -> Option<(&'static str, String)> {
+    if let Some((fam, Some(ver), _)) = parse_unlisted_model(name) {
+        let fam = match fam {
+            "claude" => "claude",
+            "gpt" => "gpt",
+            "gemini" => "gemini",
+            _ => return None,
+        };
+        return Some((fam, ver.to_string()));
+    }
     let name = name.rsplit('/').next()?.to_ascii_lowercase();
     let (family, rest) = std::iter::once(name.as_str())
         .chain(name.match_indices('.').map(|(i, _)| &name[i + 1..]))

@@ -8,14 +8,20 @@ Reads Claude Code, Codex and Pi sessions, Claude Code and Codex prompt history, 
 export CARGO_TARGET_DIR=~/.cache/agent-wrapped/target-engine
 cargo build --release
 $CARGO_TARGET_DIR/release/wrapped scan \
-  [--from YYYY-MM-DD] [--to YYYY-MM-DD] \
+  [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--tz IANA] \
+  [--claude-dir DIR]... [--codex-dir DIR]... [--pi-dir DIR]... [--session-dir DIR] [--t3-db FILE] [--only-dirs] \
+  [--import FILE]... [--only-imports] [--salt HEX32] [--out FILE|-]
+$CARGO_TARGET_DIR/release/wrapped export \
+  [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--from-ms MS --to-ms MS] [--tz IANA] [--salt HEX32] \
   [--claude-dir DIR]... [--codex-dir DIR]... [--pi-dir DIR]... [--session-dir DIR] [--t3-db FILE] [--only-dirs] \
   [--out FILE|-]
+$CARGO_TARGET_DIR/release/wrapped validate-export FILE [--salt HEX32]
+$CARGO_TARGET_DIR/release/wrapped bounds [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--tz IANA] [--each-day]
 cargo test --release
 bun scripts/check-schema.ts RECAP.json    # type-checks a recap against schema/recap.ts
 ```
 
-The default period is 1 January of this year to today, in the machine's time zone. The recap goes to `~/.cache/agent-wrapped/recap.v1.json` unless `--out` names a file; `--out -` writes it to stdout. Counts and timings go to stderr, never text. Exit codes are 0 on success, 1 when the recap cannot be written and 2 for a bad flag or rules file.
+The default period is 1 January of this year to today, in the machine's time zone (or `--tz IANA` when given). `scan` writes the recap to `~/.cache/agent-wrapped/recap.v1.json` unless `--out` names a file (`--out -` writes to stdout). `export` writes a versioned session export (`schema/export.ts`, mode `0600` when writing a file) with salted hashes and counts for multi-machine merges; `validate-export` checks an export's schema, bounds, allowlisted or redacted model entries, and optional `--salt` without scanning; `bounds` prints the exact UTC epoch-millisecond boundaries (`{"fromMs", "toMs"}`, or per-day array with `--each-day`) from system zoneinfo so callers share the engine's day boundaries. Counts and timings go to stderr, never text. Exit codes are 0 on success, 1 when output cannot be written and 2 for a bad flag, export or rules file.
 
 Flags for checking the engine, not for the command:
 
@@ -43,6 +49,8 @@ Pi's `user` messages go through the authorship rules. Extension messages and the
 **Claude Code settings.** The engine uses `cleanupPeriodDays` for `sources[].retentionDays`. It defaults to 30 and reports the shortest retention among homes with session files.
 
 **T3 Code's database.** It is opened read-only with `query_only` set, and never copied. The engine reads threads, provider threads, Claude subagents, runs, user-role messages and stop requests, each through an index or a sequential scan of a small table. Messages are fetched in rowid order, and `createdBy` is read from the first kilobyte of each payload through SQLite's blob I/O, so the overflow pages of long agent messages are never read. The text of a message the person sent is read only to run the correction rules on it.
+
+**Git config (local only).** For git checkouts named by sessions, the engine reads `.git/config` (and `commondir` or submodule config for worktrees and submodules) read-only so two clones or worktrees of one repository share one canonical project and file identity. Remote URLs stay local and are never exported (exports carry only salted hashes).
 
 ## Who started a session and who wrote a message
 

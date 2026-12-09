@@ -35,6 +35,8 @@ pub struct Engine {
     pub bytes_read: u64,
     pub files_read: u64,
     pub homes_found: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub machines: Option<u64>,
 }
 
 #[derive(Serialize)]

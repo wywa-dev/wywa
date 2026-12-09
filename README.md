@@ -35,6 +35,8 @@ Each clip runs 14 seconds with the generated score and stays at or under 19 MB. 
 | `c` | Copy the wide card to the clipboard |
 | `f` | Show the default clip in Finder or your file manager, or the cards when there is no clip |
 | `l` | Make a share link |
+| `t` | When serving over SSH with Tailscale running, switch from loopback to your tailnet address |
+| `p` | When serving over SSH in a terminal that can draw images, play the clip in this terminal instead |
 | `a` | Change the smarter mode setting |
 | `q` | Quit |
 
@@ -49,7 +51,7 @@ When `wywa` makes a card preview link, it adds the link on its own line and prin
 
 The story's post buttons use the wide card while the terminal is open. If the terminal has closed and the post doesn't open, use **Copy card and open post** to paste the card shape you picked.
 
-**An optional share link.** Press `l` in the terminal or run `npx wywa --link`. `wywa` lists every file and number it would upload and waits for you to type `y`.
+**An optional share link.** A full share link is made only after a keypress in a terminal (press `l` or run `npx wywa --link`) or an explicit `npx wywa --link --yes`. In a terminal, `wywa` lists every file and number it would upload and waits for you to type `y`. With `--link --yes`, it prints the same list and uploads the exact same files and numbers as the interactive link without prompting, including when there is no terminal.
 
 ## Agents and platforms
 
@@ -59,10 +61,13 @@ The story's post buttons use the wide card while the terminal is open. If the te
 - **Codex.** `~/.codex`, every `~/.codex-*` folder holding `sessions/`, and `CODEX_HOME`, including `archived_sessions/`.
 - **Pi.** `~/.pi/agent/sessions/`, `PI_CODING_AGENT_DIR`, or the session folder named by `--session-dir`, `PI_CODING_AGENT_SESSION_DIR` or `sessionDir` in `settings.json`, plus extension subagent folders under `state/<extension>/subagents/`.
 - **T3 Code.** Its SQLite database at `~/.t3/userdata/statev2.sqlite` or under `T3CODE_HOME`, opened read-only.
+- **Git remotes (local only).** For git checkouts referenced by your sessions, `wywa` reads `.git/config` (and `commondir` / submodule config for worktrees and submodules) read-only to read remote URLs for project and file identity. Remote URLs stay local and are never exported or uploaded (exports carry only salted hashes).
 
 **Requirements.** Node 18 or later on macOS on Apple silicon or Intel, Linux on x64 or arm64, or Windows on x64. On any other platform, `wywa` prints the supported platforms in one line and exits with code 1. Agents you run inside WSL keep their history in that Linux home, so run `npx wywa` inside WSL to read them.
 
-**Terminal playback.** `--here` plays the clip directly in the terminal over the Kitty graphics protocol or iTerm2 inline images, which works in Ghostty, Kitty, WezTerm and iTerm2. Over SSH or on Linux without a display, `wywa` tries terminal playback automatically; when the terminal cannot draw images, it writes the files and prints their paths.
+**Remote viewing and Tailscale.** When no browser can open on this machine (over SSH, Linux without a display, a container, or Codespaces), `wywa` serves the interactive story itself over HTTP bound to loopback (`127.0.0.1`) with a fresh unguessable `?t=<token>` URL (requests without the token receive an empty 404). It prints `http://127.0.0.1:PORT/?t=...` (binding IPv4 loopback directly so `[::1]:PORT` cannot intercept it; picked up automatically by Codespaces and VS Code Remote) and, over plain SSH, the exact `ssh -N -L` tunnel command. It never binds `0.0.0.0`. Over SSH in a terminal that answers the Kitty graphics or iTerm2 image query, `wywa` still serves the story by default and also offers a one-key prompt (`p`) to play the clip in the terminal instead, the same as `--here`; if the terminal cannot draw images, no prompt is shown, and without a TTY nothing changes. When Tailscale is running, press `t` in the terminal or pass `--serve=tailnet` to bind only to your tailnet IP and print a direct tailnet URL with no SSH tunnel; `wywa` never runs `tailscale serve` or `funnel`.
+
+**Several machines in one story.** Pass `--host DEST` (repeatable; accepts `user@host`, IPv4, bare IPv6 like `fd7a:...` or `fe80::1%en0`, and `ssh://user@[v6]:port`) to include remote machines over SSH, such as `npx wywa --host laptop --host devbox`. On each named host, `wywa` runs `--export -` over SSH (wrapped in `sh -c`) with your exact local epoch window (computed via `wrapped bounds` from system zoneinfo, honouring `--tz` when given) and a fresh per-run salt, streams back a versioned session export (`schema/export.ts`) with no message text or file paths, validates each host's export individually (skipping incompatible hosts without aborting the merge), and merges sessions in the engine: sessions duplicated across machines count once, concurrent agents across machines count as parallel, and prompts on any machine count as presence. Git repositories (from session metadata or `.git/config` on disk) key projects and edited files by their remote identity so clones of the same repo merge cleanly across machines—and two clones of one repo on one machine merge cleanly too. Non-git folders key relative to `~` so `~/code/notes` merges across `/Users/...` and `/home/...`, while a non-git folder stored in a different place under home stays split. Plain Linux scans and pure-Linux merges preserve letter case and Unicode normalization so distinct files such as `Foo.ts` and `foo.ts` never collapse on Linux; when a merge includes any case-folding OS (macOS or Windows), file, `dir:`, and `runtime:` keys NFC-normalise and fold full Unicode case across the merged recap so mixed-case or composed/decomposed paths such as `README.md` or `Café.md` deduplicate cleanly across macOS/Windows and Linux (non-forge self-hosted git remotes still preserve their case). Recognised public model IDs (by vendor family, numeric version, published variant/codename grammar, and exact catalog entries) export by name; any private, custom, or unlisted model is exported as `{family, version?, salted id}` so per-model session/token counts and `timeline.generations` stay exact under a generic label (such as `Claude (unlisted)`, `GPT 5.6 (unlisted)`, or `a local model`), while a plain local scan with no imports leaves model IDs untouched. A private alias that is one ordinary word in a vendor's codename slot (such as `gpt-4o-acme`) looks like a public codename and exports by name. Cases that still split: checkouts with different `origin` remotes (such as a fork vs upstream), remotes with non-default ports (such as `ssh://host:2222/...` vs `https://host/...`), relative local remotes across machines (`../origin.git`), git `url.<base>.insteadOf` rewrites or SSH config host alias remotes, a deleted checkout on one machine with no recorded remote URL, and a deleted `~/.t3/worktrees/<repo>/<task>` worktree with no T3 database record. When a wider export is clipped to a narrower scan window on import, `coverage.truncatedRecords`, `coverage.partial` from oversized records, and `engine.homesFound` still reflect the exported period. `wywa` never connects to hosts you did not name (`--list-hosts` prints Tailscale peers as suggestions without connecting). The story and cards note the machine count without naming any host. Smarter mode still reads only this machine's history. If you write an export to disk with `--export FILE`, keep it private like `recap.json` (it is written `0600` and still holds your project labels and activity records; it is for merging across your own machines, not for sharing). When merging files manually with `--export FILE` and `--import FILE`, pass the same 32-hex `--export-salt` on each export and on the merging scan so project and file hashes match (mismatched salts exit with code 2). Exporting or importing stores a random hex ID (never a hostname) in `~/.config/wywo/machine-id` (mode `0600`) so importing your own machine's export never inflates the machine count; plain scans never write this file.
 
 **Video encoding by platform.** `wywa` never ships a self-compiled H.264 encoder. On macOS it uses Apple's VideoToolbox and AudioToolbox. On Windows it uses Media Foundation; Windows N editions without the Media Feature Pack get the story and cards with one line naming the missing pack. On Linux in a terminal, `wywa` asks before downloading Cisco's OpenH264 2.7.0 binary directly from `ciscobinary.openh264.org`, about 0.6 MB. It checks the SHA-256 hash and keeps the binary in `~/.cache/wywo/openh264` so later runs do not ask again. Cisco sees only the download request. Say no and you still get the story and cards without clips. Control it with `--openh264 off`, `on`, `status`, or `remove`, or skip it for one run with `--no-download`. When an agent runs `wywa`, it downloads nothing. Linux clips use MP3 sound because Linux has no licensed AAC encoder.
 
@@ -89,7 +94,7 @@ Run `npx wywa --agent off` to turn it off, `--agent claude` or `--agent codex` t
 
 ### Share links
 
-Pressing `l` or running `npx wywa --link` lists the exact files and numbers it would upload: the default clip, the clip's first frame as a JPEG poster, the three cards, and a small JSON object with the numbers shown on the link page. It uploads nothing from your history, no project names, no `recap.json`, no then-and-now cards, and no agent lines. Nothing uploads until you type `y`.
+A full share link is made only after a keypress in a terminal (`l` or `npx wywa --link`) or an explicit `npx wywa --link --yes`. Both list and upload the exact same files and numbers: the default clip, the clip's first frame as a JPEG poster, the three cards, and a small JSON object with the numbers shown on the link page. It uploads nothing from your history, no project names, no `recap.json`, no then-and-now cards, and no agent lines. Without `--yes`, nothing uploads until you type `y`.
 
 When upload finishes, `wywa` prints the link on `whileyouwereaway.dev` and a delete command. Save the command to keep the code, which appears only once.
 
@@ -119,9 +124,16 @@ Common command-line options:
 | Option | Effect |
 |---|---|
 | `--from YYYY-MM-DD`, `--to YYYY-MM-DD` | Period to read. Defaults to 1 January of the end date's year through today |
+| `--tz IANA` | Time zone for day boundaries (default: this machine's time zone) |
 | `--claude-dir DIR`, `--codex-dir DIR`, `--pi-dir DIR` | Also read this agent home. Repeatable |
 | `--session-dir DIR` | Use this folder for Pi sessions |
 | `--only-dirs` | Read only the homes given on the command line |
+| `--host DEST` | Also read this remote machine over SSH and merge at session level. Repeatable |
+| `--list-hosts` | List Tailscale peers as `--host` suggestions without connecting |
+| `--export FILE\|-`, `--import FILE` | Write or merge a private session export for your own machines (like `recap.json`, not for sharing) |
+| `--export-salt HEX32` | Shared 32-hex salt when manually exporting and importing files across machines (`--host` coordinates this automatically) |
+| `--serve[=loopback\|tailnet]` | Serve the story over HTTP with a fresh token URL (`loopback` default, or `tailnet`) |
+| `--serve-timeout SECS` | Seconds to keep serving when stdout is not a terminal (default 300) |
 | `--agent claude\|codex\|off` | Pick the agent for the smarter mode, or turn it off |
 | `--pi-route direct\|family\|off` | Where the smarter mode may send Pi sessions; `direct` (the default) sends none today |
 | `--here` | Play the clip in this terminal instead of a browser tab |
@@ -129,6 +141,7 @@ Common command-line options:
 | `--out-dir DIR` | Folder where files are written |
 | `--recap FILE` | Play an existing recap file instead of scanning history |
 | `--link` | Make a share link once the share files are ready |
+| `--yes` | With `--link`, upload the exact same link payload without prompting (works without a terminal too) |
 | `--delete <link> <code>` | Delete a share link using its delete code |
 | `--numbers` | Also print the numbers when stdout is not a terminal |
 | `--openh264 off\|on\|status\|remove` | Linux: control Cisco's OpenH264 encoder |

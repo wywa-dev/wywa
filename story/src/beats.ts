@@ -121,10 +121,12 @@ export function cardNumbers(c: Context): { key: string; v: string; label: string
   });
 }
 
-/** "while you were away · 2026": the brand with the year of `period.to`, as render-native's cards (card.rs `brand_and_year`), the link page and the files' names take it; the brand alone when there is no year. */
-export function brandAndYear(recap: { period?: { to?: string } }): string {
+/** "while you were away · 2026" (plus " · N machines" when multiple machines were merged). */
+export function brandAndYear(recap: { period?: { to?: string }; engine?: { machines?: number } }): string {
   const year = String(recap.period?.to ?? "").slice(0, 4);
-  return /^\d{4}$/.test(year) ? `${LOOK.brand.name} · ${year}` : LOOK.brand.name;
+  const base = /^\d{4}$/.test(year) ? `${LOOK.brand.name} · ${year}` : LOOK.brand.name;
+  const machines = recap.engine?.machines;
+  return typeof machines === "number" && Number.isInteger(machines) && machines > 1 ? `${base} · ${machines} machines` : base;
 }
 
 /** Which beats a recap has: light users and missing records skip the beats that would have nothing true to say. */

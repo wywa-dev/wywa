@@ -48,7 +48,8 @@ OUT := $(RUN)/out
 CARGO_TARGET ?= $(CACHE)/target-check-$(CHECKOUT_ID)
 ENGINE_BIN := $(CARGO_TARGET)/release/wrapped
 TIMEOUT := $(shell command -v timeout || command -v gtimeout)
-T = $(if $(TIMEOUT),$(TIMEOUT) $(1))
+TIMEOUT_OPTS := $(if $(TIMEOUT),$(shell $(TIMEOUT) --foreground -k 10 1 true 2>/dev/null && echo --foreground -k 10))
+T = $(if $(TIMEOUT),$(TIMEOUT) $(TIMEOUT_OPTS) $(1))
 CARGO = HOME="$(WYWO_REAL_HOME)" CARGO_TARGET_DIR="$(CARGO_TARGET)" $(call T,1800) cargo
 NODE_DIR := $(dir $(shell node -p process.execPath 2>/dev/null))
 
@@ -137,9 +138,9 @@ check-story-rest: home
 	cd story && $(call T,300) bun scripts/access.ts
 
 check-cli: home
-	$(call T,300) node --test cli/test/*.test.mjs
-	# What each agent is sent, end to end (cli/scripts/measure/canary.mjs): two synthetic people's homes, stand-in agents.
 	cd engine && $(CARGO) build --release --locked
+	WYWO_ENGINE_BIN="$(ENGINE_BIN)" $(call T,300) node --test cli/test/*.test.mjs
+	# What each agent is sent, end to end (cli/scripts/measure/canary.mjs): two synthetic people's homes, stand-in agents.
 	$(call T,300) bun cli/scripts/measure/gen-history.ts --out "$(OUT)/canary-home" --persona more-hands
 	$(call T,300) bun cli/scripts/measure/gen-history.ts --out "$(OUT)/canary-other" --persona night-leash --seed 7
 	$(call T,300) bun cli/scripts/measure/gen-history.ts --out "$(OUT)/canary-siblings" --persona siblings

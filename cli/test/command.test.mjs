@@ -22,8 +22,8 @@ function sandbox(t) {
   const root = mkdtempSync(join(tmpdir(), "wywo-command-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const home = join(root, "home");
-  const env = { ...process.env, HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: join(home, ".config"), XDG_CACHE_HOME: join(home, ".cache"), WYWO_LINK_ENDPOINT: "off", WYWO_LINK_TEST: "1" };
-  for (const key of ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "T3CODE_HOME", "PI_CODING_AGENT_DIR", "PI_CODING_AGENT_SESSION_DIR", "CI", "SSH_CONNECTION", "SSH_TTY"]) delete env[key];
+  const env = { ...process.env, HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: join(home, ".config"), XDG_CACHE_HOME: join(home, ".cache"), WYWO_LINK_ENDPOINT: "off", WYWO_LINK_TEST: "1", WYWO_TAILSCALE_BIN: "off" };
+  for (const key of ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "T3CODE_HOME", "PI_CODING_AGENT_DIR", "PI_CODING_AGENT_SESSION_DIR", "CI", "SSH_CONNECTION", "SSH_TTY", "CODESPACES", "REMOTE_CONTAINERS", "DEVCONTAINER", "VSCODE_REMOTE_CONTAINERS_SESSION", "VSCODE_IPC_HOOK_CLI"]) delete env[key];
   mkdirSync(home);
   return { root, home, env };
 }
@@ -164,7 +164,12 @@ import { join } from "node:path";
 import { deflateSync } from "node:zlib";
 const args = process.argv.slice(2);
 switch (args[0]) {
+  case "probe":
+    process.stdout.write("\\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\\x1b\\\\\\x1b[c");
+    setTimeout(() => process.exit(process.env.TEST_PLAYS ? 0 : 3), 30);
+    break;
   case "play":
+    if (process.env.TEST_PLAY_RAN) appendFileSync(process.env.TEST_PLAY_RAN, "play\\n");
     process.stdout.write("\\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\\x1b\\\\\\x1b[c");
     setTimeout(() => process.exit(process.env.TEST_PLAYS ? 0 : 3), 30);
     break;
@@ -1275,31 +1280,63 @@ test("a prompts-only scan preserves a project name split across engine output ch
   assert.ok(existsSync(join(out, "story.html")));
 });
 
-test("over SSH it asks the terminal for images and plays there when it can, else says to copy the story locally; --here asks too", posixOnly, async (t) => {
+test("over SSH it serves the story by default and offers one-key terminal playback only when the terminal draws images", posixOnly, async (t) => {
   if (spawnSync("python3", ["-c", "import pty"]).status !== 0) return t.skip("python3 pty module unavailable");
   const { root, env, home } = sandbox(t);
   const entry = installWithBinaries(root);
   mkdirSync(join(home, ".claude", "projects"), { recursive: true });
-  for (const [name, ssh, flags, queries, note] of [
-    ["connection", { SSH_CONNECTION: "192.0.2.1 50000 192.0.2.2 22" }, [], 1, "copy it locally to open in a browser"],
-    ["tty", { SSH_TTY: "/dev/pts/3" }, [], 1, "copy it locally to open in a browser"],
-    ["images", { SSH_TTY: "/dev/pts/3", TEST_PLAYS: "1" }, [], 1, "played here"],
-    ["here", { SSH_TTY: "/dev/pts/3" }, ["--here"], 1, "copy it locally to open in a browser"],
+  for (const [name, ssh, flags, queries, expectPrompt, pressP] of [
+    ["connection", { SSH_CONNECTION: "192.0.2.1 50000 192.0.2.2 22" }, [], 1, false, false],
+    ["tty", { SSH_TTY: "/dev/pts/3" }, [], 1, false, false],
+    ["images", { SSH_TTY: "/dev/pts/3", TEST_PLAYS: "1" }, [], 2, true, true],
+    ["here", { SSH_TTY: "/dev/pts/3" }, ["--here"], 1, false, false],
   ]) {
     await t.test(name, async () => {
       const out = join(home, name);
       const transcript = join(root, `${name}.txt`);
-      const args = ["--mode", "none", "--quit-after", "What did yours run", "--transcript", transcript, "--late-reply-ms", "700"];
-      const r = await run("python3", [join(cli, "scripts", "measure", "pty-term.py"), ...args, "--", process.execPath, entry, "--no-download", "--out-dir", out, ...flags], { env: { ...env, ...ssh, TEST_PROMPTS: "1", NO_COLOR: "1" }, timeout: 10_000 });
+      const playLog = join(root, `${name}.play.log`);
+      const ptyArgs = pressP
+        ? [
+          "--mode", "none",
+          "--send-on", "What did yours run", "",
+          "--send-on", "p play here", "p",
+          "--send-on", "a=q,t=d", "",
+          "--send-on", "p play here", "q",
+          "--transcript", transcript,
+          "--late-reply-ms", "700",
+        ]
+        : [
+          "--mode", "none",
+          "--quit-after", "What did yours run",
+          "--transcript", transcript,
+          "--late-reply-ms", "700",
+        ];
+      const r = await run("python3", [join(cli, "scripts", "measure", "pty-term.py"), ...ptyArgs, "--", process.execPath, entry, "--no-download", "--out-dir", out, ...flags], {
+        env: { ...env, ...ssh, TEST_PLAY_RAN: playLog, WYWO_TAILSCALE_BIN: "off", TEST_PROMPTS: "1", NO_COLOR: "1" },
+        timeout: 10_000,
+      });
       const result = JSON.parse(r.stdout);
       assert.equal(result.exit, 0);
       const bytes = readFileSync(transcript);
-      if (queries) assert.ok(Number.isInteger(result.lateReplyAtByte) && result.lateReplyAtByte <= bytes.indexOf("  Story"), "the reply must drain before the terminal returns to the story file list");
+      const drainMark = pressP ? bytes.lastIndexOf("p play here") : bytes.indexOf("  Story");
+      assert.ok(Number.isInteger(result.lateReplyAtByte) && result.lateReplyAtByte <= drainMark, "the reply must drain before the terminal returns to the next screen");
       const output = bytes.toString("utf8");
       assert.equal(output.split("a=q,t=d").length - 1, queries, name);
       assert.doesNotMatch(output, /\?62;4c|6;20;10t/);
       assert.match(output, /recap\.json \(private: holds your project names\)/);
-      assert.ok(output.includes(`story.html  (${note})`), name);
+      assert.ok(output.includes("story.html  (served locally)"), name);
+      assert.match(output, /Tunnel ssh -N -L \d+:127\.0\.0\.1:\d+ \S+@\S+/, name);
+      assert.match(output, /Open\s+http:\/\/127\.0\.0\.1:\d+\/\?t=t[A-Za-z0-9_-]+/, name);
+      assert.match(output, /Story server stopped\./, name);
+      if (expectPrompt) {
+        assert.match(output, /Press p to play the clip in this terminal instead\./, name);
+        assert.match(output, /p play here/, name);
+        assert.ok(existsSync(playLog) && readFileSync(playLog, "utf8").includes("play"), "pressing p must play the clip in the terminal");
+      } else {
+        assert.doesNotMatch(output, /Press p to play the clip in this terminal instead\./, name);
+        assert.doesNotMatch(output, /p play here/, name);
+        assert.equal(existsSync(playLog) && name !== "here", false, "must not launch player without graphics or --here");
+      }
       assert.ok(existsSync(join(out, "story.html")));
     });
   }

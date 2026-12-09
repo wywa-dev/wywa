@@ -29,42 +29,45 @@ const size = (bytes) => (bytes >= 1e6 ? mb(bytes) : `${bytes ? Math.max(1, Math.
 /** What the list calls a file that is not in the person's folder. */
 const LABELS = { still: "the clip's first frame" };
 
-/** Lists exactly what would upload, asks, and loads the client to upload only on a yes. The link leads with the post's numbers. */
-export async function makeLink(files, recap) {
-  say("");
+/** Lists exactly what would upload, asks (unless explicit `yes` was passed), and uploads the same snapshot. */
+export async function makeLink(files, recap, { yes = false, plain = false } = {}) {
+  const write = plain ? (line = "") => process.stdout.write(line + "\n") : say;
+  write("");
   const { shareFromRecap } = await import(SAFE);
   const { snapshotUpload } = await import(new URL("prepare.mjs", CLIENT));
   const share = shareFromRecap(recap, { headline: facts(recap).lead });
   const snapshot = await snapshotUpload({ files, share }).catch((e) => {
     const measured = e.bytes === undefined ? "" : ` (${size(e.bytes)})`;
-    say(`  ${dim(`No link: ${e.details?.join("; ") || e.message}${measured}. Nothing was uploaded.`)}`);
+    write(`  ${dim(`No link: ${e.details?.join("; ") || e.message}${measured}. Nothing was uploaded.`)}`);
     return null;
   });
   if (!snapshot) return null;
-  say(`  ${bold(star("A full share link uploads these files:"))}`);
-  for (const f of snapshot.files) say(`    ${(LABELS[f.slot] ?? basename(f.path)).padEnd(40)} ${dim(size(f.bytes.length))}`);
-  say("    and these numbers, which the link page shows:");
-  for (const l of JSON.stringify(snapshot.share, null, 2).split("\n")) say(`      ${dim(l)}`);
-  say(`  ${dim("No history, project names or recap.")}`);
-  const answer = await ask(`\n  Upload to ${new URL(ENDPOINT).host} and make a link? ${dim("[y/N]")} `);
-  if (!/^y(es)?$/i.test(answer)) {
-    say(`  ${dim("Nothing was uploaded.")}`);
-    return null;
+  write(`  ${bold(star("A full share link uploads these files:"))}`);
+  for (const f of snapshot.files) write(`    ${(LABELS[f.slot] ?? basename(f.path)).padEnd(40)} ${dim(size(f.bytes.length))}`);
+  write("    and these numbers, which the link page shows:");
+  for (const l of JSON.stringify(snapshot.share, null, 2).split("\n")) write(`      ${dim(l)}`);
+  write(`  ${dim("No history, project names or recap.")}`);
+  if (!yes) {
+    const answer = await ask(`\n  Upload to ${new URL(ENDPOINT).host} and make a link? ${dim("[y/N]")} `);
+    if (!/^y(es)?$/i.test(answer)) {
+      write(`  ${dim("Nothing was uploaded.")}`);
+      return null;
+    }
   }
   const { createLink } = await import(CLIENT);
   const r = await createLink({
     endpoint: ENDPOINT,
     snapshot,
-    beforeCommit: printDeleteCommand,
+    beforeCommit: (info) => printDeleteCommand(info, write),
   });
-  say("");
-  say(`  ${warm("✦")} ${star(r.url)}`);
-  say(`  ${dim("Once a post shows the link's preview, X, Bluesky and LinkedIn keep their own copy of the wide card; deleting the link does not remove it.")}`);
+  write("");
+  write(`  ${warm("✦")} ${star(r.url)}`);
+  write(`  ${dim("Once a post shows the link's preview, X, Bluesky and LinkedIn keep their own copy of the wide card; deleting the link does not remove it.")}`);
   return r;
 }
 
-function printDeleteCommand({ url, deleteToken }) {
-  say(`\n  ${dim("Keep this command to delete the link. The code is shown only once.")}\n  npx wywa --delete ${url} ${deleteToken}\n`);
+function printDeleteCommand({ url, deleteToken }, write = say) {
+  write(`\n  ${dim("Keep this command to delete the link. The code is shown only once.")}\n  npx wywa --delete ${url} ${deleteToken}\n`);
 }
 
 export function postLinks(recap, wide) {
