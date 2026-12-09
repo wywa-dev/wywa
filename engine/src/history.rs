@@ -15,6 +15,8 @@ use std::path::Path;
 
 pub struct Entry {
     pub source: SourceId,
+    /// Machine index assigned during cross-machine merges (0 = local scan).
+    pub machine: u32,
     pub session: String,
     pub msg: Msg,
     /// The folder Claude Code recorded the prompt in. Only a project label is ever made from it.
@@ -51,6 +53,7 @@ fn entry(source: SourceId, session: &str, ts: Ms, typed: Typed, project: Option<
     let short = rules::word_count(&text) <= crate::ruleset::get().common.long_brief_words;
     Some(Entry {
         source,
+        machine: 0,
         session: session.to_ascii_lowercase(),
         project: project.filter(|p| !p.is_empty()).map(str::to_owned),
         precomputed_label: None,

@@ -49,7 +49,7 @@ fn run_wrapped(home: &Path, args: &[&str]) -> Output {
     run_wrapped_env(home, args, "UTC")
 }
 
-/// Strips volatile scan timing / byte / file / generatedAt / machine-count fields
+/// Strips volatile scan timing / byte / file / generatedAt / machine-count fields (including per-source machine counts)
 /// so two recaps can be compared field-for-field.
 fn strip_volatile(v: &mut Value) {
     v["generatedAt"] = Value::Null;
@@ -58,6 +58,12 @@ fn strip_volatile(v: &mut Value) {
     v["engine"]["filesRead"] = Value::Null;
     if let Some(eng) = v["engine"].as_object_mut() {
         eng.remove("machines");
+    }
+    if let Some(sources) = v["sources"].as_array_mut() {
+        for s in sources.iter_mut().filter_map(|s| s.as_object_mut()) {
+            s.remove("machinesWithRecords");
+            s.remove("machinesWithoutRecords");
+        }
     }
 }
 
@@ -367,6 +373,32 @@ fn merge_oracle_two_homes_overlapping_duplicated_and_concurrent() {
         .filter(|s| !s["parent"].is_null())
         .count();
     assert_eq!(peak_parent_links, 2, "both c3_sub and remapped pi_sub must keep valid parent links on peak day");
+
+    // Both machines have their own T3 database, so the merge counts 2 T3 homes (8 total),
+    // while the single-machine oracle accepts only one `--t3-db` (7 total).
+    assert_eq!(oracle["engine"]["homesFound"], 7);
+    assert_eq!(merged_local["engine"]["homesFound"], 8);
+    assert_eq!(merged_both["engine"]["homesFound"], 8);
+    let t3_homes = |v: &Value| {
+        v["sources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["id"] == "t3")
+            .unwrap()["homes"]
+            .as_u64()
+            .unwrap()
+    };
+    assert_eq!(t3_homes(&oracle), 1);
+    assert_eq!(t3_homes(&merged_local), 2);
+    assert_eq!(t3_homes(&merged_both), 2);
+    oracle["engine"]["homesFound"] = Value::from(8u64);
+    oracle["sources"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|s| s["id"] == "t3")
+        .unwrap()["homes"] = Value::from(2u64);
 
     strip_volatile(&mut oracle);
     strip_volatile(&mut merged_local);
@@ -3559,4 +3591,1087 @@ fn council3_2b_dotted_worktree_sibling_alias_matches_direct_scan() {
     assert_eq!(direct["totals"]["projects"], 1, "direct scan must merge dotted worktree sibling into git repo");
     assert_eq!(direct["projects"][0]["sessions"], 2);
     assert_eq!(rt, direct, "round trip must match direct scan on dotted sibling alias folders");
+}
+
+/// 0.2.1 speed: `--exact-window` export omits clipping-only metadata (`responseUpdates`, `fileEdits`,
+/// `stackTs`, `spawnTs`, `commitTs`, `prTs`, `testTs`, `msgs[].first`), preserves strict privacy &
+/// schema validation, and merges to the exact same recap as a full export for the same window.
+#[test]
+fn exact_window_export_omits_clip_meta_and_merges_identically_to_full_export() {
+    let root = scratch("exact-window-export");
+    let home_a = root.join("home_a");
+    let home_b = root.join("home_b");
+    fs::create_dir_all(&home_a).unwrap();
+    fs::create_dir_all(&home_b).unwrap();
+
+    // Shared session on both A and B (verifies contentHash & cross-machine dedup stay identical).
+    let shared = claude_session_lines(
+        "e0010001-1111-4111-8111-111111111111",
+        "/work/lantern",
+        10,
+        "CANARY_SHARED_PROMPT check build",
+        "/work/lantern/src/main.rs",
+        "cargo test",
+    );
+    write_file(&home_a.join(".claude/projects/lantern/shared.jsonl"), &shared);
+    write_file(&home_b.join(".claude/projects/lantern/shared.jsonl"), &shared);
+
+    // Rich remote-only session on B with multiple prompts, streaming response updates across timestamps,
+    // file edits, spawn tool call, git commit, PR, and test run.
+    let sid_b = "e0010002-1111-4111-8111-222222222222";
+    let rich_b = format!(
+        concat!(
+            r#"{{"type":"user","timestamp":"2026-03-03T09:00:00.000Z","cwd":"/work/harbor","sessionId":"{sid}","uuid":"u1","message":{{"role":"user","content":"CANARY_PROMPT_1 first prompt with several words"}}}}"#, "\n",
+            r#"{{"type":"assistant","timestamp":"2026-03-03T09:01:00.000Z","cwd":"/work/harbor","sessionId":"{sid}","uuid":"a1a","message":{{"id":"msg-stream-1","role":"assistant","model":"claude-sonnet-4-6","content":[{{"type":"text","text":"CANARY_REPLY_PART1"}}],"usage":{{"input_tokens":100,"output_tokens":20,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}}}}"#, "\n",
+            r#"{{"type":"assistant","timestamp":"2026-03-03T09:02:00.000Z","cwd":"/work/harbor","sessionId":"{sid}","uuid":"a1b","message":{{"id":"msg-stream-1","role":"assistant","model":"claude-sonnet-4-6","content":[{{"type":"tool_use","id":"tu-ed","name":"Edit","input":{{"file_path":"/work/harbor/src/lib.rs","old_string":"a","new_string":"b"}}}},{{"type":"tool_use","id":"tu-sp","name":"Task","input":{{"prompt":"CANARY_SUB_PROMPT"}}}}],"usage":{{"input_tokens":100,"output_tokens":95,"cache_read_input_tokens":40,"cache_creation_input_tokens":10}}}}}}"#, "\n",
+            r#"{{"type":"user","timestamp":"2026-03-03T09:04:00.000Z","cwd":"/work/harbor","sessionId":"{sid}","uuid":"tr1","message":{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"tu-ed","content":"ok"}},{{"type":"tool_result","tool_use_id":"tu-sp","content":"ok"}}]}}}}"#, "\n",
+            r#"{{"type":"user","timestamp":"2026-03-03T09:06:00.000Z","cwd":"/work/harbor","sessionId":"{sid}","uuid":"u2","message":{{"role":"user","content":"CANARY_PROMPT_2 run tests commit and open pr"}}}}"#, "\n",
+            r#"{{"type":"assistant","timestamp":"2026-03-03T09:07:00.000Z","cwd":"/work/harbor","sessionId":"{sid}","uuid":"a2","message":{{"id":"msg-2","role":"assistant","model":"claude-sonnet-4-6","content":[{{"type":"tool_use","id":"tu-sh","name":"Bash","input":{{"command":"cargo test && git commit -m ok && gh pr create --fill"}}}}],"usage":{{"input_tokens":220,"output_tokens":60,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}}}}"#, "\n",
+            r#"{{"type":"user","timestamp":"2026-03-03T09:09:00.000Z","cwd":"/work/harbor","sessionId":"{sid}","uuid":"tr2","message":{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"tu-sh","content":"https://github.com/example/harbor/pull/1"}}]}}}}"#, "\n",
+        ),
+        sid = sid_b,
+    );
+    write_file(&home_b.join(".claude/projects/harbor/rich.jsonl"), &rich_b);
+
+    let bounds_out = run_wrapped(&home_a, &["bounds", "--from", "2026-03-01", "--to", "2026-03-07"]);
+    assert!(bounds_out.status.success());
+    let bounds: Value = serde_json::from_slice(&bounds_out.stdout).unwrap();
+    let from_ms = bounds["fromMs"].as_i64().unwrap().to_string();
+    let to_ms = bounds["toMs"].as_i64().unwrap().to_string();
+
+    let exp_full = root.join("exp_full.json");
+    let exp_exact = root.join("exp_exact.json");
+    assert!(run_wrapped(&home_b, &[
+        "export", "--from", "2026-03-01", "--to", "2026-03-07",
+        "--from-ms", &from_ms, "--to-ms", &to_ms,
+        "--salt", TEST_SALT, "--quiet", "--out", exp_full.to_str().unwrap(),
+    ]).status.success());
+    assert!(run_wrapped(&home_b, &[
+        "export", "--from", "2026-03-01", "--to", "2026-03-07",
+        "--from-ms", &from_ms, "--to-ms", &to_ms, "--exact-window",
+        "--salt", TEST_SALT, "--quiet", "--out", exp_exact.to_str().unwrap(),
+    ]).status.success());
+
+    let raw_full = fs::read_to_string(&exp_full).unwrap();
+    let raw_exact = fs::read_to_string(&exp_exact).unwrap();
+    assert!(raw_exact.len() < raw_full.len(), "exact-window export ({}) must be smaller than full export ({})", raw_exact.len(), raw_full.len());
+
+    // Privacy contract holds identically: zero canaries or raw paths.
+    for forbidden in ["CANARY_PROMPT_1", "CANARY_PROMPT_2", "CANARY_REPLY_PART1", "CANARY_SUB_PROMPT", "/work/harbor", "/work/lantern"] {
+        assert!(!raw_exact.contains(forbidden), "exact-window export must not contain {forbidden}");
+    }
+
+    // Strict validation passes on exact-window export.
+    assert!(run_wrapped(&home_a, &["validate-export", exp_exact.to_str().unwrap(), "--salt", TEST_SALT]).status.success());
+
+    let full_doc: Value = serde_json::from_str(&raw_full).unwrap();
+    let exact_doc: Value = serde_json::from_str(&raw_exact).unwrap();
+    assert!(full_doc.get("exactWindow").is_none(), "full export must omit exactWindow marker");
+    assert_eq!(
+        exact_doc["exactWindow"],
+        serde_json::json!({
+            "fromMs": bounds["fromMs"].as_i64().unwrap(),
+            "toMs": bounds["toMs"].as_i64().unwrap(),
+        }),
+        "exact-window export must record exactWindow: {{fromMs, toMs}}",
+    );
+    fn find_rich<'a>(doc: &'a Value, sid: &str) -> &'a Value {
+        doc["sessions"].as_array().unwrap().iter().find(|s| s["id"] == sid).unwrap()
+    }
+    let full_s = find_rich(&full_doc, sid_b);
+    let exact_s = find_rich(&exact_doc, sid_b);
+
+    // Full export keeps clipping metadata; exact-window export omits all of it.
+    assert!(!full_s["responseUpdates"].as_array().unwrap().is_empty(), "full export must record responseUpdates");
+    assert!(!full_s["fileEdits"].as_array().unwrap().is_empty(), "full export must record fileEdits");
+    assert!(!full_s["stackTs"].as_array().unwrap().is_empty(), "full export must record stackTs");
+    assert!(!full_s["spawnTs"].as_array().unwrap().is_empty(), "full export must record spawnTs");
+    assert!(!full_s["commitTs"].as_array().unwrap().is_empty(), "full export must record commitTs");
+    assert!(!full_s["testTs"].as_array().unwrap().is_empty(), "full export must record testTs");
+    assert!(full_s["msgs"][0].get("first").is_some(), "full export must record msgs[].first");
+
+    for omitted in ["responseUpdates", "fileEdits", "fileEditsFolded", "stackTs", "spawnTs", "commitTs", "prTs", "testTs"] {
+        assert!(exact_s.get(omitted).is_none(), "exact-window export must omit {omitted}");
+    }
+    for m in exact_s["msgs"].as_array().unwrap() {
+        assert!(m.get("first").is_none(), "exact-window export must omit msgs[].first");
+    }
+    assert_eq!(exact_s["contentHash"], full_s["contentHash"], "contentHash must match between full and exact-window exports");
+
+    // Merging local A + full export B vs local A + exact-window export B must yield the exact same recap.
+    let recap_full_f = root.join("recap_full.json");
+    let recap_exact_f = root.join("recap_exact.json");
+    assert!(run_wrapped(&home_a, &[
+        "scan", "--from", "2026-03-01", "--to", "2026-03-07",
+        "--import", exp_full.to_str().unwrap(), "--salt", TEST_SALT,
+        "--quiet", "--out", recap_full_f.to_str().unwrap(),
+    ]).status.success());
+    assert!(run_wrapped(&home_a, &[
+        "scan", "--from", "2026-03-01", "--to", "2026-03-07",
+        "--import", exp_exact.to_str().unwrap(), "--salt", TEST_SALT,
+        "--quiet", "--out", recap_exact_f.to_str().unwrap(),
+    ]).status.success());
+
+    let mut recap_full: Value = serde_json::from_slice(&fs::read(&recap_full_f).unwrap()).unwrap();
+    let mut recap_exact: Value = serde_json::from_slice(&fs::read(&recap_exact_f).unwrap()).unwrap();
+    assert_eq!(recap_exact["engine"]["machines"], 2);
+    strip_volatile(&mut recap_full);
+    strip_volatile(&mut recap_exact);
+    // Refusal checks: --exact-window requires --from-ms/--to-ms, and importing an exact-window export
+    // into a different scan window must be refused (exit 2 for --import, import-skipped for --imports-stdin)
+    // instead of clipping silently.
+    let no_ms = run_wrapped(&home_b, &[
+        "export", "--from", "2026-03-01", "--to", "2026-03-07", "--exact-window",
+        "--salt", TEST_SALT, "--quiet", "--out", root.join("bad_exact.json").to_str().unwrap(),
+    ]);
+    assert_eq!(no_ms.status.code(), Some(2), "--exact-window without --from-ms/--to-ms must exit 2");
+    assert!(String::from_utf8_lossy(&no_ms.stderr).contains("--from-ms"), "{}", String::from_utf8_lossy(&no_ms.stderr));
+
+    let narrow_manual = run_wrapped(&home_a, &[
+        "scan", "--from", "2026-03-04", "--to", "2026-03-07",
+        "--import", exp_exact.to_str().unwrap(), "--salt", TEST_SALT,
+        "--quiet", "--out", root.join("narrow_manual.json").to_str().unwrap(),
+    ]);
+    assert_eq!(narrow_manual.status.code(), Some(2), "narrower --import of exact-window export must exit 2");
+    assert!(
+        String::from_utf8_lossy(&narrow_manual.stderr).contains("--exact-window"),
+        "error must explain exact-window refusal: {}",
+        String::from_utf8_lossy(&narrow_manual.stderr)
+    );
+
+    {
+        use std::io::Write;
+        use std::process::Stdio;
+        let narrow_stdin_f = root.join("narrow_stdin.json");
+        let mut child = Command::new(bin())
+            .env("HOME", &home_a)
+            .env("USERPROFILE", &home_a)
+            .env("XDG_CONFIG_HOME", home_a.join(".config"))
+            .env("XDG_DATA_HOME", home_a.join(".local/share"))
+            .env("TZ", "UTC")
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .env_remove("CODEX_HOME")
+            .env_remove("T3CODE_HOME")
+            .env_remove("PI_CODING_AGENT_DIR")
+            .env_remove("PI_CODING_AGENT_SESSION_DIR")
+            .env_remove("WYWO_TEST_HOME")
+            .args([
+                "scan", "--from", "2026-03-04", "--to", "2026-03-07",
+                "--imports-stdin", "--salt", TEST_SALT,
+                "--quiet", "--out", narrow_stdin_f.to_str().unwrap(),
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        writeln!(
+            child.stdin.as_mut().unwrap(),
+            "{}",
+            serde_json::json!({"seq": 0, "path": exp_exact.to_str().unwrap()})
+        )
+        .unwrap();
+        drop(child.stdin.take());
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success(), "stdin scan must succeed while skipping mismatched exact-window import: {}", String::from_utf8_lossy(&out.stderr));
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("import-skipped:") && stderr.contains("--exact-window"), "expected import-skipped exact-window reason, got: {stderr}");
+        let narrow_recap: Value = serde_json::from_slice(&fs::read(&narrow_stdin_f).unwrap()).unwrap();
+        assert!(narrow_recap["engine"].get("machines").is_none(), "skipped exact-window import must not merge as a 2nd machine");
+    }
+
+    let _ = fs::remove_dir_all(&root);
+
+    assert_eq!(recap_exact, recap_full, "exact-window host export must merge to the exact same recap as full export");
+}
+
+/// 0.2.1 speed: `wrapped scan --imports-stdin` merges identically to `--import`, respects `seq` order
+/// regardless of arrival order, skips bad imports resiliently with structured `import-skipped:` lines,
+/// and falls back cleanly to local-only when every stdin import is invalid or none arrive.
+#[test]
+fn imports_stdin_merges_identically_and_skips_bad_imports_resiliently() {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let root = scratch("imports-stdin");
+    let home_a = root.join("home_a");
+    let home_b = root.join("home_b");
+    let home_c = root.join("home_c");
+    for d in [&home_a, &home_b, &home_c] {
+        fs::create_dir_all(d).unwrap();
+    }
+
+    write_file(
+        &home_a.join(".claude/projects/alpha/a1.jsonl"),
+        &claude_session_lines("f0010001-1111-4111-8111-111111111111", "/work/alpha", 9, "local task", "/work/alpha/a.rs", "cargo test"),
+    );
+    write_file(
+        &home_b.join(".claude/projects/beta/b1.jsonl"),
+        &claude_session_lines("f0010002-1111-4111-8111-222222222222", "/work/beta", 10, "remote b task", "/work/beta/b.rs", "cargo test"),
+    );
+    write_file(
+        &home_c.join(".codex/sessions/2026/03/02/c1.jsonl"),
+        &codex_session_lines("f0010003-1111-4111-8111-333333333333", "/work/lantern", 2, 10, 5, "remote c task", "src/c.rs"),
+    );
+
+    let exp_b = root.join("exp_b.json");
+    let exp_c = root.join("exp_c.json");
+    let exp_wrong_salt = root.join("exp_wrong_salt.json");
+    let exp_bad_schema = root.join("exp_bad_schema.json");
+    let exp_bad_model = root.join("exp_bad_model.json");
+    let bounds_out = run_wrapped(&home_b, &["bounds", "--from", "2026-03-01", "--to", "2026-03-07"]);
+    assert!(bounds_out.status.success());
+    let bounds: Value = serde_json::from_slice(&bounds_out.stdout).unwrap();
+    let from_ms = bounds["fromMs"].as_i64().unwrap().to_string();
+    let to_ms = bounds["toMs"].as_i64().unwrap().to_string();
+    assert!(run_wrapped(&home_b, &["export", "--from", "2026-03-01", "--to", "2026-03-07", "--from-ms", &from_ms, "--to-ms", &to_ms, "--exact-window", "--salt", TEST_SALT, "--quiet", "--out", exp_b.to_str().unwrap()]).status.success());
+    assert!(run_wrapped(&home_c, &["export", "--from", "2026-03-01", "--to", "2026-03-07", "--from-ms", &from_ms, "--to-ms", &to_ms, "--exact-window", "--salt", TEST_SALT, "--quiet", "--out", exp_c.to_str().unwrap()]).status.success());
+    assert!(run_wrapped(&home_b, &["export", "--from", "2026-03-01", "--to", "2026-03-07", "--salt", "fedcba9876543210fedcba9876543210", "--quiet", "--out", exp_wrong_salt.to_str().unwrap()]).status.success());
+    fs::write(&exp_bad_schema, r#"{"schema":99,"sessions":[],"history":[]}"#).unwrap();
+    let mut bad_m: Value = serde_json::from_slice(&fs::read(&exp_b).unwrap()).unwrap();
+    bad_m["sessions"][0]["models"] = serde_json::json!(["checkpoints/private-adapter"]);
+    fs::write(&exp_bad_model, serde_json::to_vec(&bad_m).unwrap()).unwrap();
+
+    // Baseline serial `--import` merge
+    let serial_f = root.join("serial.json");
+    assert!(run_wrapped(&home_a, &[
+        "scan", "--from", "2026-03-01", "--to", "2026-03-07",
+        "--import", exp_b.to_str().unwrap(),
+        "--import", exp_c.to_str().unwrap(),
+        "--salt", TEST_SALT, "--quiet", "--out", serial_f.to_str().unwrap(),
+    ]).status.success());
+
+    let run_stdin = |home: &Path, lines: &[String], out_path: &Path| -> Output {
+        let mut child = Command::new(bin())
+            .env("HOME", home)
+            .env("USERPROFILE", home)
+            .env("XDG_CONFIG_HOME", home.join(".config"))
+            .env("XDG_DATA_HOME", home.join(".local/share"))
+            .env("TZ", "UTC")
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .env_remove("CODEX_HOME")
+            .env_remove("T3CODE_HOME")
+            .env_remove("PI_CODING_AGENT_DIR")
+            .env_remove("PI_CODING_AGENT_SESSION_DIR")
+            .env_remove("WYWO_TEST_HOME")
+            .args([
+                "scan", "--from", "2026-03-01", "--to", "2026-03-07",
+                "--imports-stdin", "--salt", TEST_SALT,
+                "--quiet", "--out", out_path.to_str().unwrap(),
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        {
+            let mut stdin = child.stdin.take().unwrap();
+            for l in lines {
+                writeln!(stdin, "{l}").unwrap();
+            }
+        }
+        child.wait_with_output().unwrap()
+    };
+
+    // 1. Out-of-order valid imports + 3 bad imports -> skips bad with structured stderr, merges valid identically
+    let stdin_f = root.join("stdin_merged.json");
+    let out = run_stdin(
+        &home_a,
+        &[
+            serde_json::json!({"seq": 1, "path": exp_c.to_str().unwrap()}).to_string(),
+            serde_json::json!({"seq": 2, "path": exp_wrong_salt.to_str().unwrap()}).to_string(),
+            serde_json::json!({"seq": 3, "path": exp_bad_schema.to_str().unwrap()}).to_string(),
+            serde_json::json!({"seq": 4, "path": exp_bad_model.to_str().unwrap()}).to_string(),
+            serde_json::json!({"seq": 0, "path": exp_b.to_str().unwrap()}).to_string(),
+        ],
+        &stdin_f,
+    );
+    assert!(out.status.success(), "stdin scan must succeed despite bad imports: {}", String::from_utf8_lossy(&out.stderr));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let skipped: Vec<Value> = stderr
+        .lines()
+        .filter_map(|l| l.strip_prefix("import-skipped: "))
+        .map(|j| serde_json::from_str(j).unwrap())
+        .collect();
+    assert_eq!(skipped.len(), 3, "expected 3 import-skipped lines, got stderr: {stderr}");
+    assert!(skipped.iter().any(|s| s["path"] == exp_wrong_salt.to_str().unwrap() && s["reason"].as_str().unwrap().contains("different salt")));
+    assert!(skipped.iter().any(|s| s["path"] == exp_bad_schema.to_str().unwrap() && s["reason"].as_str().unwrap().contains("schema version 99")));
+    assert!(skipped.iter().any(|s| s["path"] == exp_bad_model.to_str().unwrap() && s["reason"].as_str().unwrap().contains("session.models")));
+
+    let mut serial: Value = serde_json::from_slice(&fs::read(&serial_f).unwrap()).unwrap();
+    let mut from_stdin: Value = serde_json::from_slice(&fs::read(&stdin_f).unwrap()).unwrap();
+    assert_eq!(from_stdin["engine"]["machines"], 3);
+    strip_volatile(&mut serial);
+    strip_volatile(&mut from_stdin);
+    assert_eq!(from_stdin, serial, "--imports-stdin merge must match serial --import merge");
+
+    // 2. All-bad stdin imports -> local-only recap, no machines field, no machine-id written on fresh config
+    let fresh_a = root.join("fresh_a");
+    fs::create_dir_all(&fresh_a).unwrap();
+    write_file(
+        &fresh_a.join(".claude/projects/alpha/a1.jsonl"),
+        &claude_session_lines("f0010001-1111-4111-8111-111111111111", "/work/alpha", 9, "local task", "/work/alpha/a.rs", "cargo test"),
+    );
+    let local_direct_f = root.join("local_direct.json");
+    let local_stdin_f = root.join("local_stdin.json");
+    assert!(run_wrapped(&fresh_a, &["scan", "--from", "2026-03-01", "--to", "2026-03-07", "--quiet", "--out", local_direct_f.to_str().unwrap()]).status.success());
+    let out_bad_only = run_stdin(&fresh_a, &[serde_json::json!({"seq": 0, "path": exp_bad_schema.to_str().unwrap()}).to_string()], &local_stdin_f);
+    assert!(out_bad_only.status.success());
+    assert!(!fresh_a.join(".config/wywo/machine-id").exists(), "all-skipped --imports-stdin must not create machine-id");
+    let mut local_direct: Value = serde_json::from_slice(&fs::read(&local_direct_f).unwrap()).unwrap();
+    let mut local_stdin: Value = serde_json::from_slice(&fs::read(&local_stdin_f).unwrap()).unwrap();
+    assert!(local_stdin["engine"].get("machines").is_none());
+    strip_volatile(&mut local_direct);
+    strip_volatile(&mut local_stdin);
+    let _ = fs::remove_dir_all(&root);
+    assert_eq!(local_stdin, local_direct, "all-skipped --imports-stdin must equal plain local scan");
+}
+
+#[test]
+fn cross_machine_authorship_keeps_delegation_depth_and_human_prompts() {
+    let root = scratch("cross-machine-authorship");
+    let home_a = root.join("home_a");
+    let home_b = root.join("home_b");
+    let home_empty = root.join("home_empty");
+    for h in [&home_a, &home_b, &home_empty] {
+        fs::create_dir_all(h).unwrap();
+    }
+
+    let brief_1 = "Audit the widget parser error handling across all entrypoints carefully.";
+    let brief_2 = "Verify every parser fallback branch and summarize any edge case.";
+    let human_followup = "Please double check the parser output format on empty strings.";
+    let cwd = "/Users/test/code/lantern";
+
+    let send_session = |sid: &str, prompt: &str, t_prompt: &str, t_send: &str, sent_text: &str, t_end: &str| {
+        format!(
+            concat!(
+                r#"{{"type":"user","timestamp":"{t_prompt}","cwd":"{cwd}","sessionId":"{sid}","uuid":"u1-{sid}","message":{{"role":"user","content":"{prompt}"}}}}"#, "\n",
+                r#"{{"type":"assistant","timestamp":"{t_send}","cwd":"{cwd}","sessionId":"{sid}","uuid":"a1-{sid}","message":{{"id":"msg-{sid}","role":"assistant","model":"claude-sonnet-4-6","content":[{{"type":"tool_use","id":"tu-{sid}","name":"send_message","input":{{"message":"{sent_text}"}}}}],"usage":{{"input_tokens":100,"output_tokens":50,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}}}}"#, "\n",
+                r#"{{"type":"user","timestamp":"{t_end}","cwd":"{cwd}","sessionId":"{sid}","uuid":"tr-{sid}","message":{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"tu-{sid}","content":"sent"}}]}}}}"#, "\n",
+            ),
+            t_prompt = t_prompt, t_send = t_send, t_end = t_end, cwd = cwd, sid = sid, prompt = prompt, sent_text = sent_text,
+        )
+    };
+
+    // Machine A: 3-deep chain (root -> mid -> leaf), plus a human session opened 3s after Machine B's tool call
+    // with an interruption and a follow-up prompt whose text matches a message sent on Machine B.
+    let a_root = send_session(
+        "a1000001-1111-4111-8111-111111111111",
+        "start audit",
+        "2026-03-02T10:00:00.000Z",
+        "2026-03-02T10:00:10.000Z",
+        brief_1,
+        "2026-03-02T10:01:00.000Z",
+    );
+    let a_mid = send_session(
+        "a1000002-1111-4111-8111-111111111111",
+        brief_1,
+        "2026-03-02T10:00:20.000Z",
+        "2026-03-02T10:00:30.000Z",
+        brief_2,
+        "2026-03-02T10:02:00.000Z",
+    );
+    let a_leaf = format!(
+        concat!(
+            r#"{{"type":"user","timestamp":"2026-03-02T10:01:00.000Z","cwd":"{cwd}","sessionId":"a1000003-1111-4111-8111-111111111111","uuid":"u1-leaf","message":{{"role":"user","content":"{brief_2}"}}}}"#, "\n",
+            r#"{{"type":"assistant","timestamp":"2026-03-02T10:02:00.000Z","cwd":"{cwd}","sessionId":"a1000003-1111-4111-8111-111111111111","uuid":"a1-leaf","message":{{"id":"msg-leaf","role":"assistant","model":"claude-sonnet-4-6","content":[{{"type":"text","text":"done"}}],"usage":{{"input_tokens":100,"output_tokens":50,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}}}}"#, "\n",
+        ),
+        cwd = cwd, brief_2 = brief_2,
+    );
+    let a_human = format!(
+        concat!(
+            r#"{{"type":"user","timestamp":"2026-03-02T11:00:05.000Z","cwd":"{cwd}","sessionId":"a1000004-1111-4111-8111-111111111111","uuid":"u1-hum","message":{{"role":"user","content":"fix the lint warning"}}}}"#, "\n",
+            r#"{{"type":"assistant","timestamp":"2026-03-02T11:00:30.000Z","cwd":"{cwd}","sessionId":"a1000004-1111-4111-8111-111111111111","uuid":"a1-hum","message":{{"id":"msg-hum1","role":"assistant","model":"claude-sonnet-4-6","content":[{{"type":"text","text":"working"}}],"usage":{{"input_tokens":100,"output_tokens":50,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}}}}"#, "\n",
+            r#"{{"type":"user","timestamp":"2026-03-02T11:01:00.000Z","cwd":"{cwd}","sessionId":"a1000004-1111-4111-8111-111111111111","uuid":"u2-hum","message":{{"role":"user","content":"[Request interrupted by user]"}}}}"#, "\n",
+            r#"{{"type":"user","timestamp":"2026-03-02T11:01:05.000Z","cwd":"{cwd}","sessionId":"a1000004-1111-4111-8111-111111111111","uuid":"u3-hum","message":{{"role":"user","content":"{human_followup}"}}}}"#, "\n",
+            r#"{{"type":"assistant","timestamp":"2026-03-02T11:02:00.000Z","cwd":"{cwd}","sessionId":"a1000004-1111-4111-8111-111111111111","uuid":"a2-hum","message":{{"id":"msg-hum2","role":"assistant","model":"claude-sonnet-4-6","content":[{{"type":"text","text":"fixed"}}],"usage":{{"input_tokens":100,"output_tokens":50,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}}}}"#, "\n",
+        ),
+        cwd = cwd, human_followup = human_followup,
+    );
+
+    // Machine B: sends brief_2 AFTER a_mid (10:00:45 vs 10:00:30) so a cross-machine lookup would reparent a_leaf
+    // onto Machine B's root and drop depth from 3 to 2; also calls send_message 3s before a_human (11:00:02)
+    // and sends human_followup text.
+    let b_reparent = send_session(
+        "b2000001-2222-4222-8222-222222222222",
+        "unrelated task on b",
+        "2026-03-02T10:00:00.000Z",
+        "2026-03-02T10:00:45.000Z",
+        brief_2,
+        "2026-03-02T10:02:00.000Z",
+    );
+    let b_caller = send_session(
+        "b2000002-2222-4222-8222-222222222222",
+        "run check on b",
+        "2026-03-02T11:00:00.000Z",
+        "2026-03-02T11:00:02.000Z",
+        human_followup,
+        "2026-03-02T11:01:00.000Z",
+    );
+
+    write_file(&home_a.join(".claude/projects/lantern/a1000001-1111-4111-8111-111111111111.jsonl"), &a_root);
+    write_file(&home_a.join(".claude/projects/lantern/a1000002-1111-4111-8111-111111111111.jsonl"), &a_mid);
+    write_file(&home_a.join(".claude/projects/lantern/a1000003-1111-4111-8111-111111111111.jsonl"), &a_leaf);
+    write_file(&home_a.join(".claude/projects/lantern/a1000004-1111-4111-8111-111111111111.jsonl"), &a_human);
+    write_file(&home_b.join(".claude/projects/lantern/b2000001-2222-4222-8222-222222222222.jsonl"), &b_reparent);
+    write_file(&home_b.join(".claude/projects/lantern/b2000002-2222-4222-8222-222222222222.jsonl"), &b_caller);
+
+    let a_out = root.join("a.json");
+    let b_out = root.join("b.json");
+    let exp_a = root.join("exp_a.json");
+    let exp_b = root.join("exp_b.json");
+    let merged_local = root.join("merged_local.json");
+    let merged_imports = root.join("merged_imports.json");
+
+    assert!(run_wrapped(&home_a, &["scan", "--from", "2026-03-01", "--to", "2026-03-07", "--quiet", "--out", a_out.to_str().unwrap()]).status.success());
+    assert!(run_wrapped(&home_b, &["scan", "--from", "2026-03-01", "--to", "2026-03-07", "--quiet", "--out", b_out.to_str().unwrap()]).status.success());
+    assert!(run_wrapped(&home_a, &["export", "--from", "2026-03-01", "--to", "2026-03-07", "--salt", TEST_SALT, "--quiet", "--out", exp_a.to_str().unwrap()]).status.success());
+    assert!(run_wrapped(&home_b, &["export", "--from", "2026-03-01", "--to", "2026-03-07", "--salt", TEST_SALT, "--quiet", "--out", exp_b.to_str().unwrap()]).status.success());
+    assert!(run_wrapped(&home_a, &["scan", "--from", "2026-03-01", "--to", "2026-03-07", "--salt", TEST_SALT, "--import", exp_b.to_str().unwrap(), "--quiet", "--out", merged_local.to_str().unwrap()]).status.success());
+    assert!(run_wrapped(&home_empty, &["scan", "--only-imports", "--from", "2026-03-01", "--to", "2026-03-07", "--import", exp_a.to_str().unwrap(), "--import", exp_b.to_str().unwrap(), "--quiet", "--out", merged_imports.to_str().unwrap()]).status.success());
+
+    let a: Value = serde_json::from_slice(&fs::read(&a_out).unwrap()).unwrap();
+    let b: Value = serde_json::from_slice(&fs::read(&b_out).unwrap()).unwrap();
+    let ml: Value = serde_json::from_slice(&fs::read(&merged_local).unwrap()).unwrap();
+    let mi: Value = serde_json::from_slice(&fs::read(&merged_imports).unwrap()).unwrap();
+    let _ = fs::remove_dir_all(&root);
+
+    assert_eq!(a["fleet"]["deepestDelegation"], 3, "Machine A alone has a 3-deep chain");
+    assert_eq!(b["fleet"]["deepestDelegation"], 1, "Machine B alone has depth 1");
+    assert_eq!(a["totals"]["prompts"], 3, "Machine A: start audit + fix lint + human_followup");
+    assert_eq!(a["trust"]["interruptions"]["count"], 1, "Machine A: 1 human interruption");
+    assert_eq!(b["totals"]["prompts"], 2, "Machine B: 2 human prompts");
+
+    for (label, m) in [("local+import", &ml), ("only-imports", &mi)] {
+        assert_eq!(m["fleet"]["deepestDelegation"], 3, "{label}: merged depth must not shrink below Machine A's 3");
+        assert_eq!(m["totals"]["prompts"], 5, "{label}: cross-machine sends/calls must not steal Machine A's human prompts");
+        assert_eq!(m["voices"]["person"], 5, "{label}: person voice count must equal sum of machines");
+        assert_eq!(m["trust"]["interruptions"]["count"], 1, "{label}: human interruption must survive merge");
+    }
+}
+
+#[test]
+fn merge_counts_t3_homes_per_machine_and_uses_latest_partial_sessions_from() {
+    let root = scratch("t3-homes-and-partial-since");
+    let home_a = root.join("home_a");
+    let home_b = root.join("home_b");
+    let home_c = root.join("home_c");
+    for h in [&home_a, &home_b, &home_c] {
+        fs::create_dir_all(h).unwrap();
+    }
+
+    let make_claude = |sid: &str, date: &str| {
+        format!(
+            concat!(
+                r#"{{"type":"user","timestamp":"{date}T10:00:00.000Z","cwd":"/Users/test/code/lantern","sessionId":"{sid}","uuid":"u1-{sid}","message":{{"role":"user","content":"work on lantern"}}}}"#, "\n",
+                r#"{{"type":"assistant","timestamp":"{date}T10:05:00.000Z","cwd":"/Users/test/code/lantern","sessionId":"{sid}","uuid":"a1-{sid}","message":{{"id":"msg-{sid}","role":"assistant","model":"claude-sonnet-4-6","content":[{{"type":"text","text":"done"}}],"usage":{{"input_tokens":100,"output_tokens":50,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}}}}"#, "\n",
+            ),
+            date = date, sid = sid,
+        )
+    };
+    let make_hist = |sid: &str, ts_ms: i64| {
+        format!(r#"{{"display":"early prompt","project":"/Users/test/code/lantern","sessionId":"{sid}","timestamp":{ts_ms}}}"#)
+    };
+
+    // Machine A: Claude prompts from 2026-01-10, sessions from 2026-07-02 (partial), plus T3 DB.
+    write_file(&home_a.join(".claude/history.jsonl"), &format!("{}\n", make_hist("a-old", 1_768_039_200_000))); // 2026-01-10T10:00:00Z
+    write_file(&home_a.join(".claude/projects/lantern/a0000001-1111-4111-8111-111111111111.jsonl"), &make_claude("a0000001-1111-4111-8111-111111111111", "2026-07-02"));
+    create_t3_db(
+        &home_a.join(".t3/userdata/statev2.sqlite"),
+        r#"
+        insert into orchestration_v2_projection_threads values ('ta', '2026-07-02T10:00:00Z', null, '{"createdBy":"user"}');
+        insert into orchestration_v2_projection_provider_threads values ('pa', 'ta', 'claudeAgent', 'claudeAgent', '{"nativeThreadRef":{"nativeId":"a0000001-1111-4111-8111-111111111111"},"createdAt":"2026-07-02T10:00:00Z"}');
+        insert into orchestration_v2_projection_runs values ('ra', 'ta', 'claudeAgent', 'pa', '{}');
+        insert into orchestration_v2_projection_messages values ('ma', 'ta', 'ra', 'user', '2026-07-02T10:00:00Z', '{"createdBy":"user","text":"work on lantern"}');
+        "#,
+    );
+
+    // Machine B: Claude prompts from 2026-02-15, sessions from 2026-08-28 (partial), plus its own T3 DB.
+    write_file(&home_b.join(".claude/history.jsonl"), &format!("{}\n", make_hist("b-old", 1_771_149_600_000))); // 2026-02-15T10:00:00Z
+    write_file(&home_b.join(".claude/projects/lantern/b0000001-2222-4222-8222-222222222222.jsonl"), &make_claude("b0000001-2222-4222-8222-222222222222", "2026-08-28"));
+    create_t3_db(
+        &home_b.join(".t3/userdata/statev2.sqlite"),
+        r#"
+        insert into orchestration_v2_projection_threads values ('tb', '2026-08-28T10:00:00Z', null, '{"createdBy":"user"}');
+        insert into orchestration_v2_projection_provider_threads values ('pb', 'tb', 'claudeAgent', 'claudeAgent', '{"nativeThreadRef":{"nativeId":"b0000001-2222-4222-8222-222222222222"},"createdAt":"2026-08-28T10:00:00Z"}');
+        insert into orchestration_v2_projection_runs values ('rb', 'tb', 'claudeAgent', 'pb', '{}');
+        insert into orchestration_v2_projection_messages values ('mb', 'tb', 'rb', 'user', '2026-08-28T10:00:00Z', '{"createdBy":"user","text":"work on lantern"}');
+        "#,
+    );
+
+    // Machine C: Claude started on 2026-09-15 with NO missing records (non-partial), no T3 DB.
+    write_file(&home_c.join(".claude/projects/lantern/c0000001-3333-4333-8333-333333333333.jsonl"), &make_claude("c0000001-3333-4333-8333-333333333333", "2026-09-15"));
+
+    let exp_b = root.join("exp_b.json");
+    let exp_c = root.join("exp_c.json");
+    let merged_f = root.join("merged.json");
+    assert!(run_wrapped(&home_b, &["export", "--from", "2026-01-01", "--to", "2026-12-31", "--salt", TEST_SALT, "--quiet", "--out", exp_b.to_str().unwrap()]).status.success());
+    assert!(run_wrapped(&home_c, &["export", "--from", "2026-01-01", "--to", "2026-12-31", "--salt", TEST_SALT, "--quiet", "--out", exp_c.to_str().unwrap()]).status.success());
+    assert!(run_wrapped(&home_a, &["scan", "--from", "2026-01-01", "--to", "2026-12-31", "--salt", TEST_SALT, "--import", exp_b.to_str().unwrap(), "--import", exp_c.to_str().unwrap(), "--quiet", "--out", merged_f.to_str().unwrap()]).status.success());
+
+    let merged: Value = serde_json::from_slice(&fs::read(&merged_f).unwrap()).unwrap();
+    let _ = fs::remove_dir_all(&root);
+
+    assert_eq!(merged["engine"]["machines"], 3);
+    assert_eq!(merged["engine"]["homesFound"], 5, "3 Claude homes + 2 T3 homes");
+    let src = |id: &str| merged["sources"].as_array().unwrap().iter().find(|s| s["id"] == id).unwrap();
+    assert_eq!(src("t3")["homes"], 2, "each machine with T3 counts as one T3 home");
+    assert_eq!(src("claude-code")["promptsFrom"], "2026-01-10");
+    assert_eq!(src("claude-code")["sessionsFrom"], "2026-08-28", "latest partial machine's start wins; non-partial Machine C does not push it to 2026-09-15");
+    assert_eq!(src("claude-code")["agentWorkFrom"], "2026-08-28");
+    assert_eq!(merged["coverage"]["partial"], true);
+}
+
+#[test]
+fn imports_stdin_scopes_authorship_per_machine_regardless_of_arrival_order() {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let root = scratch("imports-stdin-authorship-order");
+    let home_a = root.join("home_a");
+    let home_b = root.join("home_b");
+    let home_empty = root.join("home_empty");
+    for h in [&home_a, &home_b, &home_empty] {
+        fs::create_dir_all(h).unwrap();
+    }
+
+    let brief_1 = "Audit the widget parser error handling across all entrypoints carefully.";
+    let brief_2 = "Verify every parser fallback branch and summarize any edge case.";
+    let human_followup = "Please double check the parser output format on empty strings.";
+    let cwd = "/Users/test/code/lantern";
+
+    let send_session = |sid: &str, prompt: &str, t_prompt: &str, t_send: &str, sent_text: &str, t_end: &str| {
+        format!(
+            concat!(
+                r#"{{"type":"user","timestamp":"{t_prompt}","cwd":"{cwd}","sessionId":"{sid}","uuid":"u1-{sid}","message":{{"role":"user","content":"{prompt}"}}}}"#, "\n",
+                r#"{{"type":"assistant","timestamp":"{t_send}","cwd":"{cwd}","sessionId":"{sid}","uuid":"a1-{sid}","message":{{"id":"msg-{sid}","role":"assistant","model":"claude-sonnet-4-6","content":[{{"type":"tool_use","id":"tu-{sid}","name":"send_message","input":{{"message":"{sent_text}"}}}}],"usage":{{"input_tokens":100,"output_tokens":50,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}}}}"#, "\n",
+                r#"{{"type":"user","timestamp":"{t_end}","cwd":"{cwd}","sessionId":"{sid}","uuid":"tr-{sid}","message":{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"tu-{sid}","content":"sent"}}]}}}}"#, "\n",
+            ),
+            t_prompt = t_prompt, t_send = t_send, t_end = t_end, cwd = cwd, sid = sid, prompt = prompt, sent_text = sent_text,
+        )
+    };
+
+    write_file(&home_a.join(".claude/projects/lantern/a1.jsonl"), &send_session("a3000001-1111-4111-8111-111111111111", "start audit", "2026-03-02T10:00:00.000Z", "2026-03-02T10:00:10.000Z", brief_1, "2026-03-02T10:01:00.000Z"));
+    write_file(&home_a.join(".claude/projects/lantern/a2.jsonl"), &send_session("a3000002-1111-4111-8111-111111111111", brief_1, "2026-03-02T10:00:20.000Z", "2026-03-02T10:00:30.000Z", brief_2, "2026-03-02T10:02:00.000Z"));
+    write_file(
+        &home_a.join(".claude/projects/lantern/a3.jsonl"),
+        &format!(
+            concat!(
+                r#"{{"type":"user","timestamp":"2026-03-02T10:01:00.000Z","cwd":"{cwd}","sessionId":"a3000003-1111-4111-8111-111111111111","uuid":"u1-leaf","message":{{"role":"user","content":"{brief_2}"}}}}"#, "\n",
+                r#"{{"type":"assistant","timestamp":"2026-03-02T10:02:00.000Z","cwd":"{cwd}","sessionId":"a3000003-1111-4111-8111-111111111111","uuid":"a1-leaf","message":{{"id":"msg-leaf","role":"assistant","model":"claude-sonnet-4-6","content":[{{"type":"text","text":"done"}}],"usage":{{"input_tokens":100,"output_tokens":50,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}}}}"#, "\n",
+            ),
+            cwd = cwd, brief_2 = brief_2,
+        ),
+    );
+    write_file(
+        &home_a.join(".claude/projects/lantern/a4.jsonl"),
+        &format!(
+            concat!(
+                r#"{{"type":"user","timestamp":"2026-03-02T11:00:05.000Z","cwd":"{cwd}","sessionId":"a3000004-1111-4111-8111-111111111111","uuid":"u1-hum","message":{{"role":"user","content":"fix the lint warning"}}}}"#, "\n",
+                r#"{{"type":"assistant","timestamp":"2026-03-02T11:00:30.000Z","cwd":"{cwd}","sessionId":"a3000004-1111-4111-8111-111111111111","uuid":"a1-hum","message":{{"id":"msg-hum1","role":"assistant","model":"claude-sonnet-4-6","content":[{{"type":"text","text":"working"}}],"usage":{{"input_tokens":100,"output_tokens":50,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}}}}"#, "\n",
+                r#"{{"type":"user","timestamp":"2026-03-02T11:01:05.000Z","cwd":"{cwd}","sessionId":"a3000004-1111-4111-8111-111111111111","uuid":"u3-hum","message":{{"role":"user","content":"{human_followup}"}}}}"#, "\n",
+                r#"{{"type":"assistant","timestamp":"2026-03-02T11:02:00.000Z","cwd":"{cwd}","sessionId":"a3000004-1111-4111-8111-111111111111","uuid":"a2-hum","message":{{"id":"msg-hum2","role":"assistant","model":"claude-sonnet-4-6","content":[{{"type":"text","text":"fixed"}}],"usage":{{"input_tokens":100,"output_tokens":50,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}}}}"#, "\n",
+            ),
+            cwd = cwd, human_followup = human_followup,
+        ),
+    );
+    write_file(&home_b.join(".claude/projects/lantern/b1.jsonl"), &send_session("b4000001-2222-4222-8222-222222222222", "unrelated task on b", "2026-03-02T10:00:00.000Z", "2026-03-02T10:00:45.000Z", brief_2, "2026-03-02T10:02:00.000Z"));
+    write_file(&home_b.join(".claude/projects/lantern/b2.jsonl"), &send_session("b4000002-2222-4222-8222-222222222222", "run check on b", "2026-03-02T11:00:00.000Z", "2026-03-02T11:00:02.000Z", human_followup, "2026-03-02T11:01:00.000Z"));
+
+    let exp_a = root.join("exp_a.json");
+    let exp_b = root.join("exp_b.json");
+    let bounds_out = run_wrapped(&home_a, &["bounds", "--from", "2026-03-01", "--to", "2026-03-07"]);
+    assert!(bounds_out.status.success());
+    let bounds: Value = serde_json::from_slice(&bounds_out.stdout).unwrap();
+    let from_ms = bounds["fromMs"].as_i64().unwrap().to_string();
+    let to_ms = bounds["toMs"].as_i64().unwrap().to_string();
+    assert!(run_wrapped(&home_a, &["export", "--from", "2026-03-01", "--to", "2026-03-07", "--from-ms", &from_ms, "--to-ms", &to_ms, "--exact-window", "--salt", TEST_SALT, "--quiet", "--out", exp_a.to_str().unwrap()]).status.success());
+    assert!(run_wrapped(&home_b, &["export", "--from", "2026-03-01", "--to", "2026-03-07", "--from-ms", &from_ms, "--to-ms", &to_ms, "--exact-window", "--salt", TEST_SALT, "--quiet", "--out", exp_b.to_str().unwrap()]).status.success());
+
+    let run_stdin = |home: &Path, extra: &[&str], lines: &[String], out_path: &Path| -> Value {
+        let mut child = Command::new(bin())
+            .env("HOME", home)
+            .env("USERPROFILE", home)
+            .env("XDG_CONFIG_HOME", home.join(".config"))
+            .env("XDG_DATA_HOME", home.join(".local/share"))
+            .env("TZ", "UTC")
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .env_remove("CODEX_HOME")
+            .env_remove("T3CODE_HOME")
+            .env_remove("PI_CODING_AGENT_DIR")
+            .env_remove("PI_CODING_AGENT_SESSION_DIR")
+            .env_remove("WYWO_TEST_HOME")
+            .args(["scan", "--from", "2026-03-01", "--to", "2026-03-07", "--imports-stdin", "--salt", TEST_SALT, "--quiet", "--out", out_path.to_str().unwrap()])
+            .args(extra)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        {
+            let mut stdin = child.stdin.take().unwrap();
+            for l in lines {
+                writeln!(stdin, "{l}").unwrap();
+            }
+        }
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        serde_json::from_slice(&fs::read(out_path).unwrap()).unwrap()
+    };
+
+    let mut local_plus_b = run_stdin(&home_a, &[], &[serde_json::json!({"seq": 0, "path": exp_b.to_str().unwrap()}).to_string()], &root.join("local_plus_b.json"));
+    let mut order_ab = run_stdin(
+        &home_empty,
+        &["--only-imports"],
+        &[
+            serde_json::json!({"seq": 0, "path": exp_a.to_str().unwrap()}).to_string(),
+            serde_json::json!({"seq": 1, "path": exp_b.to_str().unwrap()}).to_string(),
+        ],
+        &root.join("order_ab.json"),
+    );
+    let mut order_ba = run_stdin(
+        &home_empty,
+        &["--only-imports"],
+        &[
+            serde_json::json!({"seq": 1, "path": exp_b.to_str().unwrap()}).to_string(),
+            serde_json::json!({"seq": 0, "path": exp_a.to_str().unwrap()}).to_string(),
+        ],
+        &root.join("order_ba.json"),
+    );
+    let mut seq_reversed = run_stdin(
+        &home_empty,
+        &["--only-imports"],
+        &[
+            serde_json::json!({"seq": 0, "path": exp_b.to_str().unwrap()}).to_string(),
+            serde_json::json!({"seq": 1, "path": exp_a.to_str().unwrap()}).to_string(),
+        ],
+        &root.join("seq_reversed.json"),
+    );
+    let _ = fs::remove_dir_all(&root);
+
+    for (label, m) in [("local+stdin-b", &local_plus_b), ("ab", &order_ab), ("ba-arrival", &order_ba), ("ba-seq", &seq_reversed)] {
+        assert_eq!(m["fleet"]["deepestDelegation"], 3, "{label}: deepestDelegation must stay 3");
+        assert_eq!(m["totals"]["prompts"], 5, "{label}: human prompts must stay 5");
+        assert_eq!(m["voices"]["person"], 5, "{label}: person voice count must stay 5");
+    }
+    strip_volatile(&mut local_plus_b);
+    strip_volatile(&mut order_ab);
+    strip_volatile(&mut order_ba);
+    strip_volatile(&mut seq_reversed);
+    assert_eq!(order_ab, order_ba, "arrival order must not change merged recap");
+    for field in ["totals", "voices", "trust", "sources", "agentWork"] {
+        assert_eq!(order_ab[field], seq_reversed[field], "host seq order must not change {field}");
+    }
+    assert_eq!(order_ab["fleet"]["deepestDelegation"], seq_reversed["fleet"]["deepestDelegation"]);
+    assert_eq!(order_ab["fleet"]["peakParallel"], seq_reversed["fleet"]["peakParallel"]);
+}
+
+/// A session present byte-for-byte on two machines is kept once by the merge's dedup. Its children on
+/// the machine whose copy was dropped must still find it as their sender (review-021 engine S1).
+#[test]
+fn deduped_session_keeps_sender_links_on_every_machine_it_was_on() {
+    let root = scratch("dedup-sender-machine-set");
+    let home_a = root.join("home_a");
+    let home_b = root.join("home_b");
+    let home_empty = root.join("home_empty");
+    for h in [&home_a, &home_b, &home_empty] {
+        fs::create_dir_all(h).unwrap();
+    }
+    let cwd = "/Users/test/code/lantern";
+    let brief = "Audit the widget parser error handling across all entrypoints carefully and report every failure.";
+    let rid = "d5000001-1111-4111-8111-111111111111";
+    let cid = "d5000002-2222-4222-8222-222222222222";
+    let root_session = format!(
+        concat!(
+            r#"{{"type":"user","timestamp":"2026-03-02T10:00:00.000Z","cwd":"{cwd}","sessionId":"{rid}","uuid":"u1-r","message":{{"role":"user","content":"start the audit"}}}}"#, "\n",
+            r#"{{"type":"assistant","timestamp":"2026-03-02T10:00:10.000Z","cwd":"{cwd}","sessionId":"{rid}","uuid":"a1-r","message":{{"id":"msg-r","role":"assistant","model":"claude-sonnet-4-6","content":[{{"type":"tool_use","id":"tu-r","name":"send_message","input":{{"message":"{brief}"}}}}],"usage":{{"input_tokens":100,"output_tokens":50,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}}}}"#, "\n",
+            r#"{{"type":"user","timestamp":"2026-03-02T10:01:00.000Z","cwd":"{cwd}","sessionId":"{rid}","uuid":"tr-r","message":{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"tu-r","content":"sent"}}]}}}}"#, "\n",
+        ),
+        cwd = cwd, rid = rid, brief = brief,
+    );
+    // The child opens a minute after the send, outside any cross-machine start window.
+    let child = format!(
+        concat!(
+            r#"{{"type":"user","timestamp":"2026-03-02T10:01:10.000Z","cwd":"{cwd}","sessionId":"{cid}","uuid":"u1-c","message":{{"role":"user","content":"{brief}"}}}}"#, "\n",
+            r#"{{"type":"assistant","timestamp":"2026-03-02T10:02:00.000Z","cwd":"{cwd}","sessionId":"{cid}","uuid":"a1-c","message":{{"id":"msg-c","role":"assistant","model":"claude-sonnet-4-6","content":[{{"type":"text","text":"done"}}],"usage":{{"input_tokens":100,"output_tokens":50,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}}}}"#, "\n",
+        ),
+        cwd = cwd, cid = cid, brief = brief,
+    );
+    write_file(&home_a.join(format!(".claude/projects/lantern/{rid}.jsonl")), &root_session);
+    write_file(&home_b.join(format!(".claude/projects/lantern/{rid}.jsonl")), &root_session);
+    write_file(&home_b.join(format!(".claude/projects/lantern/{cid}.jsonl")), &child);
+
+    let b_out = root.join("b.json");
+    let exp_a = root.join("exp_a.json");
+    let exp_b = root.join("exp_b.json");
+    let merged_local = root.join("merged_local.json");
+    let merged_ab = root.join("merged_ab.json");
+    let merged_ba = root.join("merged_ba.json");
+    let range = ["--from", "2026-03-01", "--to", "2026-03-07"];
+    let ok = |home: &Path, extra: &[&str]| {
+        let mut args = vec!["scan"];
+        args.extend_from_slice(&range);
+        args.extend_from_slice(extra);
+        let out = run_wrapped(home, &args);
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    };
+    ok(&home_b, &["--quiet", "--out", b_out.to_str().unwrap()]);
+    for (home, exp) in [(&home_a, &exp_a), (&home_b, &exp_b)] {
+        let mut args = vec!["export"];
+        args.extend_from_slice(&range);
+        args.extend_from_slice(&["--salt", TEST_SALT, "--quiet", "--out", exp.to_str().unwrap()]);
+        assert!(run_wrapped(home, &args).status.success());
+    }
+    ok(&home_a, &["--salt", TEST_SALT, "--import", exp_b.to_str().unwrap(), "--quiet", "--out", merged_local.to_str().unwrap()]);
+    ok(&home_empty, &["--only-imports", "--import", exp_a.to_str().unwrap(), "--import", exp_b.to_str().unwrap(), "--quiet", "--out", merged_ab.to_str().unwrap()]);
+    ok(&home_empty, &["--only-imports", "--import", exp_b.to_str().unwrap(), "--import", exp_a.to_str().unwrap(), "--quiet", "--out", merged_ba.to_str().unwrap()]);
+
+    let read = |p: &Path| -> Value { serde_json::from_slice(&fs::read(p).unwrap()).unwrap() };
+    let b = read(&b_out);
+    let merged = [("local A + B", read(&merged_local)), ("A then B", read(&merged_ab)), ("B then A", read(&merged_ba))];
+    let _ = fs::remove_dir_all(&root);
+
+    assert_eq!(b["fleet"]["deepestDelegation"], 2, "B alone: root sends the brief that starts the child");
+    assert_eq!(b["totals"]["prompts"], 1, "B alone: only the root's opening is a person prompt");
+    for (label, m) in &merged {
+        assert_eq!(m["engine"]["machines"], 2, "{label}");
+        assert_eq!(m["fleet"]["deepestDelegation"], 2, "{label}: the kept root copy must still send to B's child");
+        assert_eq!(m["totals"]["prompts"], 1, "{label}: the brief must not become a person prompt");
+    }
+}
+
+/// An agent on one machine that opens a session on another (over ssh, say) is matched only when nothing
+/// on the session's own machine sent its first message, and only within the start window (review-021 engine S2).
+#[test]
+fn cross_machine_sender_matches_only_within_the_start_window() {
+    let root = scratch("cross-machine-start-window");
+    let home_a = root.join("home_a");
+    let home_b = root.join("home_b");
+    let home_empty = root.join("home_empty");
+    for h in [&home_a, &home_b, &home_empty] {
+        fs::create_dir_all(h).unwrap();
+    }
+    let cwd = "/Users/test/code/lantern";
+    let near_brief = "Rebuild the lantern release bundle on this box and report the checksum back here.";
+    let far_brief = "Profile the lantern indexer cold start on this box and list the three slowest phases.";
+    let session = |sid: &str, first: &str, t_first: &str, send: Option<(&str, &str)>| {
+        let mut out = format!(
+            r#"{{"type":"user","timestamp":"{t_first}","cwd":"{cwd}","sessionId":"{sid}","uuid":"u1-{sid}","message":{{"role":"user","content":"{first}"}}}}"#,
+        );
+        out.push('\n');
+        if let Some((t_send, text)) = send {
+            out.push_str(&format!(
+                r#"{{"type":"assistant","timestamp":"{t_send}","cwd":"{cwd}","sessionId":"{sid}","uuid":"a1-{sid}","message":{{"id":"msg-{sid}","role":"assistant","model":"claude-sonnet-4-6","content":[{{"type":"tool_use","id":"tu-{sid}","name":"send_message","input":{{"message":"{text}"}}}}],"usage":{{"input_tokens":100,"output_tokens":50,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}}}}"#,
+            ));
+        } else {
+            out.push_str(&format!(
+                r#"{{"type":"assistant","timestamp":"{t_first}","cwd":"{cwd}","sessionId":"{sid}","uuid":"a1-{sid}","message":{{"id":"msg-{sid}","role":"assistant","model":"claude-sonnet-4-6","content":[{{"type":"text","text":"ok"}}],"usage":{{"input_tokens":100,"output_tokens":50,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}}}}"#,
+            ));
+        }
+        out.push('\n');
+        out
+    };
+    // A's agent sends both briefs; B opens one session 3 s after the first send and one 90 s after the second.
+    write_file(
+        &home_a.join(".claude/projects/lantern/e6000001-1111-4111-8111-111111111111.jsonl"),
+        &session("e6000001-1111-4111-8111-111111111111", "ship the lantern release", "2026-03-02T10:00:00.000Z", Some(("2026-03-02T10:00:10.000Z", near_brief))),
+    );
+    write_file(
+        &home_a.join(".claude/projects/lantern/e6000002-1111-4111-8111-111111111111.jsonl"),
+        &session("e6000002-1111-4111-8111-111111111111", "profile the lantern indexer", "2026-03-02T12:00:00.000Z", Some(("2026-03-02T12:00:10.000Z", far_brief))),
+    );
+    write_file(
+        &home_b.join(".claude/projects/lantern/e6000003-2222-4222-8222-222222222222.jsonl"),
+        &session("e6000003-2222-4222-8222-222222222222", near_brief, "2026-03-02T10:00:13.000Z", None),
+    );
+    write_file(
+        &home_b.join(".claude/projects/lantern/e6000004-2222-4222-8222-222222222222.jsonl"),
+        &session("e6000004-2222-4222-8222-222222222222", far_brief, "2026-03-02T12:01:40.000Z", None),
+    );
+
+    let exp_a = root.join("exp_a.json");
+    let exp_b = root.join("exp_b.json");
+    let merged = root.join("merged.json");
+    let b_out = root.join("b.json");
+    let range = ["--from", "2026-03-01", "--to", "2026-03-07"];
+    for (home, exp) in [(&home_a, &exp_a), (&home_b, &exp_b)] {
+        let mut args = vec!["export"];
+        args.extend_from_slice(&range);
+        args.extend_from_slice(&["--salt", TEST_SALT, "--quiet", "--out", exp.to_str().unwrap()]);
+        assert!(run_wrapped(home, &args).status.success());
+    }
+    let mut args = vec!["scan"];
+    args.extend_from_slice(&range);
+    args.extend_from_slice(&["--quiet", "--out", b_out.to_str().unwrap()]);
+    assert!(run_wrapped(&home_b, &args).status.success());
+    let mut args = vec!["scan", "--only-imports"];
+    args.extend_from_slice(&range);
+    args.extend_from_slice(&["--import", exp_a.to_str().unwrap(), "--import", exp_b.to_str().unwrap(), "--quiet", "--out", merged.to_str().unwrap()]);
+    let out = run_wrapped(&home_empty, &args);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+
+    let b: Value = serde_json::from_slice(&fs::read(&b_out).unwrap()).unwrap();
+    let m: Value = serde_json::from_slice(&fs::read(&merged).unwrap()).unwrap();
+    let _ = fs::remove_dir_all(&root);
+
+    assert_eq!(b["totals"]["prompts"], 2, "B alone: both briefs look typed");
+    assert_eq!(m["fleet"]["deepestDelegation"], 2, "the session opened 3 s after A's send is A's child");
+    // A's two openings, plus the brief B received 90 s after A sent it: outside the window, so it stays a person prompt.
+    assert_eq!(m["totals"]["prompts"], 3, "only the in-window brief leaves the person count");
+    assert_eq!(m["voices"]["person"], 3);
+    assert_eq!(m["voices"]["agent"], 1);
+}
+
+/// "on all machines since" may only count a machine that has the tool's sessions in the period: a machine with
+/// the tool's prompts but none of its sessions is reported as such (review-021 engine S3).
+#[test]
+fn merge_counts_machines_with_and_without_a_tools_records() {
+    let root = scratch("machines-without-records");
+    let homes: Vec<PathBuf> = ["home_a", "home_b", "home_c"].iter().map(|h| root.join(h)).collect();
+    for h in &homes {
+        fs::create_dir_all(h).unwrap();
+    }
+    let claude = |sid: &str, date: &str| {
+        format!(
+            concat!(
+                r#"{{"type":"user","timestamp":"{date}T10:00:00.000Z","cwd":"/Users/test/code/lantern","sessionId":"{sid}","uuid":"u1-{sid}","message":{{"role":"user","content":"work on lantern"}}}}"#, "\n",
+                r#"{{"type":"assistant","timestamp":"{date}T10:05:00.000Z","cwd":"/Users/test/code/lantern","sessionId":"{sid}","uuid":"a1-{sid}","message":{{"id":"msg-{sid}","role":"assistant","model":"claude-sonnet-4-6","content":[{{"type":"text","text":"done"}}],"usage":{{"input_tokens":100,"output_tokens":50,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}}}}"#, "\n",
+            ),
+            date = date, sid = sid,
+        )
+    };
+    // A and B have Claude Code sessions; C has Claude Code prompt history in the period and no transcripts at all.
+    write_file(&homes[0].join(".claude/projects/lantern/f7000001-1111-4111-8111-111111111111.jsonl"), &claude("f7000001-1111-4111-8111-111111111111", "2026-03-02"));
+    write_file(&homes[1].join(".claude/projects/lantern/f7000002-2222-4222-8222-222222222222.jsonl"), &claude("f7000002-2222-4222-8222-222222222222", "2026-03-03"));
+    write_file(
+        &homes[2].join(".claude/history.jsonl"),
+        "{\"display\":\"an old prompt\",\"project\":\"/Users/test/code/lantern\",\"sessionId\":\"c-gone\",\"timestamp\":1772445600000}\n",
+    );
+
+    let range = ["--from", "2026-03-01", "--to", "2026-03-07"];
+    let exps: Vec<PathBuf> = (0..3).map(|i| root.join(format!("exp_{i}.json"))).collect();
+    for (h, e) in homes.iter().zip(&exps) {
+        let mut args = vec!["export"];
+        args.extend_from_slice(&range);
+        args.extend_from_slice(&["--salt", TEST_SALT, "--quiet", "--out", e.to_str().unwrap()]);
+        assert!(run_wrapped(h, &args).status.success());
+    }
+    let scan = |home: &Path, imports: &[&PathBuf], out: &Path| -> Value {
+        let mut args = vec!["scan"];
+        args.extend_from_slice(&range);
+        args.extend_from_slice(&["--salt", TEST_SALT, "--quiet", "--out", out.to_str().unwrap()]);
+        for i in imports {
+            args.extend_from_slice(&["--import", i.to_str().unwrap()]);
+        }
+        let o = run_wrapped(home, &args);
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        serde_json::from_slice(&fs::read(out).unwrap()).unwrap()
+    };
+    let alone = scan(&homes[2], &[], &root.join("c.json"));
+    let two = scan(&homes[0], &[&exps[1]], &root.join("ab.json"));
+    let three = scan(&homes[0], &[&exps[1], &exps[2]], &root.join("abc.json"));
+    let _ = fs::remove_dir_all(&root);
+
+    let claude_of = |r: &Value| r["sources"].as_array().unwrap().iter().find(|s| s["id"] == "claude-code").unwrap().clone();
+    let c = claude_of(&alone);
+    assert!(c.get("machinesWithRecords").is_none() && c.get("machinesWithoutRecords").is_none(), "single-machine recaps carry no machine counts");
+    assert_eq!(claude_of(&two)["machinesWithRecords"], 2);
+    assert_eq!(claude_of(&two)["machinesWithoutRecords"], 0);
+    let cc = claude_of(&three);
+    assert_eq!(cc["machinesWithRecords"], 2, "C's prompts without sessions don't count it as a machine with records");
+    assert_eq!(cc["machinesWithoutRecords"], 1);
+    assert_eq!(three["coverage"]["partial"], true);
+
+    // The story's test of this case reads this exact recap (story/test/engine-fields.test.ts); keep the two in step.
+    // WYWO_WRITE_STORY_FIXTURE=1 rewrites it after an intended change.
+    let mut pinned = three.clone();
+    for k in ["scanMs", "bytesRead", "filesRead", "version"] {
+        pinned["engine"][k] = Value::Null;
+    }
+    pinned["generatedAt"] = Value::Null;
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../story/test/three-machines-records-gone.json");
+    if std::env::var_os("WYWO_WRITE_STORY_FIXTURE").is_some() {
+        fs::write(&fixture, serde_json::to_string_pretty(&pinned).unwrap() + "\n").unwrap();
+    }
+    let on_disk: Value = serde_json::from_slice(&fs::read(&fixture).expect("story fixture")).unwrap();
+    assert_eq!(pinned, on_disk, "the story fixture no longer matches this merge; rerun with WYWO_WRITE_STORY_FIXTURE=1");
+}
+
+/// Harness templates are recognised across all merged machines: a template belongs to the harness, not the
+/// machine. A long message in 2 sessions on A and 1 on B is a person prompt on each machine alone and a template
+/// once merged (review-021 engine N1).
+#[test]
+fn templates_pool_across_merged_machines() {
+    let root = scratch("template-pooling");
+    let home_a = root.join("home_a");
+    let home_b = root.join("home_b");
+    let home_empty = root.join("home_empty");
+    for h in [&home_a, &home_b, &home_empty] {
+        fs::create_dir_all(h).unwrap();
+    }
+    let opening = "You are running inside the lantern nightly harness. Read the task file, follow the repository conventions, run the checks, and reply with a short summary when finished.";
+    let session = |sid: &str, day: u32| {
+        format!(
+            concat!(
+                r#"{{"type":"user","timestamp":"2026-03-0{day}T10:00:00.000Z","cwd":"/Users/test/code/lantern","sessionId":"{sid}","uuid":"u1-{sid}","message":{{"role":"user","content":"{opening}"}}}}"#, "\n",
+                r#"{{"type":"assistant","timestamp":"2026-03-0{day}T10:05:00.000Z","cwd":"/Users/test/code/lantern","sessionId":"{sid}","uuid":"a1-{sid}","message":{{"id":"msg-{sid}","role":"assistant","model":"claude-sonnet-4-6","content":[{{"type":"text","text":"done"}}],"usage":{{"input_tokens":100,"output_tokens":50,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}}}}"#, "\n",
+            ),
+            day = day, sid = sid, opening = opening,
+        )
+    };
+    write_file(&home_a.join(".claude/projects/lantern/a8000001-1111-4111-8111-111111111111.jsonl"), &session("a8000001-1111-4111-8111-111111111111", 2));
+    write_file(&home_a.join(".claude/projects/lantern/a8000002-1111-4111-8111-111111111111.jsonl"), &session("a8000002-1111-4111-8111-111111111111", 3));
+    write_file(&home_b.join(".claude/projects/lantern/b8000001-2222-4222-8222-222222222222.jsonl"), &session("b8000001-2222-4222-8222-222222222222", 4));
+
+    let range = ["--from", "2026-03-01", "--to", "2026-03-07"];
+    let run = |home: &Path, extra: &[&str], out: &Path| -> Value {
+        let mut args = vec!["scan"];
+        args.extend_from_slice(&range);
+        args.extend_from_slice(extra);
+        args.extend_from_slice(&["--quiet", "--out", out.to_str().unwrap()]);
+        let o = run_wrapped(home, &args);
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        serde_json::from_slice(&fs::read(out).unwrap()).unwrap()
+    };
+    let exp_a = root.join("exp_a.json");
+    let exp_b = root.join("exp_b.json");
+    for (h, e) in [(&home_a, &exp_a), (&home_b, &exp_b)] {
+        let mut args = vec!["export"];
+        args.extend_from_slice(&range);
+        args.extend_from_slice(&["--salt", TEST_SALT, "--quiet", "--out", e.to_str().unwrap()]);
+        assert!(run_wrapped(h, &args).status.success());
+    }
+    let a = run(&home_a, &[], &root.join("a.json"));
+    let b = run(&home_b, &[], &root.join("b.json"));
+    let merged = run(&home_empty, &["--only-imports", "--import", exp_a.to_str().unwrap(), "--import", exp_b.to_str().unwrap()], &root.join("m.json"));
+    let _ = fs::remove_dir_all(&root);
+
+    assert_eq!(a["totals"]["prompts"], 2, "A alone: 2 sessions are below template-sessions, so both openings are typed");
+    assert_eq!(b["totals"]["prompts"], 1, "B alone: one session");
+    assert_eq!(merged["totals"]["prompts"], 0, "merged: 3 sessions share the opening, so it is a harness template");
+    assert_eq!(merged["voices"]["person"], 0);
+    assert_eq!(merged["voices"]["agent"], 3);
+}
+
+/// Per-machine coverage counts a session kept once for identical copies on several machines for every one of them,
+/// so the recap never depends on which machine's export came first (final-neon SF1).
+#[test]
+fn shared_session_counts_for_every_machine_in_either_import_order() {
+    let root = scratch("shared-session-coverage-order");
+    let home_a = root.join("home_a");
+    let home_b = root.join("home_b");
+    let home_empty = root.join("home_empty");
+    for h in [&home_a, &home_b, &home_empty] {
+        fs::create_dir_all(h).unwrap();
+    }
+    let claude = |sid: &str, date: &str| {
+        format!(
+            concat!(
+                r#"{{"type":"user","timestamp":"{date}T10:00:00.000Z","cwd":"/Users/test/code/lantern","sessionId":"{sid}","uuid":"u1-{sid}","message":{{"role":"user","content":"work on lantern"}}}}"#, "\n",
+                r#"{{"type":"assistant","timestamp":"{date}T10:05:00.000Z","cwd":"/Users/test/code/lantern","sessionId":"{sid}","uuid":"a1-{sid}","message":{{"id":"msg-{sid}","role":"assistant","model":"claude-sonnet-4-6","content":[{{"type":"text","text":"done"}}],"usage":{{"input_tokens":100,"output_tokens":50,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}}}}"#, "\n",
+            ),
+            date = date, sid = sid,
+        )
+    };
+    let shared = "a9000001-1111-4111-8111-111111111111";
+    // Both machines hold the same session S on 2 Mar and older prompt history; only A has a later session of its own.
+    for h in [&home_a, &home_b] {
+        write_file(&h.join(format!(".claude/projects/lantern/{shared}.jsonl")), &claude(shared, "2026-03-02"));
+    }
+    write_file(&home_a.join(".claude/projects/lantern/a9000002-1111-4111-8111-111111111111.jsonl"), &claude("a9000002-1111-4111-8111-111111111111", "2026-03-05"));
+    write_file(&home_a.join(".claude/history.jsonl"), "{\"display\":\"an old prompt\",\"project\":\"/Users/test/code/lantern\",\"sessionId\":\"a-old\",\"timestamp\":1768039200000}\n");
+    write_file(&home_b.join(".claude/history.jsonl"), "{\"display\":\"another old prompt\",\"project\":\"/Users/test/code/lantern\",\"sessionId\":\"b-old\",\"timestamp\":1768471200000}\n");
+
+    let range = ["--from", "2026-01-01", "--to", "2026-03-31"];
+    let exp_a = root.join("exp_a.json");
+    let exp_b = root.join("exp_b.json");
+    for (h, e) in [(&home_a, &exp_a), (&home_b, &exp_b)] {
+        let mut args = vec!["export"];
+        args.extend_from_slice(&range);
+        args.extend_from_slice(&["--salt", TEST_SALT, "--quiet", "--out", e.to_str().unwrap()]);
+        assert!(run_wrapped(h, &args).status.success());
+    }
+    let merge = |first: &Path, second: &Path, out: &Path| -> Value {
+        let mut args = vec!["scan", "--only-imports"];
+        args.extend_from_slice(&range);
+        args.extend_from_slice(&["--import", first.to_str().unwrap(), "--import", second.to_str().unwrap(), "--quiet", "--out", out.to_str().unwrap()]);
+        let o = run_wrapped(&home_empty, &args);
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        let mut v: Value = serde_json::from_slice(&fs::read(out).unwrap()).unwrap();
+        v["generatedAt"] = Value::Null;
+        v["engine"]["scanMs"] = Value::Null;
+        v
+    };
+    let ab = merge(&exp_a, &exp_b, &root.join("ab.json"));
+    let ba = merge(&exp_b, &exp_a, &root.join("ba.json"));
+    let _ = fs::remove_dir_all(&root);
+
+    let cc = |r: &Value| r["sources"].as_array().unwrap().iter().find(|s| s["id"] == "claude-code").unwrap().clone();
+    for (label, r) in [("A then B", &ab), ("B then A", &ba)] {
+        let c = cc(r);
+        assert_eq!(c["sessionsFrom"], "2026-03-02", "{label}: both machines have Claude Code sessions from 2 Mar");
+        assert_eq!(c["agentWorkFrom"], "2026-03-02", "{label}");
+        assert_eq!(c["machinesWithRecords"], 2, "{label}: B's copy of S is its record");
+        assert_eq!(c["machinesWithoutRecords"], 0, "{label}: no machine's records are gone");
+    }
+    assert_eq!(ab, ba, "the merged recap must not depend on import order");
+}
+
+/// A short message is something a person types anywhere: an agent's `send_message("continue")` on one machine must
+/// not claim a person's "continue" opening a session on another machine moments later (final-neon SF3).
+#[test]
+fn a_short_message_never_matches_across_machines() {
+    let root = scratch("cross-machine-short");
+    let home_a = root.join("home_a");
+    let home_b = root.join("home_b");
+    let home_empty = root.join("home_empty");
+    for h in [&home_a, &home_b, &home_empty] {
+        fs::create_dir_all(h).unwrap();
+    }
+    let cwd = "/Users/test/code/lantern";
+    let a_sid = "ab000001-1111-4111-8111-111111111111";
+    let b_sid = "ab000002-2222-4222-8222-222222222222";
+    write_file(
+        &home_a.join(format!(".claude/projects/lantern/{a_sid}.jsonl")),
+        &format!(
+            concat!(
+                r#"{{"type":"user","timestamp":"2026-03-02T10:00:00.000Z","cwd":"{cwd}","sessionId":"{a_sid}","uuid":"u1-a","message":{{"role":"user","content":"keep the lantern build going"}}}}"#, "\n",
+                r#"{{"type":"assistant","timestamp":"2026-03-02T10:00:10.000Z","cwd":"{cwd}","sessionId":"{a_sid}","uuid":"a1-a","message":{{"id":"msg-a","role":"assistant","model":"claude-sonnet-4-6","content":[{{"type":"tool_use","id":"tu-a","name":"send_message","input":{{"message":"continue"}}}}],"usage":{{"input_tokens":100,"output_tokens":50,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}}}}"#, "\n",
+                r#"{{"type":"user","timestamp":"2026-03-02T10:01:00.000Z","cwd":"{cwd}","sessionId":"{a_sid}","uuid":"tr-a","message":{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"tu-a","content":"sent"}}]}}}}"#, "\n",
+            ),
+            cwd = cwd, a_sid = a_sid,
+        ),
+    );
+    write_file(
+        &home_b.join(format!(".claude/projects/lantern/{b_sid}.jsonl")),
+        &format!(
+            concat!(
+                r#"{{"type":"user","timestamp":"2026-03-02T10:00:13.000Z","cwd":"{cwd}","sessionId":"{b_sid}","uuid":"u1-b","message":{{"role":"user","content":"continue"}}}}"#, "\n",
+                r#"{{"type":"assistant","timestamp":"2026-03-02T10:00:40.000Z","cwd":"{cwd}","sessionId":"{b_sid}","uuid":"a1-b","message":{{"id":"msg-b","role":"assistant","model":"claude-sonnet-4-6","content":[{{"type":"text","text":"ok"}}],"usage":{{"input_tokens":100,"output_tokens":50,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}}}}"#, "\n",
+            ),
+            cwd = cwd, b_sid = b_sid,
+        ),
+    );
+    let range = ["--from", "2026-03-01", "--to", "2026-03-07"];
+    let exp_a = root.join("exp_a.json");
+    let exp_b = root.join("exp_b.json");
+    for (h, e) in [(&home_a, &exp_a), (&home_b, &exp_b)] {
+        let mut args = vec!["export"];
+        args.extend_from_slice(&range);
+        args.extend_from_slice(&["--salt", TEST_SALT, "--quiet", "--out", e.to_str().unwrap()]);
+        assert!(run_wrapped(h, &args).status.success());
+    }
+    let merged = root.join("merged.json");
+    let mut args = vec!["scan", "--only-imports"];
+    args.extend_from_slice(&range);
+    args.extend_from_slice(&["--import", exp_a.to_str().unwrap(), "--import", exp_b.to_str().unwrap(), "--quiet", "--out", merged.to_str().unwrap()]);
+    let o = run_wrapped(&home_empty, &args);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let m: Value = serde_json::from_slice(&fs::read(&merged).unwrap()).unwrap();
+    let _ = fs::remove_dir_all(&root);
+
+    assert_eq!(m["fleet"]["deepestDelegation"], 1, "B's session is the person's, not A's agent's");
+    assert_eq!(m["totals"]["prompts"], 2, "both openings are typed");
+    assert_eq!(m["voices"]["person"], 2);
+    assert_eq!(m["voices"]["agent"], 0);
 }

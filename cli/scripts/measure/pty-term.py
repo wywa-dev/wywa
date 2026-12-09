@@ -229,6 +229,25 @@ def handle():
         buf = buf[-(1 << 20):]
 
 
+def find_after_csi(raw, needle):
+    plain = bytearray()
+    raw_end = []
+    pos = 0
+    for m in CSI.finditer(raw):
+        if m.start() > pos:
+            plain.extend(raw[pos:m.start()])
+            raw_end.extend(range(pos + 1, m.start() + 1))
+        pos = m.end()
+    if pos < len(raw):
+        plain.extend(raw[pos:])
+        raw_end.extend(range(pos + 1, len(raw) + 1))
+    idx = plain.find(needle)
+    if idx < 0:
+        return None
+    end = idx + len(needle)
+    return raw_end[end - 1] if end > 0 else 0
+
+
 status = None
 while time.monotonic() - t0 < a.timeout:
     now = time.monotonic()
@@ -248,12 +267,14 @@ while time.monotonic() - t0 < a.timeout:
         handle()
         if a.transcript or a.quit_after or actions:
             transcript.extend(chunk)
-        if actions:
+        while actions:
             needle, key = actions[0]
-            if needle.encode() in CSI.sub(b"", transcript[seen:]):
-                send_keys(key)
-                actions.popleft()
-                seen = len(transcript)
+            pos = find_after_csi(bytes(transcript[seen:]), needle.encode())
+            if pos is None:
+                break
+            send_keys(key)
+            actions.popleft()
+            seen += pos
         if a.until_first_frame and first is not None:
             break
     else:

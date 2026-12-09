@@ -98,3 +98,14 @@ test("trust: an interruption on a day with no prompt or work still strikes red o
     expect([shape, out.a[i] > 0.3, out.r[i] > out.b[i] + 0.2]).toEqual([shape, true, true]);
   }
 });
+
+test("multi-machine recaps qualify sampled corrections with 'on this machine'", () => {
+  const withStops = trustCopy(61, range(14, 22), "full", true);
+  expect(withStops.support).toBe("14–22% of your messages on this machine corrected an agent, about 1 in 6.");
+  expect(withStops.honesty).toBe("Corrections estimated from 280 of your messages on this machine.");
+  const noStops = trustCopy(0, range(14, 22), "full", true);
+  expect(noStops.label).toBe("of your messages on this machine were corrections, about 1 in 6.");
+  expect(noStops.honesty).toBe("Corrections estimated from 280 of your messages on this machine.");
+  const noGloss = trustCopy(0, range(0, 6), "full", true);
+  expect(noGloss.label).toBe("of your messages on this machine were corrections.");
+});

@@ -14,6 +14,16 @@ export function layoutFixtures(): { name: string; recap: Recap }[] {
     r.coverage = { ...r.coverage, partial: true };
     return r;
   }
+  function withMachines(machines: number) {
+    const r = structuredClone(sampleRecap());
+    r.engine = { ...r.engine, machines };
+    r.coverage = { ...r.coverage, partial: true, agentWorkFrom: "2026-01-15" };
+    r.sources = [
+      { id: "claude-code", homes: machines, sessions: 120, promptsFrom: "2026-01-05", sessionsFrom: "2026-08-28", agentWorkFrom: "2026-08-28", lastActivity: "2026-11-23" },
+      ...r.sources.filter((s) => s.id !== "claude-code"),
+    ];
+    return r;
+  }
   return [
     { name: "sample", recap: sampleRecap() },
     ...edges,
@@ -22,5 +32,7 @@ export function layoutFixtures(): { name: string; recap: Recap }[] {
     { name: "scripted-fleet", recap: scriptedFleet(f500) },
     { name: "new-tools", recap: newTools(sampleRecap()) },
     { name: "scripted-all-tools", recap: scriptedAllTools() },
+    { name: "two-machines", recap: withMachines(2) },
+    { name: "twelve-machines", recap: withMachines(12) },
   ];
 }

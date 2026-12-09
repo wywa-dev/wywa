@@ -218,22 +218,32 @@ export function rulesVoices(v: { person?: number; agent?: number; uncertain?: nu
  * when the range is under 3 points wide, as one rounded share ("about 72%"). Null when the range's upper end is under
  * 5% (docs/SPEC.md, Light users).
  */
-export function voicesLine(lo: number, hi: number): string | null {
+export function voicesLine(lo: number, hi: number, onThisMachine = false): string | null {
   if (!(hi >= 5)) return null;
   const share = hi - lo < 3 ? `about ${Math.round((lo + hi) / 2)}%` : `${lo}–${hi}%`;
-  return `Other agents wrote ${share} of the instructions your agents got.`;
+  return `Other agents wrote ${share} of the instructions your agents got${onThisMachine ? " on this machine" : ""}.`;
 }
+
+/** A tool whose records start late or are gone; on merged recaps, how many machines have its sessions and how many only its prompts. */
+export type CoverLost = {
+  id: string;
+  from: string | null;
+  /** False when the tool's records start on time and are noted only because some machine has none of them. */
+  late?: boolean;
+  withRecords?: number;
+  withoutRecords?: number;
+};
 
 /**
  * The line that names what each tool lost: all its records, or those before the day its session records start; null when
  * no tool lost any.
  */
-export function recordsGoneLine(lost: { id: string; from: string | null }[]): string | null {
+export function recordsGoneLine(lost: CoverLost[]): string | null {
   const and = (xs: string[]) => (xs.length === 1 ? xs[0] : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
   const known = lost.filter((x) => Object.hasOwn(SOURCE_NAMES, x.id));
   const name = (id: string) => `${SOURCE_NAMES[id]}'s`;
   const all = known.filter((x) => !x.from).map((x) => name(x.id));
-  const dated = known.filter((x) => F.validDate(x.from)).map((x, k) => `${name(x.id)}${k ? "" : " records"} before ${F.shortDate(x.from!)}`);
+  const dated = known.filter((x) => F.validDate(x.from) && x.late !== false).map((x, k) => `${name(x.id)}${k ? "" : " records"} before ${F.shortDate(x.from!)}`);
   const out = [all.length ? `${and(all)} records are gone.` : "", dated.length ? `${and(dated)} are gone.` : ""].filter(Boolean).join(" ");
   return out || null;
 }
@@ -242,12 +252,22 @@ export function recordsGoneLine(lost: { id: string; from: string | null }[]): st
  * The sky's one note: the start of agent work and, after it, each tool whose records start later, or are gone, as one
  * sentence: "Agent work since 8 Oct, Claude Code's since 23 Oct." Only sources the story can name, and only real
  * dates. Null when there is nothing to note.
+ *
+ * On a merged recap a tool's date reads "on all machines since" only when more than one machine has its sessions and
+ * none has its prompts without them; a machine with prompts but no sessions is named as a count instead
+ * ("Claude Code's since 28 Aug, its records gone on one machine").
  */
-export function coverNote(label: string, lost: { id: string; from: string | null }[]): string | null {
+export function coverNote(label: string, lost: CoverLost[], multiMachine = false): string | null {
   const known = lost.filter((x) => Object.hasOwn(SOURCE_NAMES, x.id));
+  const since = (x: CoverLost) => {
+    const without = multiMachine ? (x.withoutRecords ?? 0) : 0;
+    const date = F.shortDate(x.from!);
+    if (without > 0) return `${SOURCE_NAMES[x.id]}'s since ${date}, its records gone on ${without === 1 ? "one machine" : `${without} machines`}`;
+    return multiMachine && (x.withRecords ?? 0) > 1 ? `${SOURCE_NAMES[x.id]}'s on all machines since ${date}` : `${SOURCE_NAMES[x.id]}'s since ${date}`;
+  };
   const parts = [
     label,
-    ...known.filter((x) => F.validDate(x.from)).map((x) => `${SOURCE_NAMES[x.id]}'s since ${F.shortDate(x.from!)}`),
+    ...known.filter((x) => F.validDate(x.from)).map(since),
     ...known.filter((x) => !x.from).map((x) => `${SOURCE_NAMES[x.id]}'s records are gone`),
   ].filter(Boolean);
   if (!parts.length) return null;
@@ -259,8 +279,8 @@ export function coverNote(label: string, lost: { id: string; from: string | null
  * A scene's coverage note when only part of the period has agent records: its own words for the range ("agent work
  * since 8 Oct", "time alone since 8 Oct") and each tool's later start, as one sentence (`coverNote`). Null otherwise.
  */
-export function coverOf(cov: { partial: boolean; none: boolean; label: string; lost: { id: string; from: string | null }[] }, label = cov.label): string | null {
-  return cov.partial && !cov.none ? coverNote(label, cov.lost) : null;
+export function coverOf(cov: { partial: boolean; none: boolean; label: string; lost: CoverLost[]; multiMachine?: boolean }, label = cov.label): string | null {
+  return cov.partial && !cov.none ? coverNote(label, cov.lost, cov.multiMachine) : null;
 }
 
 /**

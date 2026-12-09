@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { basename } from "node:path";
 import { facts } from "./facts.js";
-import { ask, bold, dim, interactive, mb, say, star, warm } from "./term.js";
+import { ask, bold, dim, hyperlink, interactive, mb, say, star, warm, withPrompt } from "./term.js";
 
 /** share-link's modules, copied into the package at build time. Only the client opens a connection. */
 const safeFile = new URL("../link/shared/safe-json.mjs", import.meta.url);
@@ -42,17 +42,26 @@ export async function makeLink(files, recap, { yes = false, plain = false } = {}
     return null;
   });
   if (!snapshot) return null;
-  write(`  ${bold(star("A full share link uploads these files:"))}`);
-  for (const f of snapshot.files) write(`    ${(LABELS[f.slot] ?? basename(f.path)).padEnd(40)} ${dim(size(f.bytes.length))}`);
-  write("    and these numbers, which the link page shows:");
-  for (const l of JSON.stringify(snapshot.share, null, 2).split("\n")) write(`      ${dim(l)}`);
-  write(`  ${dim("No history, project names or recap.")}`);
+  const printManifest = () => {
+    write(`  ${bold(star("A full share link uploads these files:"))}`);
+    for (const f of snapshot.files) write(`    ${(LABELS[f.slot] ?? basename(f.path)).padEnd(40)} ${dim(size(f.bytes.length))}`);
+    write("    and these numbers, which the link page shows:");
+    for (const l of JSON.stringify(snapshot.share, null, 2).split("\n")) write(`      ${dim(l)}`);
+    write(`  ${dim("No history, project names or recap.")}`);
+  };
   if (!yes) {
-    const answer = await ask(`\n  Upload to ${new URL(ENDPOINT).host} and make a link? ${dim("[y/N]")} `);
-    if (!/^y(es)?$/i.test(answer)) {
-      write(`  ${dim("Nothing was uploaded.")}`);
-      return null;
-    }
+    const approved = await withPrompt(async () => {
+      printManifest();
+      const answer = await ask(`\n  Upload to ${new URL(ENDPOINT).host} and make a link? ${dim("[y/N]")} `);
+      if (!/^y(es)?$/i.test(answer)) {
+        write(`  ${dim("Nothing was uploaded.")}`);
+        return false;
+      }
+      return true;
+    });
+    if (!approved) return null;
+  } else {
+    printManifest();
   }
   const { createLink } = await import(CLIENT);
   const r = await createLink({
@@ -61,7 +70,7 @@ export async function makeLink(files, recap, { yes = false, plain = false } = {}
     beforeCommit: (info) => printDeleteCommand(info, write),
   });
   write("");
-  write(`  ${warm("✦")} ${star(r.url)}`);
+  write(`  ${warm("✦")} ${plain ? r.url : hyperlink(r.url, star(r.url))}`);
   write(`  ${dim("Once a post shows the link's preview, X, Bluesky and LinkedIn keep their own copy of the wide card; deleting the link does not remove it.")}`);
   return r;
 }

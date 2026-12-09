@@ -115,11 +115,33 @@ export function runHere(cmd, args) {
   });
 }
 
+export function isInterrupted() {
+  return interrupted;
+}
+
+export function trackChild(child, opts = {}) {
+  children.set(child, opts);
+  return () => children.delete(child);
+}
+
 export function killAll() {
   for (const [child, { group }] of children) {
     if (group) group.force();
     else child.kill();
   }
+}
+
+/** Resolves once every tracked child has exited, or after `ms`, whichever comes first. */
+export function childrenExited(ms) {
+  const active = [...children.keys()].filter(running);
+  if (!active.length) return Promise.resolve();
+  let timer;
+  const all = Promise.all(active.map((child) => new Promise((resolve) => {
+    if (!running(child)) return resolve();
+    child.once("close", resolve);
+    child.once("error", resolve);
+  })));
+  return Promise.race([all, new Promise((resolve) => { timer = setTimeout(resolve, ms); })]).finally(() => clearTimeout(timer));
 }
 
 export function interruptChildren() {

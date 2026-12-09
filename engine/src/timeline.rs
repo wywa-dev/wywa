@@ -417,6 +417,8 @@ mod tests {
                 sessions_from: "2026-03-01".into(),
                 agent_work_from: Some("2026-03-01".into()),
                 last_activity: "2026-03-05".into(),
+                machines_with_records: None,
+                machines_without_records: None,
                 retention_days: Some(30),
             },
             SourceSummary {
@@ -427,6 +429,8 @@ mod tests {
                 sessions_from: "2026-01-01".into(),
                 agent_work_from: Some("2026-01-01".into()),
                 last_activity: "2026-03-05".into(),
+                machines_with_records: None,
+                machines_without_records: None,
                 retention_days: None,
             },
             SourceSummary {
@@ -437,6 +441,8 @@ mod tests {
                 sessions_from: "2026-01-01".into(),
                 agent_work_from: Some("2026-01-01".into()),
                 last_activity: "2026-03-05".into(),
+                machines_with_records: None,
+                machines_without_records: None,
                 retention_days: None,
             },
         ];

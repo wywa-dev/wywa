@@ -143,6 +143,7 @@ export function measuresOf(recap) {
     parallel: trendOf(year.first.maxParallel, year.last.maxParallel),
     aloneFirst: aloneOf(year.first),
     aloneLast: aloneOf(year.last),
+    comparable: Boolean(year.expiredSources?.length),
   };
   if (arc) {
     arc.alone = arc.aloneFirst === null || arc.aloneLast === null ? null : trendOf(arc.aloneFirst, arc.aloneLast);
@@ -504,7 +505,7 @@ function candidates(m, t) {
   add("sky", on("sprint") && has(m.runsPerDay), () => `They made about ${int(m.runsPerDay)} runs on a working day.`, ["runsPerDay"], false, true);
   add("sky", on("haul") && has(m.p90Run), () => `One run in ten lasted ${duration(m.p90Run)} or longer.`, ["p90Run"], false, true);
   add("sky", on("shift") && m.arc?.alone && m.arc.alone !== "steady", () => `Their share of time alone went from ${pct(m.arc.aloneFirst)} to ${pct(m.arc.aloneLast)}.`, ["arcAlone"], false, true);
-  add("sky", on("shift") && m.arc && m.arc.parallel !== "steady", () => `From ${int(m.arc.first.maxParallel)} at once in ${MONTHS[m.arc.first.m]} to ${int(m.arc.last.maxParallel)} in ${MONTHS[m.arc.last.m]}.`, ["arcParallel"]);
+  add("sky", on("shift") && m.arc && !m.arc.comparable && m.arc.parallel !== "steady", () => `From ${int(m.arc.first.maxParallel)} at once in ${MONTHS[m.arc.first.m]} to ${int(m.arc.last.maxParallel)} in ${MONTHS[m.arc.last.m]}.`, ["arcParallel"]);
   add("sky", m.chapters >= 2 && (!worked || m.partial), () => `Your prompts run across ${int(m.chapters)} months of the year.`, ["chapters"], false, on("ledger"));
   add("sky", worked && m.alone > 0 && m.alone < m.minutes, () => `That is ${pct(m.aloneShare)} of all the time they worked.`, ["aloneShare"]);
   add("sky", worked && m.workDays > 0, () => `They worked on ${int(m.workDays)} ${plural(m.workDays, "day", "days")} of the year.`, ["workDays"]);
@@ -559,7 +560,7 @@ function candidates(m, t) {
     night: () => (m.promptHour >= 6 ? "They kept the night; you kept the day." : `The small hours were theirs: ${hours(m.overnight)} without you.`),
     leash: () => m.longestStretch > 0 && `You stayed away up to ${duration(m.longestStretch)} at a stretch.`,
     reins: () => m.interruptions > 0 && `A hand on the reins: you stepped in ${int(m.interruptions)} ${plural(m.interruptions, "time", "times")}.`,
-    dispatch: () => (m.deepest >= 3 ? `Your agents did their own hiring, ${int(m.deepest)} layers deep.` : m.startedShare > 0 && "Your agents did much of their own hiring."),
+    dispatch: () => (m.deepest >= 3 ? `Your agents did their own hiring: chains ${int(m.deepest)} agents deep.` : m.startedShare > 0 && "Your agents did much of their own hiring."),
     spike: () => "One big day set the mark; the rest ran far quieter.",
     fleet: () => "Several at once was your everyday, not your exception.",
     haul: () => "Long runs were your pattern, not your exception.",
@@ -604,7 +605,7 @@ const THESIS = {
   night: (m) => `${m.promptHour >= 6 ? "You worked by day and left the night to your agents" : "The small hours belonged to your agents"}: ${pct(m.nightShare)} of their ${hours(m.alone)} alone fell between midnight and 06:00.`,
   leash: (m) => `You set your agents going and stayed away: ${pct(m.stretchShare)} of their time alone came in stretches of 30 minutes or more, the longest ${duration(m.longestStretch)}.`,
   reins: (m) => `You kept a hand on the reins: about 1 run in ${int(m.runs / m.stops)} ended with you stopping it${m.medianStopped >= 1 ? `, typically ${duration(m.medianStopped)} in` : ""}.`,
-  dispatch: (m) => `Your agents did their own hiring: other agents started ${pct(m.startedShare)} of the sessions not started by a script${m.deepest >= 3 ? `, in chains up to ${int(m.deepest)} deep` : ""}.`,
+  dispatch: (m) => `Your agents did their own hiring: other agents started ${pct(m.startedShare)} of the sessions not started by a script${m.deepest >= 3 ? `, in chains up to ${int(m.deepest)} agents deep` : ""}.`,
   spike: (m) => `One day set your mark: ${int(m.peak)} agents at once, where a typical working day peaked at ${Math.round(m.typical)}.`,
   fleet: (m) => `Running several agents at once was your everyday: a typical working day peaked at ${Math.round(m.typical)}, the busiest at ${int(m.peak)}.`,
   haul: (m) => `Long runs were your pattern: one in ten lasted ${duration(m.p90Run)} or longer, and half lasted at least ${duration(m.medianRun)}.`,
@@ -614,7 +615,7 @@ const THESIS = {
   shift: (m) =>
     m.arc.alone && m.arc.alone !== "steady"
       ? `Your year changed: the share of their work that ran without you went from ${pct(m.arc.aloneFirst)} in ${MONTHS[m.arc.first.m]} to ${pct(m.arc.aloneLast)} in ${MONTHS[m.arc.last.m]}.`
-      : `Your year changed: from ${int(m.arc.first.maxParallel)} ${plural(m.arc.first.maxParallel, "agent", "agents")} at once in ${MONTHS[m.arc.first.m]} to ${int(m.arc.last.maxParallel)} in ${MONTHS[m.arc.last.m]}${m.arc.alone !== "steady" ? "" : m.arc.aloneLast > 0 ? ", with the share of their work without you holding steady" : ", and you were there the whole time in both months"}.`,
+      : `Your year changed: ${m.arc.comparable ? "across tools with complete records, " : ""}from ${int(m.arc.first.maxParallel)} ${plural(m.arc.first.maxParallel, "agent", "agents")} at once in ${MONTHS[m.arc.first.m]} to ${int(m.arc.last.maxParallel)} in ${MONTHS[m.arc.last.m]}${m.arc.alone !== "steady" ? "" : m.arc.aloneLast > 0 ? ", with the share of their work without you holding steady" : ", and you were there the whole time in both months"}.`,
   ledger: (m) => `Most of your year is on record as prompts alone: ${int(m.chapters)} months of them, with your agents' work kept only since ${dayOf(m.workFrom)}. In that time they worked ${hours(m.minutes)}, ${m.alone > 0 ? `${hours(m.alone)} of it without you` : "always with you there"}.`,
   prompts: (m) => `Your ${int(m.prompts)} ${plural(m.prompts, "prompt is", "prompts are all")} on record; the record of what your agents did with ${plural(m.prompts, "it", "them")} is gone.`,
   even: (m) => (m.minutes > 0 ? `No single habit ruled your year: your agents worked ${hours(m.minutes)}, ${m.alone > 0 ? `${hours(m.alone)} of that without you` : "always with you there"}.` : "There is not enough on record yet to say how you worked."),
@@ -640,11 +641,11 @@ function patternsOf(m, ranked) {
   add("haul", has(m.runs) && m.runs > 0, "How long a run lasts", () => `${capital(spread(m))}; the longest took ${duration(m.longestRun)}.`);
   add("reins", has(m.stops) && m.runs > 0, "Stepping in", () => (m.stops > 0 ? `${int(m.stops)} of ${int(m.runs)} runs ended with you stopping them${m.medianStopped >= 1 ? `, typically ${duration(m.medianStopped)} in` : ""}.` : m.partial ? "No run still on record ended with a stop." : `None of ${int(m.runs)} runs ended with a stop.`));
   add("fleet", m.peak >= 1 && m.workDays > 0, "How many at once", () => (m.peak === 1 ? "Your agents worked one at a time." : `${m.typical >= 2 ? `A typical working day peaked at ${Math.round(m.typical)} at once; the busiest` : "The busiest moment"} reached ${int(m.peak)}, and ${int(m.peakDays)} of ${int(m.workDays)} days reached half that.`));
-  add("dispatch", m.minutes > 0 && (m.startedShare > 0 || m.subagents > 0), "Agents starting agents", () => `Other agents started ${pct(m.startedShare)} of the sessions not started by a script${m.subagents > 0 ? ` and ${int(m.subagents)} ${plural(m.subagents, "subagent", "subagents")}` : ""}; the deepest chain ran ${int(m.deepest)} deep.`);
+  add("dispatch", m.minutes > 0 && (m.startedShare > 0 || m.subagents > 0), "Agents starting agents", () => `Other agents started ${pct(m.startedShare)} of the sessions not started by a script${m.subagents > 0 ? ` and ${int(m.subagents)} ${plural(m.subagents, "subagent", "subagents")}` : ""}; the deepest chain ran ${int(m.deepest)} agents deep.`);
   add("shift", m.arc && m.arc.times > 1, "How the year moved", () => {
     const a = m.arc;
     const alone = a.alone === null ? "" : a.alone !== "steady" ? ` The share of their work without you went from ${pct(a.aloneFirst)} to ${pct(a.aloneLast)}.` : a.aloneLast > 0 ? ` The share of their work without you held near ${pct(a.aloneLast)}.` : " In both months you were there the whole time.";
-    return `From ${MONTHS[a.first.m]} to ${MONTHS[a.last.m]}, the most at once went from ${int(a.first.maxParallel)} to ${int(a.last.maxParallel)}.${alone}`;
+    return `From ${MONTHS[a.first.m]} to ${MONTHS[a.last.m]}, ${a.comparable ? "across tools with complete records, " : ""}the most at once went from ${int(a.first.maxParallel)} to ${int(a.last.maxParallel)}.${alone}`;
   });
   add("projects", Boolean(m.topPrompts?.label) && m.projects >= 2, "Where it went", () => (m.topAlone?.label && m.topAlone.label !== m.topPrompts.label ? `You prompted most in ${m.topPrompts.label}; your agents worked alone most in ${m.topAlone.label}.` : `${m.topPrompts.label} took ${pct(m.topPrompts.share)} of your prompts${m.topAlone ? ` and ${pct(m.topAlone.share)} of their time alone` : ""}.`), true);
   add("chapters", m.chapters >= 3 && Boolean(m.chapterFirst?.label) && Boolean(m.chapterLast?.label), "Month by month", () => (m.chapterFirst.label === m.chapterLast.label ? `${m.chapterFirst.label} led your prompts from ${monthOf(m.chapterFirst.month)} to ${monthOf(m.chapterLast.month)}.` : `Your prompts moved from ${m.chapterFirst.label} in ${monthOf(m.chapterFirst.month)} to ${m.chapterLast.label} in ${monthOf(m.chapterLast.month)}.`), true);

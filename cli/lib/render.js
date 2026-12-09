@@ -2,7 +2,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { basename, dirname, join } from "node:path";
 import { bin } from "./bins.js";
 import { decodePng, encodeJpeg } from "./jpeg.js";
-import { lockOutput } from "./output-lock.js";
+import { lockOutput, updateLockState } from "./output-lock.js";
 import { localOwner, ownerScope, pidGone } from "./output-owner.js";
 import { sweepOutputTemps } from "./output-temps.js";
 import { run } from "./proc.js";
@@ -35,6 +35,10 @@ export async function startShareRun(dir, year) {
   await lockOutput(join(dir, ".wywo-lock"));
   sweepOutputTemps(dir);
   return shareFiles(dir, year);
+}
+
+export function updateShareLock(dir, state) {
+  updateLockState(join(dir, ".wywo-lock"), state);
 }
 
 export async function clearShareFiles(dir, files) {

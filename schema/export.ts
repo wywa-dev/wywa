@@ -37,6 +37,11 @@ export type ExportOrigin = "open" | "fork" | "subagent" | "scripted";
 
 export type ExportWho = "person" | "agent" | "system";
 
+export interface ExportExactWindow {
+  fromMs: number;
+  toMs: number;
+}
+
 export interface SessionExport {
   schema: typeof EXPORT_SCHEMA_VERSION;
   engineVersion: string;
@@ -47,6 +52,8 @@ export interface SessionExport {
   /** Non-secret one-way check value of the per-run salt so mismatched imports are refused. */
   saltCheck: HashHex;
   period: { from: LocalDate; to: LocalDate; fromMs: number; toMs: number };
+  /** Present when exported with `--exact-window`; omits clipping metadata and is only valid for this exact `[fromMs, toMs]` window. */
+  exactWindow?: ExportExactWindow;
   /** Count of agent homes read per source on the exporting machine. */
   homes: Partial<Record<SourceId, number>>;
   /** Configured retention days per source, when known. */

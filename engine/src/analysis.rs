@@ -30,11 +30,11 @@ pub struct Input<'a> {
     pub to: NaiveDate,
     pub home: String,
     pub engine: Engine,
-    /// Homes read per source, and whether T3 Code's record was read.
+    /// Homes read per source, and how many T3 Code records were read across merged machines.
     pub homes: [u64; SourceId::ALL.len()],
     /// Days each source keeps session records, by its settings.
     pub retention_days: [Option<u64>; SourceId::ALL.len()],
-    pub app_record: bool,
+    pub t3_homes: u64,
     pub worktree_roots: &'a HashMap<String, String>,
     pub presence_window_minutes: Ms,
     pub skipped_records: u64,
@@ -170,7 +170,7 @@ pub fn build(input: Input) -> (Recap, Extra) {
         engine,
         homes,
         retention_days,
-        app_record,
+        t3_homes,
         worktree_roots,
         presence_window_minutes,
         skipped_records,
@@ -202,6 +202,7 @@ pub fn build(input: Input) -> (Recap, Extra) {
     let mut prompts_by_day = vec![0u64; n_days];
     let mut latest_night: Option<(u32, Ms)> = None;
     let mut prompt_first: BTreeMap<&'static str, Ms> = BTreeMap::new();
+    let mut prompt_first_by_machine: BTreeMap<(&'static str, u32), Ms> = BTreeMap::new();
     let mut prompt_last: BTreeMap<&'static str, Ms> = BTreeMap::new();
     for p in &all_prompts {
         let (unix_day, wd, h, secs) = clock.parts(p.ts);
@@ -214,7 +215,16 @@ pub fn build(input: Input) -> (Recap, Extra) {
             latest_night = Some((secs, p.ts));
         }
         prompt_first.entry(p.source.id()).or_insert(p.ts);
+        prompt_first_by_machine.entry((p.source.id(), p.machine)).or_insert(p.ts);
         prompt_last.insert(p.source.id(), p.ts);
+    }
+    // A session the merge kept once for identical copies on several machines was on each of them: its prompts count
+    // for every one, whichever machine's copy was kept.
+    for (i, p) in session_prompts.iter().filter(|(_, p)| p.ts >= from_ms && p.ts <= to_ms) {
+        for &m in &ss[*i].also_on {
+            let e = prompt_first_by_machine.entry((p.source.id(), m)).or_insert(p.ts);
+            *e = (*e).min(p.ts);
+        }
     }
     for &(session, prompt) in session_prompts.iter().filter(|(_, p)| p.source == PromptSource::T3) {
         if let Some(day) = day_index(&mut clock, prompt.ts) {
@@ -498,6 +508,7 @@ pub fn build(input: Input) -> (Recap, Extra) {
     let agent_started = ds.iter().filter(|d| !d.subagent && d.started_by_agents()).count() as u64;
 
     let mut sessions_first: BTreeMap<&'static str, (u64, Ms, Ms)> = BTreeMap::new();
+    let mut sessions_first_by_machine: BTreeMap<(&'static str, u32), Ms> = BTreeMap::new();
     let mut retained_sessions = [(0u64, Ms::MAX, Ms::MIN); PromptSource::ALL.len()];
     for (i, s) in ss.iter().enumerate() {
         let worked = !s.intervals.is_empty();
@@ -520,15 +531,22 @@ pub fn build(input: Input) -> (Recap, Extra) {
                 }
                 e.1 = e.1.min(first);
                 e.2 = e.2.max(last);
+                for m in s.machines() {
+                    let me = sessions_first_by_machine.entry((source.id(), m)).or_insert(first);
+                    *me = (*me).min(first);
+                }
             }
         }
     }
+    // Machine counts per tool are reported only when more than one machine contributed anything.
+    let merged_machines = engine.machines.is_some_and(|n| n > 1);
     let mut sources = Vec::new();
     let mut partial = false;
+    let mut effective_session_days: BTreeMap<&'static str, NaiveDate> = BTreeMap::new();
     let source_specs = SourceId::ALL
         .into_iter()
         .map(|s| (PromptSource::of(s), homes[s as usize], retention_days[s as usize]))
-        .chain(std::iter::once((PromptSource::T3, app_record as u64, None)));
+        .chain(std::iter::once((PromptSource::T3, t3_homes, None)));
     for (source, n_homes, retention) in source_specs {
         if n_homes == 0 {
             continue;
@@ -537,18 +555,39 @@ pub fn build(input: Input) -> (Recap, Extra) {
         let (kept, first_kept, last_kept) = retained_sessions[source as usize];
         let ses = sessions_first.get(id).copied();
         let pf = prompt_first.get(id).copied();
-        let (sessions_from, prompts_from) = match (ses, pf) {
-            (Some((_, a, _)), Some(p)) => (a, p),
-            (Some((_, a, _)), None) => (a, a),
+        let mut latest_partial_start: Option<Ms> = None;
+        let mut machines_without = 0u64;
+        for (&(src, m), &pf_m) in prompt_first_by_machine.range((id, 0)..=(id, u32::MAX)) {
+            if src != id {
+                continue;
+            }
+            match sessions_first_by_machine.get(&(id, m)).copied() {
+                Some(ses_m) if clock.day(pf_m) < clock.day(ses_m) => {
+                    latest_partial_start = Some(latest_partial_start.map_or(ses_m, |cur| cur.max(ses_m)));
+                }
+                None => {
+                    machines_without += 1;
+                }
+                _ => {}
+            }
+        }
+        let any_machine_missing_sessions = machines_without > 0;
+        let machines_with = sessions_first_by_machine.range((id, 0)..=(id, u32::MAX)).filter(|((src, _), _)| *src == id).count() as u64;
+        let effective_ses_start = latest_partial_start.or_else(|| ses.map(|(_, a, _)| a));
+        let (sessions_from, prompts_from) = match (effective_ses_start, pf) {
+            (Some(a), Some(p)) => (a, p),
+            (Some(a), None) => (a, a),
             (None, Some(p)) => (p, p),
             (None, None) if kept > 0 => (first_kept, first_kept),
             (None, None) => continue,
         };
-        if ses.is_some() && clock.day(prompts_from) < clock.day(sessions_from) {
+        if (effective_ses_start.is_some() && clock.day(prompts_from) < clock.day(sessions_from))
+            || any_machine_missing_sessions
+        {
             partial = true;
         }
-        if ses.is_none() && pf.is_some() {
-            partial = true;
+        if let Some(a) = effective_ses_start {
+            effective_session_days.insert(id, clock.day(a));
         }
         let last = if ses.is_none() && pf.is_none() {
             last_kept
@@ -561,9 +600,11 @@ pub fn build(input: Input) -> (Recap, Extra) {
             sessions: kept,
             prompts_from: ymd(clock.day(prompts_from)),
             sessions_from: ymd(clock.day(sessions_from)),
-            agent_work_from: ses.map(|(_, a, _)| ymd(clock.day(a))),
+            agent_work_from: effective_ses_start.map(|a| ymd(clock.day(a))),
             retention_days: retention,
             last_activity: ymd(clock.day(last)),
+            machines_with_records: merged_machines.then_some(machines_with),
+            machines_without_records: merged_machines.then_some(machines_without),
         });
     }
 
@@ -652,7 +693,12 @@ pub fn build(input: Input) -> (Recap, Extra) {
         sources_in_use,
     };
 
-    let session_days = SourceId::ALL.map(|source| sessions_first.get(source.id()).map(|&(_, ts, _)| clock.day(ts)));
+    let session_days = SourceId::ALL.map(|source| {
+        effective_session_days
+            .get(source.id())
+            .copied()
+            .or_else(|| sessions_first.get(source.id()).map(|&(_, ts, _)| clock.day(ts)))
+    });
     let expired_sources = SourceId::ALL.map(|source| {
         sources.iter().any(|s| {
             s.id == source.id()

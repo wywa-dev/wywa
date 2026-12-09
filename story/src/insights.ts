@@ -120,8 +120,11 @@ export interface DetailCard {
 export interface Detail {
   portrait: string;
   portraitBy: "rules" | "agent";
+  /** True when the recap merges more than one machine, so smarter-mode lines come from this machine only. */
+  multiMachine: boolean;
   cards: DetailCard[];
-  scenes: { scene: NoteScene; text: string; personal: boolean }[];
+  /** Each scene's note; `agent` when it is the smarter mode's words rather than the rules'. */
+  scenes: { scene: NoteScene; text: string; personal: boolean; agent: boolean }[];
   projects: { label: string; summary: string }[];
 }
 
@@ -130,7 +133,7 @@ export interface Detail {
  * smarter mode's, as they arrive, take the rules' place and add what each agent read in its own sessions. Personal
  * entries and every project summary go when personal text is hidden; a personal portrait gives way to the rules' own.
  */
-export function detailOf(base: Synthesis, n: AgentInsights | null, hide: boolean): Detail {
+export function detailOf(base: Synthesis, n: AgentInsights | null, hide: boolean, multiMachine = false): Detail {
   const theirs = n?.portrait && !(hide && n.portrait.personal) ? n.portrait.text : null;
   const cards: DetailCard[] = [
     ...(n?.patterns ?? []).map((x) => ({ title: x.title, body: x.body, personal: x.personal, by: x.route })),
@@ -139,13 +142,42 @@ export function detailOf(base: Synthesis, n: AgentInsights | null, hide: boolean
   return {
     portrait: theirs ?? base.portrait.filter((s) => !(hide && base.patterns.some((p) => p.personal && s.includes(p.body)))).join(" "),
     portraitBy: theirs ? "agent" : "rules",
+    multiMachine,
     cards: cards.filter((x) => !(hide && x.personal)),
     scenes: NOTE_SCENES.flatMap((scene) => {
       const l = sceneNote(base, n, scene, hide);
-      return l ? [{ scene, text: l.text, personal: l.personal }] : [];
+      const theirs = n && n.threadId === base.threadId ? n.scenes[scene] : null;
+      return l ? [{ scene, text: l.text, personal: l.personal, agent: l === theirs }] : [];
     }),
     projects: hide || !n ? [] : n.projectSummaries,
   };
+}
+
+/** Provenance line under the Detail View portrait: says "on this machine" when smarter mode ran on a multi-machine recap. */
+export function detailPortraitNote(d: Pick<Detail, "portraitBy" | "multiMachine">): string {
+  if (d.portraitBy !== "agent") return "Read from your recap by fixed rules.";
+  return d.multiMachine
+    ? "In your own agent's words, from the sessions it already had on this machine."
+    : "In your own agent's words, from the sessions it already had.";
+}
+
+/** Badge on a Detail View pattern card: marks smarter-mode patterns as "on this machine" on multi-machine recaps. */
+export function detailCardBadge(card: Pick<DetailCard, "by" | "personal">, multiMachine: boolean): string {
+  return [
+    card.by === "rules" ? "" : card.by,
+    card.by !== "rules" && multiMachine ? "on this machine" : "",
+    card.personal ? "personal" : "",
+  ].filter(Boolean).join(" · ");
+}
+
+/** Badge on a Detail View scene note: marks the smarter mode's notes as "on this machine" on multi-machine recaps. */
+export function detailSceneBadge(note: Pick<Detail["scenes"][number], "agent" | "personal">, multiMachine: boolean): string {
+  return [note.agent && multiMachine ? "on this machine" : "", note.personal ? "personal" : ""].filter(Boolean).join(" · ");
+}
+
+/** Badge on the Detail View project summaries item (smarter mode only). */
+export function detailProjectsBadge(multiMachine: boolean): string {
+  return multiMachine ? "on this machine · personal" : "personal";
 }
 
 /** Who read the sampled messages, in words: "claude", "codex", or "claude and codex". */

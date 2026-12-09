@@ -1,0 +1,793 @@
+{
+  "agentWork": {
+    "aloneByWeekdayHour": [
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    ],
+    "byDay": [
+      {
+        "minutes": 0,
+        "minutesAlone": 0
+      },
+      {
+        "minutes": 6,
+        "minutesAlone": 1
+      },
+      {
+        "minutes": 6,
+        "minutesAlone": 1
+      },
+      {
+        "minutes": 0,
+        "minutesAlone": 0
+      },
+      {
+        "minutes": 0,
+        "minutesAlone": 0
+      },
+      {
+        "minutes": 0,
+        "minutesAlone": 0
+      },
+      {
+        "minutes": 0,
+        "minutesAlone": 0
+      }
+    ],
+    "longestRun": {
+      "endedAt": "2026-03-02T10:05:00+00:00",
+      "endedBy": "quiet",
+      "maxParallel": 1,
+      "minutes": 5,
+      "minutesAlone": 0,
+      "minutesAloneOvernight": 0,
+      "projectLabel": "lantern",
+      "route": "claude-code",
+      "source": "claude-code",
+      "startedAt": "2026-03-02T10:00:00+00:00",
+      "toolCalls": 0,
+      "toolKinds": [],
+      "toolMix": []
+    },
+    "medianRunMinutes": 5.0,
+    "minutes": 12,
+    "minutesAlone": 2,
+    "minutesAloneOvernight": 0,
+    "minutesSummed": 12,
+    "presenceWindowMinutes": 5,
+    "runs": {
+      "bins": [
+        {
+          "minutes": 0,
+          "minutesAlone": 0,
+          "runs": 0,
+          "underMinutes": 2
+        },
+        {
+          "minutes": 10,
+          "minutesAlone": 0,
+          "runs": 2,
+          "underMinutes": 10
+        },
+        {
+          "minutes": 0,
+          "minutesAlone": 0,
+          "runs": 0,
+          "underMinutes": 30
+        },
+        {
+          "minutes": 0,
+          "minutesAlone": 0,
+          "runs": 0,
+          "underMinutes": 120
+        },
+        {
+          "minutes": 0,
+          "minutesAlone": 0,
+          "runs": 0
+        }
+      ],
+      "count": 2,
+      "endedBy": {
+        "prompt": 0,
+        "quiet": 2,
+        "stop": 0
+      },
+      "medianMinutes": 5.0,
+      "medianStoppedMinutes": 0.0,
+      "mostlyAlone": 0,
+      "p90Minutes": 5.0
+    },
+    "standoutRuns": {},
+    "toolMix": [],
+    "unattended": {
+      "longest": [],
+      "medianMinutes": 0.0,
+      "minutes": 0,
+      "minutesOvernight": 0,
+      "stretches": 0
+    }
+  },
+  "archetype": {
+    "evidence": [
+      {
+        "label": "Prompts",
+        "value": "3"
+      },
+      {
+        "label": "Active days",
+        "value": "2"
+      }
+    ],
+    "id": "open-sky",
+    "scores": [
+      {
+        "id": "sprinter",
+        "score": 0.017
+      },
+      {
+        "id": "free-rein",
+        "score": 0.006
+      },
+      {
+        "id": "foreman",
+        "score": 0.0
+      },
+      {
+        "id": "night-shift",
+        "score": 0.0
+      },
+      {
+        "id": "hawk",
+        "score": 0.0
+      },
+      {
+        "id": "delegator",
+        "score": 0.0
+      },
+      {
+        "id": "marathoner",
+        "score": 0.0
+      },
+      {
+        "id": "polyglot",
+        "score": 0.0
+      }
+    ]
+  },
+  "coverage": {
+    "agentWorkFrom": "2026-03-02",
+    "partial": true,
+    "promptsFrom": "2026-03-02",
+    "promptsWithoutSession": 1
+  },
+  "engine": {
+    "bytesRead": null,
+    "filesRead": null,
+    "homesFound": 3,
+    "machines": 3,
+    "scanMs": null,
+    "version": null
+  },
+  "fleet": {
+    "agentStartedByDay": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "deepestDelegation": 1,
+    "maxParallelByDay": [
+      0,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0
+    ],
+    "peakDay": {
+      "date": "2026-03-02",
+      "sessions": [
+        {
+          "decidedBy": "rules",
+          "end": "2026-03-02T10:05:00+00:00",
+          "id": 0,
+          "kind": "session",
+          "source": "claude-code",
+          "start": "2026-03-02T10:00:00+00:00",
+          "startedBy": "person"
+        }
+      ],
+      "startedByAgents": 0,
+      "startedByPerson": 1,
+      "startedByScript": 0,
+      "startedByUnknown": 0,
+      "total": 1
+    },
+    "peakParallel": {
+      "at": "2026-03-02T10:00:00+00:00",
+      "scripted": 0,
+      "sessionIds": [
+        0
+      ],
+      "sessions": 1
+    },
+    "sessionsByDay": [
+      0,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0
+    ],
+    "subagentsSpawned": 0
+  },
+  "generatedAt": null,
+  "models": [
+    {
+      "family": "claude",
+      "firstUsed": "2026-03-02",
+      "id": "claude-sonnet-4-6",
+      "lastUsed": "2026-03-03",
+      "sessions": 2,
+      "sources": [
+        "claude-code"
+      ],
+      "tokens": {
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "input": 200,
+        "output": 100,
+        "reasoning": 0
+      }
+    }
+  ],
+  "period": {
+    "firstActivity": "2026-03-02",
+    "from": "2026-03-01",
+    "lastActivity": "2026-03-03",
+    "to": "2026-03-07"
+  },
+  "projects": [
+    {
+      "firstActivity": "2026-03-02",
+      "label": "lantern",
+      "lastActivity": "2026-03-03",
+      "minutes": 12,
+      "minutesAlone": 2,
+      "prompts": 2,
+      "sessions": 2,
+      "shipping": {
+        "commitsByAgents": 0,
+        "filesEdited": 0,
+        "pullRequestsOpened": 0,
+        "testRuns": 0
+      },
+      "sources": [
+        "claude-code"
+      ],
+      "stack": [],
+      "toolMix": []
+    }
+  ],
+  "rhythm": {
+    "busiestDay": {
+      "date": "2026-03-02",
+      "prompts": 2
+    },
+    "firstPrompt": {
+      "at": "2026-03-02T10:00:00+00:00"
+    },
+    "promptsByDay": [
+      {
+        "date": "2026-03-01",
+        "prompts": 0
+      },
+      {
+        "date": "2026-03-02",
+        "prompts": 2
+      },
+      {
+        "date": "2026-03-03",
+        "prompts": 1
+      },
+      {
+        "date": "2026-03-04",
+        "prompts": 0
+      },
+      {
+        "date": "2026-03-05",
+        "prompts": 0
+      },
+      {
+        "date": "2026-03-06",
+        "prompts": 0
+      },
+      {
+        "date": "2026-03-07",
+        "prompts": 0
+      }
+    ],
+    "promptsByWeekdayHour": [
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    ]
+  },
+  "schema": 1,
+  "shipping": {
+    "commitsByAgents": 0,
+    "filesEdited": 0,
+    "pullRequestsOpened": 0,
+    "testRuns": 0
+  },
+  "sources": [
+    {
+      "agentWorkFrom": "2026-03-02",
+      "homes": 3,
+      "id": "claude-code",
+      "lastActivity": "2026-03-03",
+      "machinesWithRecords": 2,
+      "machinesWithoutRecords": 1,
+      "promptsFrom": "2026-03-02",
+      "retentionDays": 30,
+      "sessions": 2,
+      "sessionsFrom": "2026-03-02"
+    }
+  ],
+  "timeline": {
+    "chapters": [
+      {
+        "month": "2026-03",
+        "projects": [
+          {
+            "label": "lantern",
+            "prompts": 3
+          }
+        ],
+        "prompts": 3
+      }
+    ],
+    "generations": [],
+    "months": [
+      {
+        "all": {
+          "activeDays": 2,
+          "agentMinutes": 12,
+          "aloneMinutes": 2,
+          "longestRunMinutes": 5,
+          "longestRunStartedAt": "2026-03-02T10:00:00+00:00",
+          "maxParallel": 1,
+          "presentMinutes": 10,
+          "prompts": 3
+        },
+        "month": "2026-03",
+        "sources": {
+          "claude-code": {
+            "activeDays": 2,
+            "agentMinutes": 12,
+            "longestRunMinutes": 5,
+            "longestRunStartedAt": "2026-03-02T10:00:00+00:00",
+            "maxParallel": 1,
+            "presentMinutes": 10
+          }
+        }
+      }
+    ]
+  },
+  "totals": {
+    "activeDays": 2,
+    "agentStartedSessions": 0,
+    "projects": 1,
+    "prompts": 3,
+    "scriptedSessions": 0,
+    "sessions": 2,
+    "subagentSessions": 0,
+    "tokens": {
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "input": 200,
+      "output": 100,
+      "reasoning": 0
+    },
+    "toolCalls": 0
+  },
+  "trust": {
+    "corrections": {
+      "byDay": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "count": 0,
+      "rate": 0.0
+    },
+    "interruptions": {
+      "byDay": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "count": 0,
+      "rate": 0.0
+    }
+  },
+  "voices": {
+    "agent": 0,
+    "appRecordShare": 0.0,
+    "person": 2,
+    "uncertain": 0
+  }
+}

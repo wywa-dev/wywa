@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,9 +11,22 @@ import { promisify } from "node:util";
 import { startLocal } from "../../share-link/hosts/local/server.mjs";
 import { parseArgs, UsageError } from "../lib/args.js";
 import { PLATFORM, platformPackage } from "../lib/bins.js";
-import { classifyHostFailure, fetchHostExport, localPeriodMs, remoteExportCommand, validateExportEnvelope } from "../lib/hosts.js";
+import {
+  buildSshExportArgs,
+  classifyHostFailure,
+  createInteractiveStderrSanitizer,
+  diagnoseHostFailure,
+  fetchAllHosts,
+  fetchHostExport,
+  localPeriodMs,
+  matchSshAliasesToPeers,
+  readSshConfigAliases,
+  remoteExportCommand,
+  validateExportEnvelope,
+} from "../lib/hosts.js";
 import { canOpenBrowser } from "../lib/page.js";
 import { assertSafeBind, generateToken, startStoryServer, tokensMatch } from "../lib/serve.js";
+import { findSshdAncestor, isSshdComm, parseLinuxProcStat } from "../lib/ssh-session.js";
 import { detectTailscale, isCodespacesOrRemote, isTailnetIp, parseSshConnection, sshFromTailnet, sshTunnelCommand } from "../lib/tailscale.js";
 
 const run = promisify(execFile);
@@ -44,7 +57,7 @@ function sandbox(t) {
     "CI", "SSH_CONNECTION", "SSH_TTY", "SSH_CLIENT",
     "CODESPACES", "REMOTE_CONTAINERS", "DEVCONTAINER",
     "VSCODE_REMOTE_CONTAINERS_SESSION", "VSCODE_IPC_HOOK_CLI",
-    "WYWO_SSH_CMD", "WYWO_REMOTE_CMD", "WYWO_HOST_TIMEOUT_MS",
+    "WYWO_SSH_CMD", "WYWO_REMOTE_CMD", "WYWO_HOST_PACKAGE", "WYWO_HOST_TIMEOUT_MS",
   ]) delete env[key];
   return { root, home, env };
 }
@@ -436,7 +449,7 @@ test("without a terminal in a headless environment it prints a machine-readable 
   );
 });
 
-test("--list-hosts prints Tailscale peers as suggestions without invoking SSH", posixOnly, async (t) => {
+test("--list-hosts prints Tailscale peers with USER@ when no SSH config exists and does not invoke SSH", posixOnly, async (t) => {
   const { root, env } = sandbox(t);
   const entry = installCli(root);
   const sshLog = join(root, "ssh.log");
@@ -454,9 +467,10 @@ test("--list-hosts prints Tailscale peers as suggestions without invoking SSH", 
     env: { ...env, WYWO_TAILSCALE_BIN: tsBin, WYWO_SSH_CMD: fakeSsh },
     timeout: 10_000,
   });
-  assert.ok(r.stdout.includes(`--host ${macbookDns}`), r.stdout);
-  assert.ok(r.stdout.includes(`--host ${devboxDns}`), r.stdout);
-  assert.equal(existsSync(sshLog), false, "--list-hosts must never invoke SSH");
+  assert.ok(r.stdout.includes(`--host USER@${macbookDns}`), r.stdout);
+  assert.ok(r.stdout.includes(`--host USER@${devboxDns}`), r.stdout);
+  assert.match(r.stdout, /Replace USER with the account name on that machine\./);
+  assert.equal(existsSync(sshLog), false, "--list-hosts must not invoke SSH when no SSH config exists");
 });
 
 test("CLI --host merge oracle matches single-engine scan, keeps privacy canaries out, never contacts unnamed hosts, and handles per-host failures honestly", posixOnly, async (t) => {
@@ -664,6 +678,14 @@ test("hosts.js remote command quotes dates/tz/salt safely and failure classifier
   assert.match(classifyHostFailure({ timedOut: true, timeoutMs: 30_000 }), /timed out after 30 s/);
   assert.match(classifyHostFailure({ code: 127, err: "wywa-remote:no-node" }), /Node\.js is not installed/);
   assert.match(classifyHostFailure({ code: 2, err: "wywa: unknown option --export" }), /does not support --export/);
+  assert.match(
+    classifyHostFailure({ code: 2, err: "wywa: unknown option --exact-window\nRun npx wywa --help to see the options.\n" }),
+    /does not support --exact-window/,
+  );
+  assert.match(
+    classifyHostFailure({ code: 2, err: "wywa: unknown option --future-flag\nRun npx wywa --help to see the options.\n" }),
+    /unknown option --future-flag/,
+  );
   assert.match(classifyHostFailure({ code: 255, err: "ssh: connect to host x port 22: Connection refused" }), /unreachable/);
 
   // Should-fix 3: strip ANSI escapes & control characters and cap length
@@ -986,6 +1008,32 @@ test("council round 2 CLI repros: --host with --tz, per-host validation, CLI war
       /date/i,
       "#10: invalid calendar date must throw",
     );
+    const pkgCmd = remoteExportCommand({
+      version: "0.2.0",
+      from: "2026-03-01",
+      to: "2026-03-07",
+      fromMs: 1772323200000,
+      toMs: 1772927999999,
+      hostPackage: "~/tmp-wywa/wywa.tgz",
+    });
+    assert.match(pkgCmd, /exec npx -y -p "\$HOME\/"'\\''tmp-wywa\/wywa\.tgz'\\'' wywa /);
+    assert.doesNotMatch(pkgCmd, /_npx/);
+    assert.doesNotMatch(pkgCmd, /!/, "WYWO_HOST_PACKAGE command must stay csh-safe");
+    assert.throws(
+      () => remoteExportCommand({ version: "0.2.0", from: "2026-03-01", to: "2026-03-07", hostPackage: "bad\nline" }),
+      /WYWO_HOST_PACKAGE/,
+    );
+    assert.throws(
+      () => remoteExportCommand({ version: "0.2.0", from: "2026-03-01", to: "2026-03-07", hostPackage: "bad!pkg" }),
+      /WYWO_HOST_PACKAGE/,
+    );
+    for (const bad of ["~/it's/wywa.tgz", "C:\\pkgs\\wywa.tgz"]) {
+      assert.throws(
+        () => remoteExportCommand({ version: "0.2.0", from: "2026-03-01", to: "2026-03-07", hostPackage: bad }),
+        /WYWO_HOST_PACKAGE must be .* without control characters, !, ' or \\/,
+        `${bad} must be refused: it needs escapes fish reads differently`,
+      );
+    }
   });
 
   await t.test("#11 --host accepts bare IPv6, allows brackets only in ssh://, and rejects leading-dash user", () => {
@@ -1305,5 +1353,1420 @@ test("council2 CLI repros: 127.0.0.1 URL prevents [::1] squatting, --tz in HELP,
   await t.test("#13 HELP documents --tz", async () => {
     const { HELP } = await import("../lib/args.js");
     assert.match(HELP, /--tz\s+IANA/, "HELP must list --tz IANA");
+    assert.doesNotMatch(HELP, /--exact-window/, "HELP must not expose internal --exact-window flag");
+    assert.doesNotMatch(HELP, /WYWO_HOST_PACKAGE/, "HELP must not expose test-only WYWO_HOST_PACKAGE");
+    assert.throws(
+      () => parseArgs(["--export", "-", "--exact-window"]),
+      UsageError,
+      "--exact-window must require --from-ms and --to-ms",
+    );
+    assert.equal(
+      parseArgs(["--export", "-", "--from-ms", "1772323200000", "--to-ms", "1772927999999", "--exact-window"]).exactWindow,
+      true,
+    );
   });
+});
+
+test("0.2.1 SSH export options clear user forwards, RemoteCommand, RequestTTY and ForwardX11 without breaking batch/interactive flags", posixOnly, async (t) => {
+  const batchArgs = buildSshExportArgs({ host: "devbox", cmd: "sh -c 'true'", batch: true });
+  assert.ok(batchArgs.includes("-C"));
+  assert.ok(batchArgs.includes("-n"));
+  assert.ok(batchArgs.includes("ClearAllForwardings=yes"));
+  assert.ok(batchArgs.includes("RemoteCommand=none"));
+  assert.ok(batchArgs.includes("RequestTTY=no"));
+  assert.ok(batchArgs.includes("ForwardX11=no"));
+  assert.ok(batchArgs.includes("ConnectTimeout=15"));
+  assert.ok(batchArgs.includes("BatchMode=yes"));
+
+  const interactiveArgs = buildSshExportArgs({ host: "devbox", cmd: "sh -c 'true'", batch: false });
+  assert.ok(interactiveArgs.includes("-C"));
+  assert.ok(interactiveArgs.includes("-n"), "interactive retry must keep -n so stdin never goes to remote command");
+  assert.equal(interactiveArgs.includes("BatchMode=yes"), false, "interactive retry must not enable BatchMode");
+  assert.ok(interactiveArgs.includes("BatchMode=no"));
+  assert.ok(interactiveArgs.includes("ClearAllForwardings=yes"));
+
+  // S3: streaming stderr sanitizer strips OSC 52, title, CSI, and split escape sequences while keeping printable text and newlines
+  const san = createInteractiveStderrSanitizer();
+  const part1 = san.push(Buffer.from("Host notice\n\x1b]52;c;SGVs"));
+  const part2 = san.push(Buffer.from("bG8=\x07\x1b]0;evil-title\x07\x1b[2J\x1b[31mEnter passphrase: "));
+  const part3 = san.flush();
+  assert.equal(part1 + part2 + part3, "Host notice\nEnter passphrase: ");
+  assert.ok(interactiveArgs.includes("RemoteCommand=none"));
+  assert.ok(interactiveArgs.includes("RequestTTY=no"));
+  assert.ok(interactiveArgs.includes("ForwardX11=no"));
+  assert.ok(interactiveArgs.includes("ConnectTimeout=15"));
+
+  const { root, env } = sandbox(t);
+  const argsLog = join(root, "ssh-args.log");
+  const fakeSsh = join(root, "fake-ssh-args");
+  writeFileSync(fakeSsh, `#!/bin/sh
+printf '%s\\n' "$@" > "${argsLog}"
+echo '{"schema":1,"saltCheck":"0123456789abcdef","sessions":[],"history":[]}'
+`, { mode: 0o755 });
+
+  const outFile = join(root, "exp.json");
+  const res = await fetchHostExport({
+    host: "devbox",
+    version: "0.2.1",
+    from: "2026-01-01",
+    to: "2026-01-07",
+    outFile,
+    env: { ...env, WYWO_SSH_CMD: fakeSsh },
+    timeoutMs: 5_000,
+  });
+  assert.equal(res.ok, true, res.reason);
+  const recorded = readFileSync(argsLog, "utf8").trim().split("\n");
+  for (const required of ["ClearAllForwardings=yes", "RemoteCommand=none", "RequestTTY=no", "ForwardX11=no", "ConnectTimeout=15", "BatchMode=yes", "-C", "-n"]) {
+    assert.ok(recorded.includes(required), `expected ${required} in ssh args: ${JSON.stringify(recorded)}`);
+  }
+
+  // Verify real OpenSSH `-G` clears LocalForward, RemoteCommand, RequestTTY, ForwardX11 from a temp config
+  if (spawnSync("ssh", ["-V"]).status === 0) {
+    const cfgPath = join(root, "ssh_config");
+    writeFileSync(cfgPath, [
+      "Host devbox",
+      "  HostName 192.0.2.10",
+      "  LocalForward 8080 127.0.0.1:8080",
+      "  RemoteForward 9090 127.0.0.1:9090",
+      "  DynamicForward 1080",
+      "  RemoteCommand tmux attach",
+      "  RequestTTY force",
+      "  ForwardX11 yes",
+      "  BatchMode yes",
+    ].join("\n") + "\n");
+    const check = spawnSync("ssh", [
+      "-F", cfgPath, "-G",
+      "-o", "ClearAllForwardings=yes",
+      "-o", "RemoteCommand=none",
+      "-o", "RequestTTY=no",
+      "-o", "ForwardX11=no",
+      "-o", "BatchMode=no",
+      "--", "devbox",
+    ], { encoding: "utf8", timeout: 5_000 });
+    assert.equal(check.status, 0, check.stderr);
+    assert.match(check.stdout, /^clearallforwardings yes$/m);
+    assert.match(check.stdout, /^requesttty false$/m);
+    assert.match(check.stdout, /^forwardx11 no$/m);
+    assert.match(check.stdout, /^batchmode no$/m);
+    assert.doesNotMatch(check.stdout, /^localforward /m);
+    assert.doesNotMatch(check.stdout, /^remoteforward /m);
+    assert.doesNotMatch(check.stdout, /^dynamicforward /m);
+    assert.doesNotMatch(check.stdout, /^remotecommand /m);
+  }
+});
+
+test("0.2.1 SSH failure classifier and CLI non-TTY skip output emit targeted hints without leaking control chars or retrying", posixOnly, async (t) => {
+  const auth = diagnoseHostFailure({
+    code: 255,
+    err: "alice@devbox: Permission denied (publickey,password).",
+    host: "devbox",
+    sshUser: "alice",
+  });
+  assert.equal(auth.kind, "auth-denied");
+  assert.equal(auth.retryable, true);
+  assert.match(auth.hint, /SSH tried user alice/);
+  assert.match(auth.hint, /pass --host user@devbox if your username there differs/);
+  assert.match(auth.hint, /if `ssh devbox` asks for a passphrase, load the key with ssh-add/);
+
+  const authWithUser = diagnoseHostFailure({
+    code: 255,
+    err: "Permission denied (publickey).",
+    host: "bob@devbox",
+    sshUser: "bob",
+  });
+  assert.match(authWithUser.hint, /SSH tried user bob/);
+  assert.match(authWithUser.hint, /pass --host user@devbox if your username there differs/);
+  assert.match(authWithUser.hint, /if `ssh bob@devbox` asks for a passphrase/);
+
+  const authSshUri = diagnoseHostFailure({
+    code: 255,
+    err: "Permission denied (publickey).",
+    host: "ssh://bob@[2001:db8::1]:2222",
+    sshUser: "bob",
+  });
+  assert.equal(authSshUri.kind, "auth-denied");
+  assert.match(authSshUri.hint, /pass --host ssh:\/\/user@\[2001:db8::1\]:2222 if your username there differs/);
+
+  const badOpt = diagnoseHostFailure({
+    code: 255,
+    err: "command-line line 0: Bad configuration option: remotecommand\n",
+    host: "devbox",
+  });
+  assert.equal(badOpt.kind, "ssh-config");
+  assert.equal(badOpt.retryable, false);
+  assert.match(badOpt.reason, /Bad configuration option: remotecommand/i);
+  assert.match(badOpt.hint, /OpenSSH 7\.6/i);
+
+  const unknownKey = diagnoseHostFailure({
+    code: 255,
+    err: "Host key verification failed.\n",
+    host: "devbox",
+  });
+  assert.equal(unknownKey.kind, "host-key-unknown");
+  assert.equal(unknownKey.retryable, true);
+  assert.equal(unknownKey.hint, "run `ssh devbox` once to trust it");
+
+  const changedKey = diagnoseHostFailure({
+    code: 255,
+    err: "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\n@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\nHost key verification failed.\n",
+    host: "devbox",
+  });
+  assert.equal(changedKey.kind, "host-key-changed");
+  assert.equal(changedKey.retryable, false);
+  assert.match(changedKey.hint, /changed/i);
+  assert.doesNotMatch(changedKey.hint, /StrictHostKeyChecking|run `ssh/i);
+
+  const unresolved = diagnoseHostFailure({
+    code: 255,
+    err: "ssh: Could not resolve hostname ghostbox: nodename nor servname provided, or not known",
+    host: "ghostbox",
+  });
+  assert.equal(unresolved.kind, "unresolved");
+  assert.equal(unresolved.retryable, false);
+  assert.equal(unresolved.hint, "check the name; wywa --list-hosts shows your tailnet machines");
+
+  for (const err of ["wywa-remote:no-node", "sh: 1: npx: not found"]) {
+    const noNode = diagnoseHostFailure({ code: 127, err, host: "oldbox" });
+    assert.equal(noNode.kind, "no-node");
+    assert.equal(noNode.retryable, false);
+    assert.equal(noNode.hint, "install Node 18+ on that machine");
+  }
+
+  // End-to-end non-TTY CLI test: hints printed on stderr, auth/host-key NOT retried without a TTY
+  const { root, env } = sandbox(t);
+  const entry = installCli(root);
+  const sshLog = join(root, "nontty-ssh.log");
+  const fakeSsh = join(root, "fake-ssh-hints");
+  writeFileSync(fakeSsh, `#!/bin/sh
+if [ "$1" = "-G" ]; then
+  shift
+  [ "$1" = "--" ] && shift
+  host="$1"
+  printf 'G %s\\n' "$host" >> "${sshLog}"
+  echo "user localalice"
+  echo "hostname $host"
+  exit 0
+fi
+batch=no
+for arg in "$@"; do
+  [ "$arg" = "BatchMode=yes" ] && batch=yes
+done
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "--" ]; then shift; break; fi
+  shift
+done
+host="$1"
+printf 'RUN batch=%s host=%s\\n' "$batch" "$host" >> "${sshLog}"
+case "$host" in
+  auth-box)
+    echo "Permission denied (publickey)." >&2
+    exit 255 ;;
+  unknown-key-box)
+    echo "Host key verification failed." >&2
+    exit 255 ;;
+  changed-key-box)
+    echo "WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!" >&2
+    echo "Host key verification failed." >&2
+    exit 255 ;;
+  missing-dns-box)
+    echo "ssh: Could not resolve hostname missing-dns-box: nodename nor servname provided, or not known" >&2
+    exit 255 ;;
+  no-npx-box)
+    echo "sh: 1: npx: not found" >&2
+    exit 127 ;;
+esac
+`, { mode: 0o755 });
+
+  const outDir = join(root, "out-hints");
+  const res = await run(process.execPath, [
+    entry, "--no-open", "--no-download",
+    "--host", "auth-box",
+    "--host", "unknown-key-box",
+    "--host", "changed-key-box",
+    "--host", "missing-dns-box",
+    "--host", "no-npx-box",
+    "--out-dir", outDir,
+  ], {
+    env: { ...env, WYWO_SSH_CMD: fakeSsh },
+    timeout: 15_000,
+  });
+
+  assert.match(res.stderr, /wywa: host auth-box skipped:/);
+  assert.match(res.stderr, /wywa: hint \(auth-box\): SSH tried user localalice; pass --host user@auth-box if your username there differs; if `ssh auth-box` asks for a passphrase, load the key with ssh-add/);
+  assert.match(res.stderr, /wywa: hint \(unknown-key-box\): run `ssh unknown-key-box` once to trust it/);
+  assert.match(res.stderr, /wywa: hint \(changed-key-box\): .*changed/i);
+  assert.doesNotMatch(res.stderr, /hint \(changed-key-box\):.*run `ssh/i);
+  assert.match(res.stderr, /wywa: hint \(missing-dns-box\): check the name; wywa --list-hosts shows your tailnet machines/);
+  assert.match(res.stderr, /wywa: hint \(no-npx-box\): install Node 18\+ on that machine/);
+
+  const calls = readFileSync(sshLog, "utf8").trim().split("\n");
+  const runCalls = calls.filter((l) => l.startsWith("RUN "));
+  assert.equal(runCalls.length, 5, `non-TTY must never retry interactively: ${JSON.stringify(calls)}`);
+  assert.ok(runCalls.every((l) => l.includes("batch=yes")), `every non-TTY call must use BatchMode=yes: ${JSON.stringify(runCalls)}`);
+});
+
+test("0.2.1 --list-hosts resolves SSH config aliases via local ssh -G, handles Include and globs, and falls back on budget timeout", posixOnly, async (t) => {
+  const { root, home, env } = sandbox(t);
+  const entry = installCli(root);
+
+  const sshDir = join(home, ".ssh");
+  const confD = join(sshDir, "config.d");
+  mkdirSync(confD, { recursive: true });
+  writeFileSync(join(sshDir, "config"), [
+    "# comment line",
+    "Include config.d/*.conf",
+    "Host *",
+    "  ServerAliveInterval 60",
+    "Host !excluded-host workbox",
+    "  User alice",
+    "Host *.wildcard.example",
+    "  User nobody",
+    "Host gpu-node",
+    "  User bob",
+  ].join("\n") + "\n");
+  writeFileSync(join(confD, "extra.conf"), [
+    "Host build-alias",
+    "  User ci",
+  ].join("\n") + "\n");
+
+  const parsedAliases = readSshConfigAliases(home);
+  assert.deepEqual(parsedAliases, ["build-alias", "workbox", "gpu-node"], "must follow Include globs and skip wildcards/negations");
+
+  const peerADns = tailnetHost("devbox");
+  const peerBIp = tailnetIp(90, 2, 10);
+  const peerBDns = tailnetHost("gpubox");
+  const peerCDns = tailnetHost("buildbox");
+  const peerDDns = tailnetHost("otherbox");
+
+  const sshLog = join(root, "list-ssh.log");
+  const fakeSsh = join(root, "fake-ssh-g");
+  writeFileSync(fakeSsh, `#!/bin/sh
+printf '%s\\n' "$*" >> "${sshLog}"
+if [ "$1" != "-G" ]; then
+  echo "FORBIDDEN non -G ssh call: $*" >&2
+  exit 99
+fi
+shift
+[ "$1" = "--" ] && shift
+case "$1" in
+  workbox)
+    echo "user alice"
+    echo "hostname ${peerADns}" ;;
+  gpu-node)
+    echo "user bob"
+    echo "hostname ${peerBIp}" ;;
+  build-alias)
+    echo "user ci"
+    echo "hostname buildbox" ;;
+  *)
+    echo "user local"
+    echo "hostname $1" ;;
+esac
+`, { mode: 0o755 });
+
+  const tsBin = makeMockTailscale(root, {
+    peers: {
+      a: { HostName: "devbox", DNSName: `${peerADns}.`, TailscaleIPs: [tailnetIp(90, 2, 9)], OS: "linux", Online: true },
+      b: { HostName: "gpubox", DNSName: `${peerBDns}.`, TailscaleIPs: [peerBIp], OS: "linux", Online: true },
+      c: { HostName: "buildbox", DNSName: `${peerCDns}.`, TailscaleIPs: [tailnetIp(90, 2, 11)], OS: "macOS", Online: true },
+      d: { HostName: "otherbox", DNSName: `${peerDDns}.`, TailscaleIPs: [tailnetIp(90, 2, 12)], OS: "linux", Online: false },
+    },
+  });
+
+  const r = await run(process.execPath, [entry, "--list-hosts"], {
+    env: { ...env, WYWO_TAILSCALE_BIN: tsBin, WYWO_SSH_CMD: fakeSsh },
+    timeout: 10_000,
+  });
+  assert.match(r.stdout, /--host workbox\s+\(online, linux; ssh config\)/);
+  assert.match(r.stdout, /--host gpu-node\s+\(online, linux; ssh config\)/);
+  assert.match(r.stdout, /--host build-alias\s+\(online, macOS; ssh config\)/);
+  assert.ok(r.stdout.includes(`--host USER@${peerDDns}`), r.stdout);
+  assert.match(r.stdout, /Replace USER with the account name on that machine\./);
+
+  const calls = readFileSync(sshLog, "utf8").trim().split("\n");
+  assert.ok(calls.every((line) => line.startsWith("-G -- ")), `every --list-hosts ssh call must be read-only -G: ${JSON.stringify(calls)}`);
+  assert.ok(!calls.some((line) => line.includes("*") || line.includes("excluded-host")), `must skip wildcards and negated hosts: ${JSON.stringify(calls)}`);
+
+  // When all peers match SSH config aliases, no USER@ or footer line is printed
+  const tsAllMatched = makeMockTailscale(join(root, "ts-all"), {
+    peers: {
+      a: { HostName: "devbox", DNSName: `${peerADns}.`, TailscaleIPs: [tailnetIp(90, 2, 9)], OS: "linux", Online: true },
+    },
+  });
+  const rAll = await run(process.execPath, [entry, "--list-hosts"], {
+    env: { ...env, WYWO_TAILSCALE_BIN: tsAllMatched, WYWO_SSH_CMD: fakeSsh },
+    timeout: 10_000,
+  });
+  assert.match(rAll.stdout, /--host workbox\s+\(online, linux; ssh config\)/);
+  assert.doesNotMatch(rAll.stdout, /USER@/);
+  assert.doesNotMatch(rAll.stdout, /Replace USER/);
+
+  // Budget timeout falls back cleanly without hanging
+  const slowSsh = join(root, "slow-ssh-g");
+  writeFileSync(slowSsh, `#!/bin/sh\nsleep 5\necho "hostname ${peerADns}"\n`, { mode: 0o755 });
+  const t0 = Date.now();
+  const timedOutMatches = await matchSshAliasesToPeers(
+    [{ hostName: "devbox", dnsName: peerADns, ips: [tailnetIp(90, 2, 9)] }],
+    { home, env: { ...env, WYWO_SSH_CMD: slowSsh }, budgetMs: 200 },
+  );
+  const elapsed = Date.now() - t0;
+  assert.equal(timedOutMatches.size, 0, "slow ssh -G past budget must fall back to empty match map");
+  assert.ok(elapsed < 1500, `budget fallback took too long (${elapsed} ms)`);
+});
+
+test("0.2.1 TTY --host retries auth and unknown host-key failures sequentially in the foreground, skips non-retryable hosts, and preserves terminal after", posixOnly, async (t) => {
+  if (spawnSync("python3", ["-c", "import pty"]).status !== 0) return t.skip("python3 pty module unavailable");
+  const { root, home, env } = sandbox(t);
+  const entry = installCli(root);
+  const sshLog = join(root, "pty-ssh.log");
+  const activeLock = join(root, "interactive.lock");
+  const overlapMarker = join(root, "overlap.err");
+  const fakeSsh = join(root, "fake-ssh-pty");
+
+  writeFileSync(fakeSsh, `#!/bin/sh
+if [ "$1" = "-G" ]; then
+  shift
+  [ "$1" = "--" ] && shift
+  echo "user localalice"
+  echo "hostname $1"
+  exit 0
+fi
+batch=no
+for arg in "$@"; do
+  [ "$arg" = "BatchMode=yes" ] && batch=yes
+done
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "--" ]; then shift; break; fi
+  shift
+done
+host="$1"
+printf 'START batch=%s host=%s\\n' "$batch" "$host" >> "${sshLog}"
+
+if [ "$batch" = "no" ]; then
+  if ! mkdir "${activeLock}" 2>/dev/null; then
+    echo "OVERLAP:$host" >> "${overlapMarker}"
+  fi
+fi
+
+finish() {
+  if [ "$batch" = "no" ]; then rmdir "${activeLock}" 2>/dev/null || true; fi
+  printf 'END batch=%s host=%s rc=%s\\n' "$batch" "$host" "$1" >> "${sshLog}"
+  exit "$1"
+}
+
+case "$host" in
+  batch-box)
+    echo '{"schema":1,"saltCheck":"0123456789abcdef","sessions":[],"history":[]}'
+    finish 0 ;;
+  dead-box)
+    echo "ssh: connect to host dead-box port 22: Connection refused" >&2
+    finish 255 ;;
+  changed-box)
+    echo "WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!" >&2
+    echo "Host key verification failed." >&2
+    finish 255 ;;
+  pass-box)
+    if [ "$batch" = "yes" ]; then
+      echo "Permission denied (publickey)." >&2
+      finish 255
+    fi
+    printf 'Enter passphrase for pass-box: ' >&2
+    IFS= read -r pw </dev/tty
+    if [ "$pw" = "open-sesame" ]; then
+      echo '{"schema":1,"saltCheck":"0123456789abcdef","sessions":[],"history":[]}'
+      finish 0
+    fi
+    echo "Permission denied (publickey)." >&2
+    finish 255 ;;
+  trust-box)
+    if [ "$batch" = "yes" ]; then
+      echo "Host key verification failed." >&2
+      finish 255
+    fi
+    printf 'Trust host key for trust-box (yes/no)? ' >&2
+    IFS= read -r ans </dev/tty
+    if [ "$ans" = "yes" ]; then
+      echo '{"schema":1,"saltCheck":"0123456789abcdef","sessions":[],"history":[]}'
+      finish 0
+    fi
+    echo "Host key verification failed." >&2
+    finish 255 ;;
+  bad-auth-box)
+    if [ "$batch" = "yes" ]; then
+      echo "Permission denied (publickey,password)." >&2
+      finish 255
+    fi
+    printf '\\033]52;c;SGVsbG8=\\007\\033[2JPassword for bad-auth-box: ' >&2
+    IFS= read -r _ </dev/tty
+    echo "Permission denied (publickey,password)." >&2
+    finish 255 ;;
+esac
+`, { mode: 0o755 });
+
+  const outDir = join(home, "out-pty");
+  const transcript = join(root, "pty-retry.txt");
+  const ptyArgs = [
+    "--mode", "none",
+    "--send-on", "Enter passphrase for pass-box:", "open-sesame\n",
+    "--send-on", "Trust host key for trust-box (yes/no)?", "yes\n",
+    "--send-on", "Password for bad-auth-box:", "wrong\n",
+    "--send-on", "What did yours run", "q",
+    "--transcript", transcript,
+    "--timeout", "15",
+  ];
+  const r = await run("python3", [
+    join(cli, "scripts", "measure", "pty-term.py"),
+    ...ptyArgs,
+    "--",
+    process.execPath, entry,
+    "--no-open", "--no-download",
+    "--host", "batch-box",
+    "--host", "pass-box",
+    "--host", "trust-box",
+    "--host", "bad-auth-box",
+    "--host", "dead-box",
+    "--host", "changed-box",
+    "--out-dir", outDir,
+  ], {
+    env: { ...env, WYWO_SSH_CMD: fakeSsh, NO_COLOR: "1" },
+    timeout: 20_000,
+  });
+
+  const stats = JSON.parse(r.stdout);
+  assert.equal(stats.exit, 0, readFileSync(transcript, "utf8"));
+  assert.equal(stats.canonicalInput, true, "terminal must return to canonical mode on exit");
+  assert.equal(existsSync(overlapMarker), false, "interactive retries must run sequentially one host at a time");
+
+  const logLines = readFileSync(sshLog, "utf8").trim().split("\n");
+  const interactiveStarts = logLines.filter((l) => l.startsWith("START batch=no "));
+  assert.deepEqual(
+    interactiveStarts,
+    ["START batch=no host=pass-box", "START batch=no host=trust-box", "START batch=no host=bad-auth-box"],
+    `only auth/unknown-key hosts may retry interactively, in order: ${JSON.stringify(logLines)}`,
+  );
+  // Confirm non-retryable hosts were never retried
+  assert.equal(logLines.filter((l) => l.includes("host=dead-box") && l.startsWith("START")).length, 1);
+  assert.equal(logLines.filter((l) => l.includes("host=changed-box") && l.startsWith("START")).length, 1);
+  assert.equal(logLines.filter((l) => l.includes("host=batch-box") && l.startsWith("START")).length, 1);
+
+  const output = readFileSync(transcript, "utf8");
+  assert.match(output, /\+ 3 remote; 3 remote hosts skipped/, output);
+  assert.match(output, /Host\s+dead-box\s+skipped: unreachable/, output);
+  assert.match(output, /Host\s+changed-box\s+skipped: host key verification failed \(remote host identification has changed\)/, output);
+  assert.match(output, /Host\s+bad-auth-box\s+skipped: Permission denied/, output);
+  assert.match(output, /hint: SSH tried user localalice; pass --host user@bad-auth-box/, output);
+  assert.match(output, /hint:.*changed/i, output);
+  assert.doesNotMatch(output, /Host\s+pass-box\s+skipped:/, output);
+  assert.doesNotMatch(output, /Host\s+trust-box\s+skipped:/, output);
+  assert.equal(output.includes("\x1b]52;"), false, "interactive retry stderr must strip OSC 52 escapes");
+  assert.equal(output.includes("\x1b[2J"), false, "interactive retry stderr must strip CSI screen clear escapes");
+});
+
+test("0.2.1 Ctrl-C during foreground SSH prompt exits 130, cleans up host temp dir, stops remaining hosts, and restores terminal", posixOnly, async (t) => {
+  if (spawnSync("python3", ["-c", "import pty"]).status !== 0) return t.skip("python3 pty module unavailable");
+  const { root, home, env } = sandbox(t);
+  const entry = installCli(root);
+  const isolatedTmp = join(root, "tmp-ctrlc");
+  mkdirSync(isolatedTmp);
+  const sshLog = join(root, "ctrlc-ssh.log");
+  const fakeSsh = join(root, "fake-ssh-ctrlc");
+
+  writeFileSync(fakeSsh, `#!/bin/sh
+batch=no
+for arg in "$@"; do
+  [ "$arg" = "BatchMode=yes" ] && batch=yes
+done
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "--" ]; then shift; break; fi
+  shift
+done
+host="$1"
+printf 'batch=%s host=%s\\n' "$batch" "$host" >> "${sshLog}"
+if [ "$batch" = "yes" ]; then
+  echo "Permission denied (publickey)." >&2
+  exit 255
+fi
+stty -echo </dev/tty 2>/dev/null || true
+printf 'Enter passphrase for %s: ' "$host" >&2
+sleep 30
+`, { mode: 0o755 });
+
+  const transcript = join(root, "ctrlc.txt");
+  const r = await run("python3", [
+    join(cli, "scripts", "measure", "pty-term.py"),
+    "--mode", "none",
+    "--send-on", "Enter passphrase for first-box:", "ctrl-c",
+    "--transcript", transcript,
+    "--timeout", "15",
+    "--",
+    process.execPath, entry,
+    "--no-open", "--no-download",
+    "--host", "first-box",
+    "--host", "second-box",
+    "--out-dir", join(home, "out-ctrlc"),
+  ], {
+    env: { ...env, TMPDIR: isolatedTmp, WYWO_SSH_CMD: fakeSsh, NO_COLOR: "1" },
+    timeout: 20_000,
+  });
+
+  const stats = JSON.parse(r.stdout);
+  assert.equal(stats.exit, 130, `Ctrl-C during prompt must exit 130; transcript=${readFileSync(transcript, "utf8")}`);
+  assert.equal(stats.canonicalInput, true, "canonical mode must be restored after Ctrl-C");
+
+  const output = readFileSync(transcript, "utf8");
+  assert.match(output, /Stopped\. Run npx wywa again/, output);
+  const logLines = readFileSync(sshLog, "utf8").trim().split("\n");
+  assert.equal(logLines.includes("batch=no host=second-box"), false, `must not prompt second host after Ctrl-C: ${JSON.stringify(logLines)}`);
+  const leftovers = readdirSync(isolatedTmp).filter((name) => name.startsWith("wywo-hosts-"));
+  assert.deepEqual(leftovers, [], `host temp dir must be cleaned up on Ctrl-C: ${JSON.stringify(leftovers)}`);
+});
+
+test("0.2.1 foreground interactive SSH retry turns raw mode off during the prompt and restores raw mode after", posixOnly, async (t) => {
+  if (spawnSync("python3", ["-c", "import pty"]).status !== 0) return t.skip("python3 pty module unavailable");
+  const { root, env } = sandbox(t);
+  const fakeSsh = join(root, "fake-ssh-raw");
+  const driver = join(root, "raw-driver.mjs");
+  const reportFile = join(root, "raw-report.json");
+  const hostTmp = join(root, "host-tmp");
+  mkdirSync(hostTmp);
+
+  writeFileSync(fakeSsh, `#!/bin/sh
+batch=no
+for arg in "$@"; do
+  [ "$arg" = "BatchMode=yes" ] && batch=yes
+done
+if [ "$batch" = "yes" ]; then
+  echo "Permission denied (publickey)." >&2
+  exit 255
+fi
+# Check whether canonical mode (ICANON, i.e. raw mode OFF) is active on the controlling TTY during the prompt
+mode=$(python3 -c 'import termios; fd=open("/dev/tty"); print("cooked" if termios.tcgetattr(fd)[3] & termios.ICANON else "raw")')
+printf 'PROMPT_MODE=%s\\n' "$mode" >&2
+IFS= read -r line </dev/tty
+echo '{"schema":1,"saltCheck":"0123456789abcdef","sessions":[],"history":[]}'
+`, { mode: 0o755 });
+
+  writeFileSync(driver, `
+import { writeFileSync } from "node:fs";
+import { fetchAllHosts } from ${JSON.stringify(join(cli, "lib", "hosts.js"))};
+import { saveStty, withForegroundInput } from ${JSON.stringify(join(cli, "lib", "term.js"))};
+
+process.stdin.setRawMode(true);
+const before = process.stdin.isRaw;
+let duringNodeIsRaw = null;
+const res = await fetchAllHosts({
+  hosts: ["devbox"],
+  version: "0.2.1",
+  from: "2026-01-01",
+  to: "2026-01-07",
+  tempDir: ${JSON.stringify(hostTmp)},
+  env: { ...process.env, WYWO_SSH_CMD: ${JSON.stringify(fakeSsh)} },
+  interactive: true,
+  runInteractive: (fn) => withForegroundInput(async () => {
+    duringNodeIsRaw = process.stdin.isRaw;
+    const restore = saveStty();
+    try { return await fn(); } finally { restore(); }
+  }),
+});
+const after = process.stdin.isRaw;
+process.stdin.setRawMode(false);
+writeFileSync(${JSON.stringify(reportFile)}, JSON.stringify({ before, duringNodeIsRaw, after, ok: res.importFiles.length === 1 }));
+process.exit(0);
+`);
+
+  const transcript = join(root, "raw-mode.txt");
+  const r = await run("python3", [
+    join(cli, "scripts", "measure", "pty-term.py"),
+    "--mode", "none",
+    "--send-on", "PROMPT_MODE=cooked", "ok\n",
+    "--transcript", transcript,
+    "--timeout", "10",
+    "--",
+    process.execPath, driver,
+  ], { env, timeout: 15_000 });
+
+  const stats = JSON.parse(r.stdout);
+  assert.equal(stats.exit, 0, readFileSync(transcript, "utf8"));
+  const report = JSON.parse(readFileSync(reportFile, "utf8"));
+  assert.deepEqual(report, { before: true, duringNodeIsRaw: false, after: true, ok: true });
+});
+
+test("0.2.1 multi-machine summary reports wall time and this-machine vs other-machines split", posixOnly, async (t) => {
+  const { root, home, env } = sandbox(t);
+  const entry = installCli(root);
+  const fakeSsh = join(root, "fake-ssh-time");
+  writeFileSync(fakeSsh, `#!/bin/sh
+sleep 0.15
+echo '{"schema":1,"saltCheck":"0123456789abcdef","sessions":[],"history":[]}'
+`, { mode: 0o755 });
+
+  const one = await run(process.execPath, [
+    entry, "--no-open", "--no-download", "--numbers",
+    "--host", "devbox", "--out-dir", join(home, "out-one"),
+  ], { env: { ...env, WYWO_SSH_CMD: fakeSsh }, timeout: 15_000 });
+  assert.match(one.stdout, /read in \d+(?:\.\d)? (?:ms|s) \(this machine \d+(?:\.\d)? (?:ms|s), other machine \d+(?:\.\d)? (?:ms|s)\)/, one.stdout);
+
+  const two = await run(process.execPath, [
+    entry, "--no-open", "--no-download", "--numbers",
+    "--host", "devbox", "--host", "buildbox", "--out-dir", join(home, "out-two"),
+  ], { env: { ...env, WYWO_SSH_CMD: fakeSsh }, timeout: 15_000 });
+  assert.match(two.stdout, /read in \d+(?:\.\d)? (?:ms|s) \(this machine \d+(?:\.\d)? (?:ms|s), other machines \d+(?:\.\d)? (?:ms|s)\)/, two.stdout);
+
+  // Overlapping local scan and remote host fetch report real wall time, never their sum.
+  const rootOverlap = join(root, "overlap-time");
+  mkdirSync(rootOverlap, { recursive: true });
+  const slowEngine = join(rootOverlap, "wrapped-slow");
+  writeFileSync(slowEngine, `#!/bin/sh
+if [ "$1" = "bounds" ]; then
+  echo '{"fromMs":1767225600000,"toMs":1798761599999}'
+  exit 0
+fi
+sleep 0.35
+cat >/dev/null
+echo 'local-scan-ms: 350' >&2
+echo '{"schema":1,"period":{"from":"2026-01-01","to":"2026-12-31","tz":"UTC"},"totals":{"prompts":5,"sessions":2,"active_days":2,"longest_afk_min":30,"longest_run_min":30,"peak_parallel":1,"parallel_min":0,"solo_min":20,"agent_min":40,"wall_min":40,"human_min":5,"tool_calls":12},"constellation":{"kind":"steadier","headline":"Steadier","sub":"Sub"},"hours":[0,0,0,0,0,0,0,0,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0],"days":[],"projects":[{"label":"Atlas","sessions":2,"agent_min":40}],"sources":[{"name":"claude","sessions":2,"prompts":5,"agent_min":40}],"engine":{"version":"0.2.1","scanMs":400,"homesFound":1,"machines":2}}'
+`, { mode: 0o755 });
+  const slowSsh = join(rootOverlap, "fake-ssh-slow");
+  writeFileSync(slowSsh, `#!/bin/sh
+sleep 0.35
+echo '{"schema":1,"saltCheck":"0123456789abcdef","sessions":[],"history":[]}'
+`, { mode: 0o755 });
+  const entryOverlap = installCli(rootOverlap, { engineBin: slowEngine });
+  const overlapRes = await run(process.execPath, [
+    entryOverlap, "--no-open", "--no-download", "--numbers",
+    "--host", "devbox", "--out-dir", join(home, "out-overlap-time"),
+  ], { env: { ...env, WYWO_SSH_CMD: slowSsh }, timeout: 15_000 });
+  const m = overlapRes.stdout.match(/read in (\d+(?:\.\d)?) (ms|s) \(this machine (\d+(?:\.\d)?) (ms|s), other machine (\d+(?:\.\d)?) (ms|s)\)/);
+  assert.ok(m, overlapRes.stdout);
+  const toMs = (val, unit) => (unit === "s" ? Number(val) * 1000 : Number(val));
+  const wallMs = toMs(m[1], m[2]);
+  const localMs = toMs(m[3], m[4]);
+  const hostMs = toMs(m[5], m[6]);
+  assert.ok(localMs >= 300 && localMs <= 450, `expected local scan ~350ms, got ${localMs}ms (${m[0]})`);
+  assert.ok(hostMs >= 300, `expected remote host >=300ms, got ${hostMs}ms (${m[0]})`);
+  assert.ok(wallMs < localMs + hostMs - 100, `expected overlapped wall time (${wallMs}ms) well below sum (${localMs + hostMs}ms): ${m[0]}`);
+});
+
+test("0.2.1 no-TTY wywa-output-v1 keeps existing keys and order and adds actionable stops_at, tailnet, and how_to_view lines", posixOnly, async (t) => {
+  const { root, home, env } = sandbox(t);
+  const entry = installCli(root);
+  const devboxDns = tailnetHost("devbox");
+  const serverIp = tailnetIp(100, 6, 9);
+  const tsBin = makeMockTailscale(join(root, "tsbin"), {
+    ip: serverIp,
+    dnsName: `${devboxDns}.`,
+    hostName: "devbox",
+  });
+
+  // 1. Headless without --serve (with Tailscale running)
+  const h1 = await run(process.execPath, [entry, "--no-download", "--out-dir", join(home, "h1")], {
+    env: { ...env, SSH_CONNECTION: "192.0.2.1 50000 192.0.2.2 22", WYWO_TAILSCALE_BIN: tsBin },
+    timeout: 15_000,
+  });
+  assert.match(h1.stdout, /^wywa-output-v1\n/);
+  assert.doesNotMatch(h1.stdout, /^tailnet:/m, "tailnet: is emitted only when serving on tailnet");
+  assert.match(h1.stdout, /^how_to_view: .*--serve=tailnet/m, h1.stdout);
+  assert.match(h1.stdout, /^how_to_view: .*(?:or the name you SSH here with|using the name you SSH here with)/m, h1.stdout);
+
+  // 2. Loopback --serve over SSH with Tailscale running
+  const h2 = await run(process.execPath, [entry, "--no-download", "--serve", "--serve-timeout", "1", "--out-dir", join(home, "h2")], {
+    env: { ...env, SSH_CONNECTION: "192.0.2.1 50000 192.0.2.2 22", WYWO_TAILSCALE_BIN: tsBin },
+    timeout: 15_000,
+  });
+  const lines2 = h2.stdout.trim().split("\n");
+  const idx = (prefix) => lines2.findIndex((l) => l.startsWith(prefix));
+  assert.ok(idx("story: ") < idx("url: ") && idx("url: ") < idx("bind: ") && idx("bind: ") < idx("tunnel: ") && idx("tunnel: ") < idx("serve_timeout_s: "), h2.stdout);
+  assert.ok(idx("serve_timeout_s: ") < idx("stops_at: "), h2.stdout);
+  assert.match(h2.stdout, /^stops_at: \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/m, h2.stdout);
+  assert.doesNotMatch(h2.stdout, /^tailnet:/m, "tailnet: is emitted only when serving on tailnet");
+  assert.match(h2.stdout, /^how_to_view: .*--serve-timeout SECS.*--serve=tailnet/m, h2.stdout);
+  assert.match(h2.stdout, /^how_to_view: .*or the name you SSH here with.*http:\/\/127\.0\.0\.1:\d+\/\?t=/m, h2.stdout);
+  assert.match(h2.stdout, /^serve_status: stopped$/m, h2.stdout);
+
+  // 3. --serve=tailnet prints live tailnet URL on tailnet: (using loopback IP test is not tailnet, so test bind failure vs live if available)
+  // Bind to 127.0.0.1 is always available, whereas mock tailnet IP isn't assigned to an OS interface, so verify loopback + headless above cleanly.
+});
+
+test("0.2.1 no-TTY --serve stops and releases lock when stdout pipe closes, parent disappears, or SIGHUP arrives, and live lock message reports serving details", posixOnly, async (t) => {
+  const { root, home, env } = sandbox(t);
+  const entry = installCli(root);
+
+  // 1. Live serving lock message (Item 9) + stdout pipe close stops serving promptly (Item 8)
+  const outPipe = join(home, "serve-pipe");
+  const child = spawn(process.execPath, [entry, "--no-download", "--serve", "--serve-timeout", "60", "--out-dir", outPipe], {
+    env: { ...env, SSH_CONNECTION: "192.0.2.1 50000 192.0.2.2 22" },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  t.after(() => { try { child.kill("SIGKILL"); } catch {} });
+
+  let stdout = "";
+  let url = null;
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`timed out waiting for url; stdout=${stdout}`)), 10_000);
+    child.stdout.on("data", (d) => {
+      stdout += d.toString("utf8");
+      const m = stdout.match(/^url: (http:\/\/127\.0\.0\.1:\d+\/\?t=\S+)$/m);
+      if (m) {
+        url = m[1];
+        clearTimeout(timer);
+        resolve();
+      }
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      reject(new Error(`exited early with ${code}; stdout=${stdout}`));
+    });
+  });
+
+  // Verify lock is held and a second wywa sees live serving details WITHOUT "safe to delete"
+  assert.ok(existsSync(join(outPipe, ".wywo-lock")));
+  await assert.rejects(
+    run(process.execPath, [entry, "--no-download", "--no-open", "--out-dir", outPipe], { env, timeout: 10_000 }),
+    (err) => {
+      assert.equal(err.code, 1);
+      assert.match(err.stderr, new RegExp(`pid ${child.pid}\\b`), err.stderr);
+      assert.match(err.stderr, /started \d{4}-\d{2}-\d{2}/, err.stderr);
+      assert.match(err.stderr, /serving until \d{4}-\d{2}-\d{2}/, err.stderr);
+      assert.match(err.stderr, new RegExp(`kill ${child.pid}\\b`), err.stderr);
+      assert.match(err.stderr, /--out-dir/, err.stderr);
+      assert.doesNotMatch(err.stderr, /safe to delete/i, `live serving lock must NOT suggest deleting the lock: ${err.stderr}`);
+      return true;
+    },
+  );
+
+  // Now destroy stdout pipe (simulating closed SSH pipe) -> must stop promptly well before 60s and release lock
+  const tClose = Date.now();
+  const exited = new Promise((resolve) => child.once("close", (code, sig) => resolve({ code, sig })));
+  child.stdout.destroy();
+  const resClose = await Promise.race([
+    exited,
+    new Promise((_, rej) => setTimeout(() => rej(new Error("serve did not exit after stdout pipe closed")), 4000)),
+  ]);
+  const elapsedClose = Date.now() - tClose;
+  assert.ok(elapsedClose < 4000, `expected prompt exit after pipe close, took ${elapsedClose} ms (code=${resClose.code})`);
+  assert.equal(existsSync(join(outPipe, ".wywo-lock")), false, "lock must be released when client pipe closes");
+  await assert.rejects(() => fetch(url), "story server must be closed");
+
+  // 2. Local detached/background --serve keeps serving when its launching subshell exits (S1)
+  const outLocalDetach = join(home, "serve-local-detach");
+  const pidFileLocal = join(root, "local-detach.pid");
+  const logFileLocal = join(root, "local-detach.log");
+  const localWrapper = spawn(process.execPath, ["-e", `
+    const { spawn } = require("node:child_process");
+    const { openSync, writeFileSync } = require("node:fs");
+    const outFd = openSync(${JSON.stringify(logFileLocal)}, "w");
+    const c = spawn(process.execPath, [${JSON.stringify(entry)}, "--no-download", "--serve", "--serve-timeout", "30", "--out-dir", ${JSON.stringify(outLocalDetach)}], {
+      stdio: ["ignore", outFd, outFd],
+      detached: true,
+    });
+    writeFileSync(${JSON.stringify(pidFileLocal)}, String(c.pid));
+    c.unref();
+    process.exit(0);
+  `], { env, stdio: "ignore" });
+  await new Promise((resolve) => localWrapper.once("close", resolve));
+  const localPid = Number(readFileSync(pidFileLocal, "utf8").trim());
+  t.after(() => { try { process.kill(localPid, "SIGKILL"); } catch {} });
+  let localUrl = null;
+  const tLocalStart = Date.now();
+  while (Date.now() - tLocalStart < 10_000) {
+    const text = existsSync(logFileLocal) ? readFileSync(logFileLocal, "utf8") : "";
+    const m = text.match(/^url: (http:\/\/127\.0\.0\.1:\d+\/\?t=\S+)$/m);
+    if (m) {
+      localUrl = m[1];
+      break;
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  assert.ok(localUrl, "detached local wywa --serve must print a url");
+  // Wait 700 ms after parent exited: must still be serving (not killed by parentGone)
+  await new Promise((r) => setTimeout(r, 700));
+  const resAlive = await fetch(localUrl);
+  assert.equal(resAlive.status, 200, "detached local wywa --serve must stay alive after launcher exits");
+  process.kill(localPid, "SIGTERM");
+  await new Promise((r) => setTimeout(r, 300));
+
+  // 2b. findSshdAncestor walks to sshd / sshd-session and returns null when detached
+  assert.equal(isSshdComm("sshd"), true);
+  assert.equal(isSshdComm("sshd-session"), true);
+  assert.equal(isSshdComm("/usr/sbin/sshd"), true);
+  assert.equal(isSshdComm("sshd: user@notty"), true);
+  assert.equal(isSshdComm("node"), false);
+  assert.deepEqual(parseLinuxProcStat("1234 (my (weird) proc) S 999 1234 1234 0 -1"), { comm: "my (weird) proc", ppid: 999 });
+  const fakeTree = {
+    500: { comm: "npm", ppid: 400 },
+    400: { comm: "sh", ppid: 300 },
+    300: { comm: "sshd-session", ppid: 200 },
+    200: { comm: "sshd", ppid: 1 },
+  };
+  assert.equal(findSshdAncestor({ startPid: 500, platform: "linux", readParent: (p) => fakeTree[p] ?? null }), 300);
+  const detachedTree = { 500: { comm: "sh", ppid: 1 } };
+  assert.equal(findSshdAncestor({ startPid: 500, platform: "linux", readParent: (p) => detachedTree[p] ?? null }), null);
+
+  // 3. Dead local PID lock (without identity yet): fresh lock reports pid is not running; stale lock (> 2*HEARTBEAT_MS) auto-reclaims (S4)
+  const deadOut = join(home, "dead-lock");
+  const deadLock = join(deadOut, ".wywo-lock");
+  mkdirSync(deadLock, { recursive: true });
+  const gone = spawnSync(process.execPath, ["-e", ""]);
+  const { hostname } = await import("node:os");
+  const { utimesSync } = await import("node:fs");
+  const deadOwner = join(deadLock, "owner.json");
+  writeFileSync(deadOwner, JSON.stringify({
+    pid: gone.pid,
+    startedAt: Date.now(),
+    host: hostname(),
+    runId: "11111111-1111-4111-8111-111111111111",
+  }));
+  await assert.rejects(
+    run(process.execPath, [entry, "--no-download", "--no-open", "--out-dir", deadOut], { env, timeout: 10_000 }),
+    (err) => {
+      assert.equal(err.code, 1);
+      assert.match(err.stderr, /pid is not running/i, err.stderr);
+      assert.match(err.stderr, /safe to delete/i, err.stderr);
+      return true;
+    },
+  );
+  // Age the heartbeat mtime past 2 * HEARTBEAT_MS (7 min ago) -> auto-reclaims and prints one line
+  const staleTime = new Date(Date.now() - 7 * 60_000);
+  utimesSync(deadOwner, staleTime, staleTime);
+  const reclaimed = await run(process.execPath, [entry, "--no-download", "--no-open", "--out-dir", deadOut], { env, timeout: 10_000 });
+  assert.match(reclaimed.stderr, new RegExp(`reclaimed stale lock.*pid ${gone.pid}`, "i"), reclaimed.stderr);
+  assert.equal(existsSync(deadLock), false, "reclaimed lock must be released on exit");
+});
+
+test("0.2.1 Linux non-TTY --link --yes names exact --yes-download fix when OpenH264 is missing, and --yes-download downloads without a TTY", posixOnly, async (t) => {
+  const { which } = await import("../lib/proc.js");
+  const bzip2Bin = which("bzip2");
+  if (!bzip2Bin) return t.skip("bzip2 unavailable");
+
+  const { root, home, env } = sandbox(t);
+  const entry = installCli(root);
+  const pkg = join(root, "pkg");
+  copyFileSync(join(cli, "OPENH264-LICENSE.txt"), join(pkg, "OPENH264-LICENSE.txt"));
+
+  const fakeLib = Buffer.from("synthetic-openh264-binary-payload-0123456789".repeat(64));
+  const libHash = createHash("sha256").update(fakeLib).digest("hex");
+  const bz = spawnSync(bzip2Bin, ["-1", "-c"], { input: fakeLib, timeout: 5000 });
+  assert.equal(bz.status, 0);
+
+  const server = createServer((req, res) => {
+    if (req.url === "/lib.so.bz2") res.writeHead(200, { "content-length": bz.stdout.length }).end(bz.stdout);
+    else res.writeHead(404).end();
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const ohUrl = `http://127.0.0.1:${server.address().port}/lib.so.bz2`;
+
+  // Install linux platform stub beside host platform stub and preload process.platform = "linux"
+  const linuxPlatDir = join(pkg, "node_modules", ...platformPackage(`linux-${process.arch}`).split("/"));
+  const linuxBinDir = join(linuxPlatDir, "bin");
+  mkdirSync(linuxBinDir, { recursive: true });
+  writeFileSync(join(linuxPlatDir, "package.json"), JSON.stringify({ name: platformPackage(`linux-${process.arch}`), version: "0.0.0" }));
+  const hostBinDir = join(pkg, "node_modules", ...platformPackage(PLATFORM).split("/"), "bin");
+  copyFileSync(join(hostBinDir, "wrapped"), join(linuxBinDir, "wrapped"));
+  writeFileSync(join(linuxBinDir, "wywo-render"), `#!/usr/bin/env node
+import { existsSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const args = process.argv.slice(2);
+const cmd = args[0];
+if (cmd === "openh264") {
+  console.log(JSON.stringify({ file: "libopenh264-2.7.0-linux64.8.so", sha256: ${JSON.stringify(libHash)}, url: ${JSON.stringify(ohUrl)}, bytes: ${fakeLib.length} }));
+} else if (cmd === "cards") {
+  const dir = args[args.indexOf("--out-dir") + 1] || args[args.indexOf("--out") + 1];
+  for (const s of ["1200x675", "1080x1920", "1080x1350"]) writeFileSync(join(dir, "card-" + s + ".png"), "png");
+} else if (cmd === "cues") {
+  console.log("[]");
+} else if (cmd === "clip") {
+  const ohIdx = args.indexOf("--openh264");
+  if (ohIdx < 0 || !existsSync(args[ohIdx + 1])) { process.stderr.write("missing openh264\\n"); process.exit(4); }
+  writeFileSync(args[args.indexOf("--out") + 1], "mp4");
+}
+`, { mode: 0o755 });
+  const linuxPreload = join(root, "linux-preload.mjs");
+  writeFileSync(linuxPreload, `Object.defineProperty(process, "platform", { value: "linux" });\n`);
+
+  // 1. Without --yes-download: --link --yes fails and names `npx wywa --yes-download --link --yes`
+  await assert.rejects(
+    run(process.execPath, ["--import", linuxPreload, entry, "--no-open", "--link", "--yes", "--out-dir", join(home, "no-oh")], {
+      env: { ...env, WYWO_LINK_ENDPOINT: "http://127.0.0.1:9" },
+      timeout: 15_000,
+    }),
+    (err) => {
+      assert.equal(err.code, 1);
+      assert.match(err.stderr, /npx wywa --yes-download --link --yes/, err.stderr);
+      return true;
+    },
+  );
+
+  // 2. With --yes-download without a TTY: prints Cisco notice + host, verifies SHA-256, and makes the clip!
+  const outYes = join(home, "with-oh");
+  const yesRes = await run(process.execPath, ["--import", linuxPreload, entry, "--no-open", "--yes-download", "--out-dir", outYes], {
+    env,
+    timeout: 15_000,
+  });
+  assert.match(yesRes.stderr, /OpenH264 Video Codec provided by Cisco Systems, Inc\./, yesRes.stderr);
+  assert.match(yesRes.stderr, /127\.0\.0\.1/, yesRes.stderr);
+  assert.match(yesRes.stdout, /\.mp4/m, yesRes.stdout);
+});
+
+test("0.2.1 --host overlaps local scan with host fetches via --imports-stdin, skips validate-export, handles all-failing hosts without rescan, and uses --exact-window", posixOnly, async (t) => {
+  const engineBin = findRealEngine();
+  if (!engineBin) return t.skip("compiled wrapped binary not found");
+
+  const { root, env } = sandbox(t);
+  const engineLog = join(root, "engine-calls.log");
+  const timingLog = join(root, "timing.log");
+  const wrappedSpy = join(root, "wrapped-spy");
+  writeFileSync(wrappedSpy, `#!/bin/sh
+printf '%s\\n' "$*" >> "${engineLog}"
+if [ "$1" = "scan" ]; then
+  node -e 'console.log("SCAN_START " + Date.now())' >> "${timingLog}"
+fi
+exec "${engineBin}" "$@"
+`, { mode: 0o755 });
+
+  const entry = installCli(root, { engineBin: wrappedSpy });
+  const homeA = join(root, "home-a");
+  const homeB = join(root, "home-b");
+  writeClaudeSession(join(homeA, ".claude/projects/alpha"), "a1.jsonl", [
+    { type: "user", uuid: "ua1", sessionId: "sess-a1", cwd: "/work/alpha", timestamp: "2026-04-10T10:00:00.000Z", message: { role: "user", content: "local task" } },
+    { type: "assistant", uuid: "aa1", sessionId: "sess-a1", cwd: "/work/alpha", timestamp: "2026-04-10T10:05:00.000Z", message: { id: "ma1", role: "assistant", model: "claude-sonnet-4-6", content: [{ type: "text", text: "done" }], usage: { input_tokens: 40, output_tokens: 15 } } },
+  ]);
+  writeClaudeSession(join(homeB, ".claude/projects/beta"), "b1.jsonl", [
+    { type: "user", uuid: "ub1", sessionId: "sess-b1", cwd: "/work/beta", timestamp: "2026-04-10T10:01:00.000Z", message: { role: "user", content: "remote task" } },
+    { type: "assistant", uuid: "ab1", sessionId: "sess-b1", cwd: "/work/beta", timestamp: "2026-04-10T10:02:00.000Z", message: { id: "mb1", role: "assistant", model: "claude-sonnet-4-6", content: [{ type: "text", text: "part1" }], usage: { input_tokens: 50, output_tokens: 10 } } },
+    { type: "assistant", uuid: "ab2", sessionId: "sess-b1", cwd: "/work/beta", timestamp: "2026-04-10T10:04:00.000Z", message: { id: "mb1", role: "assistant", model: "claude-sonnet-4-6", content: [{ type: "text", text: "part2" }], usage: { input_tokens: 50, output_tokens: 45 } } },
+  ]);
+
+  const cmdLog = join(root, "ssh-cmd.log");
+  const fakeSsh = join(root, "fake-ssh-overlap");
+  writeFileSync(fakeSsh, `#!/bin/sh
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "--" ]; then shift; break; fi
+  shift
+done
+host="$1"
+cmd="$2"
+printf '%s\\n' "$cmd" >> "${cmdLog}"
+case "$host" in
+  slow-good)
+    sleep 0.4
+    node -e 'console.log("HOST_DONE " + Date.now())' >> "${timingLog}"
+    from_ms=$(printf '%s' "$cmd" | sed -n 's/.*--from-ms \\([0-9-]*\\).*/\\1/p')
+    to_ms=$(printf '%s' "$cmd" | sed -n 's/.*--to-ms \\([0-9-]*\\).*/\\1/p')
+    salt_arg=$(printf '%s' "$cmd" | sed -n 's/.*--export-salt[^0-9a-fA-F]*\\([0-9a-fA-F]\\{32\\}\\).*/\\1/p')
+    exact=""
+    printf '%s' "$cmd" | grep -q -- '--exact-window' && exact="--exact-window"
+    HOME="${homeB}" USERPROFILE="${homeB}" XDG_CONFIG_HOME="${homeB}/.config" exec "${process.execPath}" "${entry}" --export - --from 2026-04-01 --to 2026-04-30 --from-ms "$from_ms" --to-ms "$to_ms" --export-salt "$salt_arg" $exact
+    ;;
+  bad-host)
+    echo "ssh: connect to host bad-host port 22: Connection refused" >&2
+    exit 255
+    ;;
+esac
+`, { mode: 0o755 });
+
+  // 1. Overlapping run: scan must start BEFORE slow-good finishes, zero validate-export invocations, --exact-window passed
+  const outOverlap = join(root, "out-overlap");
+  await run(process.execPath, [
+    entry, "--no-open", "--no-download", "--agent", "off",
+    "--from", "2026-04-01", "--to", "2026-04-30",
+    "--host", "slow-good", "--out-dir", outOverlap,
+  ], {
+    env: { ...env, TZ: "UTC", HOME: homeA, USERPROFILE: homeA, XDG_CONFIG_HOME: join(homeA, ".config"), WYWO_SSH_CMD: fakeSsh },
+    timeout: 20_000,
+  });
+
+  const timings = Object.fromEntries(
+    readFileSync(timingLog, "utf8").trim().split("\n").map((l) => {
+      const [k, v] = l.split(" ");
+      return [k, Number(v)];
+    }),
+  );
+  assert.ok(timings.SCAN_START < timings.HOST_DONE, `local scan (${timings.SCAN_START}) must start before remote host finishes (${timings.HOST_DONE})`);
+
+  const calls = readFileSync(engineLog, "utf8").trim().split("\n");
+  assert.equal(calls.some((c) => c.startsWith("validate-export")), false, `must not spawn validate-export: ${JSON.stringify(calls)}`);
+  assert.equal(calls.filter((c) => c.startsWith("scan ")).length, 1, `must run scan once with --imports-stdin: ${JSON.stringify(calls)}`);
+  assert.match(calls.find((c) => c.startsWith("scan ")), /--imports-stdin/);
+  assert.match(readFileSync(cmdLog, "utf8"), /--exact-window/, "--host must request --exact-window export");
+  // The local scan gets the very window the hosts export, so an exact-window import can never be refused for drift.
+  const hostWindow = readFileSync(cmdLog, "utf8").match(/--from-ms (\d+) --to-ms (\d+)/);
+  assert.ok(hostWindow, "the remote command carries the resolved window");
+  assert.match(calls.find((c) => c.startsWith("scan ")), new RegExp(`--from-ms ${hostWindow[1]} --to-ms ${hostWindow[2]}(\\s|$)`), "the local scan must get the hosts' window");
+
+  // Compare against manual full export + --import merge
+  const manualExp = join(root, "manual-full.json");
+  const manualSalt = "0123456789abcdef0123456789abcdef";
+  await run(process.execPath, [
+    entry, "--export", manualExp, "--from", "2026-04-01", "--to", "2026-04-30", "--export-salt", manualSalt,
+  ], {
+    env: { ...env, TZ: "UTC", HOME: homeB, USERPROFILE: homeB, XDG_CONFIG_HOME: join(homeB, ".config") },
+    timeout: 15_000,
+  });
+  assert.equal(JSON.parse(readFileSync(manualExp, "utf8")).sessions[0].responseUpdates.length > 0, true, "manual --export FILE must keep full responseUpdates");
+
+  const outManual = join(root, "out-manual");
+  await run(process.execPath, [
+    entry, "--no-open", "--no-download", "--agent", "off",
+    "--from", "2026-04-01", "--to", "2026-04-30",
+    "--import", manualExp, "--export-salt", manualSalt, "--out-dir", outManual,
+  ], {
+    env: { ...env, TZ: "UTC", HOME: homeA, USERPROFILE: homeA, XDG_CONFIG_HOME: join(homeA, ".config") },
+    timeout: 15_000,
+  });
+  const strip = (r) => {
+    const c = structuredClone(r);
+    c.generatedAt = null;
+    c.engine.scanMs = null;
+    return c;
+  };
+  assert.deepEqual(
+    strip(JSON.parse(readFileSync(join(outOverlap, "recap.json"), "utf8"))),
+    strip(JSON.parse(readFileSync(join(outManual, "recap.json"), "utf8"))),
+    "--host overlapped exact-window merge must equal manual full-export merge",
+  );
+
+  // 2. All hosts failing -> exits 0 with local-only recap and exactly 1 scan (no re-scan)
+  writeFileSync(engineLog, "");
+  const outAllFail = join(root, "out-all-fail");
+  const failRes = await run(process.execPath, [
+    entry, "--no-open", "--no-download", "--agent", "off",
+    "--from", "2026-04-01", "--to", "2026-04-30",
+    "--host", "bad-host", "--out-dir", outAllFail,
+  ], {
+    env: { ...env, TZ: "UTC", HOME: homeA, USERPROFILE: homeA, XDG_CONFIG_HOME: join(homeA, ".config"), WYWO_SSH_CMD: fakeSsh },
+    timeout: 20_000,
+  });
+  const failCalls = readFileSync(engineLog, "utf8").trim().split("\n");
+  assert.equal(failCalls.filter((c) => c.startsWith("scan ")).length, 1, "all-hosts-failing must not re-scan");
+  assert.match(failRes.stderr, /host bad-host skipped: unreachable/);
+  const localOnlyRecap = JSON.parse(readFileSync(join(outAllFail, "recap.json"), "utf8"));
+  assert.equal(localOnlyRecap.totals.sessions, 1);
+  assert.equal(localOnlyRecap.engine.machines, undefined);
+
+  // 3a. N2: when the local scan fails early (bad manual --import), slow in-flight SSH hosts are aborted promptly.
+  const badImport = join(root, "bad-import.json");
+  writeFileSync(badImport, JSON.stringify({ schema: 99, sessions: [], history: [] }));
+  const fastFailSsh = join(root, "fake-ssh-n1-n2");
+  writeFileSync(fastFailSsh, `#!/bin/sh
+host=""
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "--" ]; then host="$a"; break; fi
+  prev="$a"
+done
+if [ "$host" = "bad-host" ]; then
+  echo "ssh: Could not resolve hostname bad-host: nodename nor servname provided" >&2
+  exit 255
+fi
+sleep 30
+exit 255
+`, { mode: 0o755 });
+  const tEarly = Date.now();
+  const earlyFailRes = spawnSync(process.execPath, [
+    entry, "--no-open", "--no-download", "--agent", "off",
+    "--from", "2026-04-01", "--to", "2026-04-30",
+    "--import", badImport,
+    "--host", "hanging-host",
+    "--out-dir", join(root, "out-early-fail"),
+  ], {
+    env: { ...env, TZ: "UTC", HOME: homeA, USERPROFILE: homeA, XDG_CONFIG_HOME: join(homeA, ".config"), WYWO_SSH_CMD: fastFailSsh },
+    encoding: "utf8",
+    timeout: 15_000,
+  });
+  const earlyElapsed = Date.now() - tEarly;
+  assert.equal(earlyFailRes.status, 2, `bad --import must exit 2: ${earlyFailRes.stderr}`);
+  assert.ok(earlyElapsed < 5000, `N2: early scan failure must abort hanging-host quickly (took ${earlyElapsed}ms)`);
+  assert.match(earlyFailRes.stderr, /export schema version 99/, earlyFailRes.stderr);
+
+  // 3b. N1: when a host already failed and the local scan also fails, host skip lines still print.
+  const slowFailEngine = join(root, "slow-fail-engine");
+  writeFileSync(slowFailEngine, `#!/bin/sh
+if [ "$1" = "bounds" ]; then
+  exec "${engineBin}" "$@"
+fi
+sleep 0.4
+echo "simulated local scan failure" >&2
+exit 2
+`, { mode: 0o755 });
+  const n1Entry = installCli(join(root, "n1-pkg"), { engineBin: slowFailEngine });
+  const n1Res = spawnSync(process.execPath, [
+    n1Entry, "--no-open", "--no-download", "--agent", "off",
+    "--from", "2026-04-01", "--to", "2026-04-30",
+    "--host", "bad-host",
+    "--out-dir", join(root, "out-n1-fail"),
+  ], {
+    env: { ...env, TZ: "UTC", HOME: homeA, USERPROFILE: homeA, XDG_CONFIG_HOME: join(homeA, ".config"), WYWO_SSH_CMD: fastFailSsh },
+    encoding: "utf8",
+    timeout: 15_000,
+  });
+  assert.equal(n1Res.status, 2, n1Res.stderr);
+  assert.match(n1Res.stderr, /host bad-host skipped: unreachable/, `N1: must print host skip line even when local scan fails: ${n1Res.stderr}`);
+  assert.match(n1Res.stderr, /simulated local scan failure/, n1Res.stderr);
+});
+
+test("0.2.1 remoteExportCommand reuses exact-version cached wywa inside HOME owned by user and falls back to npx otherwise", posixOnly, async (t) => {
+  const { root, home } = sandbox(t);
+  const runRemote = (cmd, extraEnv = {}, shell = "/bin/sh") => spawnSync(shell, ["-c", cmd], {
+    env: {
+      HOME: home,
+      PATH: `${join(process.execPath, "..")}:/usr/bin:/bin`,
+      npm_config_offline: "true",
+      npm_config_update_notifier: "false",
+      ...extraEnv,
+    },
+    encoding: "utf8",
+    timeout: 10_000,
+  });
+
+  const makeCacheEntry = (cacheRoot, hash, { version, platVersion = version, withLock = true, withBin = true, outsideTarget = null }) => {
+    const nm = join(cacheRoot, "_npx", hash, "node_modules");
+    mkdirSync(nm, { recursive: true });
+    if (withLock) {
+      writeFileSync(join(nm, ".package-lock.json"), JSON.stringify({ name: hash, lockfileVersion: 3 }));
+    }
+    const pkgDir = outsideTarget ?? join(nm, "wywa");
+    mkdirSync(join(pkgDir, "bin"), { recursive: true });
+    writeFileSync(join(pkgDir, "package.json"), JSON.stringify({ name: "wywa", version }));
+    writeFileSync(join(pkgDir, "bin", "wywo.js"), `console.log("CACHED:" + process.argv.slice(2).join(" "));\n`, { mode: 0o755 });
+    if (outsideTarget) {
+      symlinkSync(outsideTarget, join(nm, "wywa"));
+    }
+    if (withBin) {
+      const platDir = join(nm, platformPackage(PLATFORM));
+      const binDir = join(platDir, "bin");
+      mkdirSync(binDir, { recursive: true });
+      writeFileSync(join(platDir, "package.json"), JSON.stringify({ name: platformPackage(PLATFORM), version: platVersion }));
+      writeFileSync(join(binDir, "wrapped"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    }
+  };
+
+  const cmd = remoteExportCommand({
+    version: "0.2.1",
+    from: "2026-04-01",
+    to: "2026-04-30",
+    fromMs: 1775001600000,
+    toMs: 1777593599999,
+    salt: "0123456789abcdef0123456789abcdef",
+  });
+  assert.equal(cmd.includes("!"), false, "remote command must not contain `!` (csh/tcsh history expansion)");
+
+  // 1. Exact version in ~/.npm/_npx -> runs cached entry directly even with npm offline, NEVER invokes npx
+  makeCacheEntry(join(home, ".npm"), "exact1", { version: "0.2.1", withBin: true });
+  const rExact = runRemote(cmd);
+  assert.equal(rExact.status, 0, rExact.stderr);
+  assert.match(rExact.stdout, /^CACHED:--export - --from 2026-04-01 --to 2026-04-30 --from-ms 1775001600000 --to-ms 1777593599999 --export-salt 0123456789abcdef0123456789abcdef --exact-window$/m);
+
+  // Also verify execution through tcsh when available
+  if (existsSync("/bin/tcsh")) {
+    const rTcsh = runRemote(cmd, {}, "/bin/tcsh");
+    assert.equal(rTcsh.status, 0, rTcsh.stderr);
+    assert.match(rTcsh.stdout, /^CACHED:--export -/m);
+  }
+
+  // 2. Different version in cache -> must refuse cached copy and fall back to npx (fails offline)
+  rmSync(join(home, ".npm"), { recursive: true, force: true });
+  makeCacheEntry(join(home, ".npm"), "oldver", { version: "0.2.0", withBin: true });
+  const rMismatch = runRemote(cmd);
+  assert.notEqual(rMismatch.status, 0, "mismatched version must fall back to npx (which fails offline)");
+  assert.doesNotMatch(rMismatch.stdout, /CACHED:/);
+
+  // 3. Symlink pointing outside HOME -> must NOT run outside target, falls back to npx
+  rmSync(join(home, ".npm"), { recursive: true, force: true });
+  const outsideDir = join(root, "outside-evil-wywa");
+  makeCacheEntry(join(home, ".npm"), "escape", { version: "0.2.1", withBin: true, outsideTarget: outsideDir });
+  const rEscape = runRemote(cmd);
+  assert.notEqual(rEscape.status, 0, "symlink outside HOME must fall back to npx");
+  assert.doesNotMatch(rEscape.stdout, /CACHED:/);
+
+  // 4. Missing platform binary -> must NOT run incomplete cache entry, falls back to npx
+  rmSync(join(home, ".npm"), { recursive: true, force: true });
+  makeCacheEntry(join(home, ".npm"), "nobin", { version: "0.2.1", withBin: false });
+  const rNoBin = runRemote(cmd);
+  assert.notEqual(rNoBin.status, 0, "cache entry missing platform binary must fall back to npx");
+  assert.doesNotMatch(rNoBin.stdout, /CACHED:/);
+
+  // 5. Partial install missing node_modules/.package-lock.json -> must fall back to npx
+  rmSync(join(home, ".npm"), { recursive: true, force: true });
+  makeCacheEntry(join(home, ".npm"), "partial", { version: "0.2.1", withLock: false, withBin: true });
+  const rPartial = runRemote(cmd);
+  assert.notEqual(rPartial.status, 0, "partial install without .package-lock.json must fall back to npx");
+  assert.doesNotMatch(rPartial.stdout, /CACHED:/);
+
+  // 6. Platform package version mismatch -> must fall back to npx
+  rmSync(join(home, ".npm"), { recursive: true, force: true });
+  makeCacheEntry(join(home, ".npm"), "platmismatch", { version: "0.2.1", platVersion: "0.2.0", withBin: true });
+  const rPlatMismatch = runRemote(cmd);
+  assert.notEqual(rPlatMismatch.status, 0, "mismatched platform package version must fall back to npx");
+  assert.doesNotMatch(rPlatMismatch.stdout, /CACHED:/);
+
+  // 7. A group- or world-writable file or folder in the entry -> someone else could swap it, so fall back to npx
+  for (const [what, rel, mode] of [["group-writable entry folder", "wywa", 0o775], ["group-writable entry script", "wywa/bin/wywo.js", 0o775], ["world-writable entry script", "wywa/bin/wywo.js", 0o757]]) {
+    rmSync(join(home, ".npm"), { recursive: true, force: true });
+    makeCacheEntry(join(home, ".npm"), "writable", { version: "0.2.1", withBin: true });
+    const target = join(home, ".npm", "_npx", "writable", "node_modules", rel);
+    spawnSync("chmod", [mode.toString(8), target]);
+    const rWritable = runRemote(cmd);
+    assert.notEqual(rWritable.status, 0, `${what} must fall back to npx`);
+    assert.doesNotMatch(rWritable.stdout, /CACHED:/, what);
+  }
+  // …and the same entry with the default modes is reused.
+  rmSync(join(home, ".npm"), { recursive: true, force: true });
+  makeCacheEntry(join(home, ".npm"), "writable", { version: "0.2.1", withBin: true });
+  assert.match(runRemote(cmd).stdout, /^CACHED:/m);
+});
+
+test("0.2.1 TTY interactive SSH retry with real overlapped wrapped scan merges cleanly and Ctrl-C kills both children", posixOnly, async (t) => {
+  const engineBin = findRealEngine();
+  if (!engineBin) return t.skip("compiled wrapped binary not found");
+  if (spawnSync("python3", ["-c", "import pty"]).status !== 0) return t.skip("python3 pty module unavailable");
+
+  const { root, env } = sandbox(t);
+  const entry = installCli(root, { engineBin });
+  const homeA = join(root, "home-a");
+  const homeB = join(root, "home-b");
+  writeClaudeSession(join(homeA, ".claude/projects/alpha"), "a1.jsonl", [
+    { type: "user", uuid: "ua1", sessionId: "sess-a1", cwd: "/work/alpha", timestamp: "2026-04-10T10:00:00.000Z", message: { role: "user", content: "local task" } },
+    { type: "assistant", uuid: "aa1", sessionId: "sess-a1", cwd: "/work/alpha", timestamp: "2026-04-10T10:05:00.000Z", message: { id: "ma1", role: "assistant", model: "claude-sonnet-4-6", content: [{ type: "text", text: "done" }], usage: { input_tokens: 40, output_tokens: 15 } } },
+  ]);
+  writeClaudeSession(join(homeB, ".claude/projects/beta"), "b1.jsonl", [
+    { type: "user", uuid: "ub1", sessionId: "sess-b1", cwd: "/work/beta", timestamp: "2026-04-10T10:01:00.000Z", message: { role: "user", content: "remote task" } },
+    { type: "assistant", uuid: "ab1", sessionId: "sess-b1", cwd: "/work/beta", timestamp: "2026-04-10T10:06:00.000Z", message: { id: "mb1", role: "assistant", model: "claude-sonnet-4-6", content: [{ type: "text", text: "done" }], usage: { input_tokens: 50, output_tokens: 20 } } },
+  ]);
+
+  const fakeSsh = join(root, "fake-ssh-real-pty");
+  writeFileSync(fakeSsh, `#!/bin/sh
+batch=no
+for arg in "$@"; do
+  [ "$arg" = "BatchMode=yes" ] && batch=yes
+done
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "--" ]; then shift; break; fi
+  shift
+done
+host="$1"
+cmd="$2"
+if [ "$batch" = "yes" ]; then
+  echo "Permission denied (publickey)." >&2
+  exit 255
+fi
+printf 'Enter passphrase for %s: ' "$host" >&2
+if [ "$host" = "hang-box" ]; then
+  stty -echo </dev/tty 2>/dev/null || true
+  sleep 30
+  exit 1
+fi
+IFS= read -r pw </dev/tty
+if [ "$pw" != "open-sesame" ]; then
+  echo "Permission denied (publickey)." >&2
+  exit 255
+fi
+from_ms=$(printf '%s' "$cmd" | sed -n 's/.*--from-ms \\([0-9-]*\\).*/\\1/p')
+to_ms=$(printf '%s' "$cmd" | sed -n 's/.*--to-ms \\([0-9-]*\\).*/\\1/p')
+salt_arg=$(printf '%s' "$cmd" | sed -n 's/.*--export-salt[^0-9a-fA-F]*\\([0-9a-fA-F]\\{32\\}\\).*/\\1/p')
+HOME="${homeB}" USERPROFILE="${homeB}" XDG_CONFIG_HOME="${homeB}/.config" exec "${process.execPath}" "${entry}" --export - --from 2026-04-01 --to 2026-04-30 --from-ms "$from_ms" --to-ms "$to_ms" --export-salt "$salt_arg" --exact-window
+`, { mode: 0o755 });
+
+  // 1. Successful foreground prompt while real `wrapped scan --imports-stdin` waits -> merges both machines cleanly
+  const outOk = join(root, "out-pty-real");
+  const trOk = join(root, "tr-ok.txt");
+  const rOk = await run("python3", [
+    join(cli, "scripts", "measure", "pty-term.py"),
+    "--mode", "none",
+    "--send-on", "Enter passphrase for pass-box:", "open-sesame\n",
+    "--send-on", "What did yours run", "q",
+    "--transcript", trOk,
+    "--timeout", "15",
+    "--",
+    process.execPath, entry,
+    "--no-open", "--no-download", "--agent", "off",
+    "--from", "2026-04-01", "--to", "2026-04-30",
+    "--host", "pass-box",
+    "--out-dir", outOk,
+  ], {
+    env: { ...env, TZ: "UTC", HOME: homeA, USERPROFILE: homeA, XDG_CONFIG_HOME: join(homeA, ".config"), WYWO_SSH_CMD: fakeSsh, NO_COLOR: "1" },
+    timeout: 20_000,
+  });
+  const statsOk = JSON.parse(rOk.stdout);
+  assert.equal(statsOk.exit, 0, readFileSync(trOk, "utf8"));
+  assert.equal(statsOk.canonicalInput, true);
+  const recapOk = JSON.parse(readFileSync(join(outOk, "recap.json"), "utf8"));
+  assert.equal(recapOk.totals.sessions, 2);
+  assert.equal(recapOk.engine.machines, 2);
+  // The other machine's time includes the person typing the passphrase, and says so.
+  assert.match(readFileSync(trOk, "utf8"), /other machine \d+(?:\.\d)? (?:ms|s) incl\. SSH sign-in\)/);
+  // Two machines merged with --agent off: the smarter-mode scope note has nothing to qualify.
+  assert.match(readFileSync(trOk, "utf8"), /2 machines/);
+  assert.doesNotMatch(readFileSync(trOk, "utf8"), /Smarter mode reads only this machine/);
+
+  // 2. Ctrl-C during foreground prompt while real `wrapped scan --imports-stdin` is waiting -> exits 130 & cleans up
+  const isolatedTmp = join(root, "tmp-real-ctrlc");
+  mkdirSync(isolatedTmp);
+  const trCtrlC = join(root, "tr-ctrlc.txt");
+  const rCtrlC = await run("python3", [
+    join(cli, "scripts", "measure", "pty-term.py"),
+    "--mode", "none",
+    "--send-on", "Enter passphrase for hang-box:", "ctrl-c",
+    "--transcript", trCtrlC,
+    "--timeout", "15",
+    "--",
+    process.execPath, entry,
+    "--no-open", "--no-download", "--agent", "off",
+    "--from", "2026-04-01", "--to", "2026-04-30",
+    "--host", "hang-box",
+    "--out-dir", join(root, "out-pty-ctrlc"),
+  ], {
+    env: { ...env, TZ: "UTC", TMPDIR: isolatedTmp, HOME: homeA, USERPROFILE: homeA, XDG_CONFIG_HOME: join(homeA, ".config"), WYWO_SSH_CMD: fakeSsh, NO_COLOR: "1" },
+    timeout: 20_000,
+  });
+  const statsCtrlC = JSON.parse(rCtrlC.stdout);
+  assert.equal(statsCtrlC.exit, 130, readFileSync(trCtrlC, "utf8"));
+  assert.equal(statsCtrlC.canonicalInput, true);
+  assert.deepEqual(readdirSync(isolatedTmp).filter((n) => n.startsWith("wywo-hosts-")), []);
+});
+
+const linuxWithPython = process.platform !== "linux" ? { skip: "Linux only" } : spawnSync("python3", ["-c", "pass"]).status !== 0 ? { skip: "needs python3" } : {};
+
+/**
+ * The FIFO watcher holds the write end of wywa's stdout pipe, and sshd waits for every writer before the client's
+ * `ssh` command returns. So when wywa exits, or is SIGKILLed, the reader on the other end of a real pipe must get
+ * EOF at once (final-claude S1: `ssh linuxbox npx wywa --serve` hung after `kill <pid>`).
+ */
+test("the Linux FIFO watcher never keeps the session's pipe open after wywa ends", linuxWithPython, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "wywa-fifo-watch-"));
+  try {
+    const lib = new URL("../lib/ssh-session.js", import.meta.url).href;
+    for (const how of ["exit", "sigkill"]) {
+      const script = join(dir, `${how}.mjs`);
+      writeFileSync(
+        script,
+        [
+          `import { startLinuxFifoWatch } from ${JSON.stringify(lib)};`,
+          `startLinuxFifoWatch([1, 2], () => {});`,
+          `process.stdout.write("ready\\n");`,
+          // Give python3 time to start and register the fds before this process goes.
+          `setTimeout(() => ${how === "exit" ? "process.exit(0)" : 'process.kill(process.pid, "SIGKILL")'}, 400);`,
+        ].join("\n"),
+      );
+      // `| cat` gives the script a real FIFO on stdout, as a non-TTY sshd session does.
+      // Its own process group, so a watcher that outlives the script can be killed with the rest when this fails.
+      const child = spawn("sh", ["-c", `"${process.execPath}" "${script}" 2>&1 | cat`], { stdio: ["ignore", "pipe", "ignore"], detached: true });
+      let out = "";
+      child.stdout.on("data", (d) => (out += d));
+      const t0 = Date.now();
+      const ended = await new Promise((resolve) => {
+        const timer = setTimeout(() => resolve(false), 5000);
+        child.on("close", () => { clearTimeout(timer); resolve(true); });
+      });
+      if (!ended) {
+        try { process.kill(-child.pid, "SIGKILL"); } catch {}
+        child.stdout.destroy();
+      }
+      assert.equal(out, "ready\n", how);
+      assert.ok(ended, `${how}: the pipe's reader never got EOF; the watcher outlived wywa`);
+      assert.ok(Date.now() - t0 < 2500, `${how}: the pipe closed only after ${Date.now() - t0} ms`);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

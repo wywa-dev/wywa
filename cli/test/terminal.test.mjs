@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 const cli = fileURLToPath(new URL("../", import.meta.url));
 const recap = fileURLToPath(new URL("../../fixtures/recap.sample.json", import.meta.url));
-const ansi = /\x1b\[[0-?]*[ -/]*[@-~]/g;
+const ansi = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g;
 const ptyUnavailable = process.platform === "win32" && "requires a Unix PTY";
 
 function setup(t, render) {
@@ -29,7 +29,9 @@ function setup(t, render) {
 function drive(home, cols, actions, options = [], terminalOptions = [], vars = {}) {
   const capture = join(home, "pty.txt");
   const env = { ...process.env, WYWO_LINK_ENDPOINT: "off", ...vars, HOME: home, TMPDIR: home, T3CODE_THREAD_ID: "synthetic-terminal-test", WYWO_LINK_TEST: "1" };
-  for (const name of ["CI", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "T3CODE_HOME", "PI_CODING_AGENT_DIR", "PI_CODING_AGENT_SESSION_DIR", "XDG_CACHE_HOME", "XDG_CONFIG_HOME"]) delete env[name];
+  for (const name of ["CI", "SSH_CONNECTION", "SSH_TTY", "SSH_CLIENT", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "T3CODE_HOME", "PI_CODING_AGENT_DIR", "PI_CODING_AGENT_SESSION_DIR", "XDG_CACHE_HOME", "XDG_CONFIG_HOME"]) {
+    if (!(name in vars)) delete env[name];
+  }
   const r = spawnSync("python3", [
     join(cli, "scripts/measure/pty-term.py"), "--mode", "none", "--cols", cols,
     "--transcript", capture, "--timeout", "10",
@@ -61,7 +63,7 @@ test("the share status stays on one row at 35, 80 and 160 columns", { skip: ptyU
     if (command === "clip") writeFileSync(args[args.indexOf("--out") + 1], "");
   `);
   for (const cols of [35, 80, 160]) {
-    const finished = cols === 35 ? "q quit  c copy card  f show files" : "c copy card  f show clip  x post on X  b Bluesky  l link  q quit";
+    const finished = cols === 35 ? "q quit  c copy card  f show files" : "o open  c copy card  f show clip  x post on X  b Bluesky  l link  q quit";
     const { stats, transcript } = drive(home, cols, [["What did yours run while you were away?", "q"]], [], [], {
       WYWO_LINK_ENDPOINT: "http://127.0.0.1:1",
     });
@@ -177,7 +179,7 @@ test("quitting a rerun replaces the share files and keeps an unowned still", { s
   writeFileSync(shortFile, JSON.stringify(short));
   const { stats, transcript } = drive(home, 160, [
     ["new cards are ready", "q"],
-    ["Press q again to leave without it", "q"],
+    ["Press q again to leave now", "q"],
   ], ["--recap", shortFile]);
   assert.equal(stats.exit, 0);
   assert.deepEqual(readdirSync(out).sort(), [
@@ -315,4 +317,245 @@ test("Ctrl-C queued during --here stops share work and a reply after player exit
   assert.equal(transcript.split(stopped).length, 2);
   assert.ok(!readdirSync(home).includes("share-started"));
   assert.deepEqual(readdirSync(join(home, "out")), ["story.html"]);
+});
+
+test("0.2.1 OpenH264 and smarter-mode prompts own the screen with no status redraws, phase timers or key menu until answered", { skip: ptyUnavailable }, (t) => {
+  // 1a. OpenH264 prompt on Linux owns the screen for 600 ms before answering
+  const home = setup(t, `
+    import { writeFileSync } from "node:fs";
+    import { join } from "node:path";
+    const [command, ...args] = process.argv.slice(2);
+    if (command === "openh264") {
+      console.log(JSON.stringify({
+        file: "libopenh264-2.7.0-linux64.8.so",
+        sha256: "0".repeat(64),
+        url: "https://ciscobinary.openh264.org/libopenh264-2.7.0-linux64.8.so.bz2",
+        bytes: 600000,
+      }));
+    } else if (command === "cards") {
+      for (const size of ["1200x675", "1080x1920", "1080x1350"]) {
+        writeFileSync(join(args.at(-1), "card-" + size + ".png"), "");
+      }
+    } else if (command === "cues") {
+      console.log("[]");
+    } else if (command === "clip") {
+      process.stderr.write("no encoder\\n");
+      process.exit(4);
+    }
+  `);
+  const linuxVendor = join(home, "vendor", `linux-${process.arch}`);
+  mkdirSync(linuxVendor, { recursive: true });
+  cpSync(join(home, "vendor", `${process.platform}-${process.arch}`), linuxVendor, { recursive: true });
+  cpSync(join(cli, "OPENH264-LICENSE.txt"), join(home, "OPENH264-LICENSE.txt"));
+  const linuxPreload = join(home, "linux-preload.mjs");
+  writeFileSync(linuxPreload, `Object.defineProperty(process, "platform", { value: "linux" });\n`);
+
+  const capture1 = join(home, "oh264-prompt.txt");
+  const env1 = { ...process.env, WYWO_LINK_ENDPOINT: "off", HOME: home, TMPDIR: home, T3CODE_THREAD_ID: "synthetic-terminal-test", WYWO_LINK_TEST: "1", NO_COLOR: "1" };
+  for (const name of ["CI", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "T3CODE_HOME", "PI_CODING_AGENT_DIR", "PI_CODING_AGENT_SESSION_DIR", "XDG_CACHE_HOME", "XDG_CONFIG_HOME"]) delete env1[name];
+  const r1 = spawnSync("python3", [
+    join(cli, "scripts/measure/pty-term.py"), "--mode", "none", "--cols", "120",
+    "--transcript", capture1, "--timeout", "12",
+    "--send-on", "Download it? [y/N]", "n\n@600",
+    "--send-on", "What did yours run while you were away?", "q",
+    "--", process.execPath, "--import", linuxPreload, join(home, "bin/wywo.js"),
+    "--recap", recap, "--out-dir", join(home, "out"), "--no-open",
+  ], { encoding: "utf8", env: env1, timeout: 15_000 });
+  assert.equal(r1.status, 0, readFileSync(capture1, "utf8") + r1.stderr + r1.stdout);
+  const raw1 = readFileSync(capture1, "utf8");
+  const promptIdx = raw1.indexOf("Download it? [y/N]");
+  const afterPromptIdx = raw1.indexOf("Nothing downloaded.", promptIdx);
+  assert.ok(promptIdx >= 0 && afterPromptIdx > promptIdx, raw1);
+  const whileWaiting1 = raw1.slice(promptIdx, afterPromptIdx);
+  assert.doesNotMatch(whileWaiting1, /drawing your cards|making share files|q quit|\r\x1b\[2K/, `status/menu overwrote OpenH264 prompt:\n${JSON.stringify(whileWaiting1)}`);
+
+  // 1b. First-run smarter-mode prompt owns the screen during a scan (no status redraws or menu before answer)
+  const home2 = setup(t, `
+    import { writeFileSync } from "node:fs";
+    import { join } from "node:path";
+    const [command, ...args] = process.argv.slice(2);
+    if (command === "cards") {
+      for (const size of ["1200x675", "1080x1920", "1080x1350"]) {
+        writeFileSync(join(args.at(-1), "card-" + size + ".png"), "");
+      }
+    } else if (command === "cues") console.log("[]");
+    else if (command === "clip") writeFileSync(args[args.indexOf("--out") + 1], "");
+  `);
+  const vendor2 = join(home2, "vendor", `${process.platform}-${process.arch}`);
+  writeFileSync(join(vendor2, "wrapped"), `#!/usr/bin/env node
+import { readFileSync, writeFileSync } from "node:fs";
+const out = process.argv[process.argv.indexOf("--out") + 1];
+await new Promise((r) => setTimeout(r, 250));
+const data = readFileSync(${JSON.stringify(recap)}, "utf8");
+if (out && out !== "-") writeFileSync(out, data); else process.stdout.write(data);
+`, { mode: 0o700 });
+  const fakeAgents = join(home2, "agents");
+  mkdirSync(fakeAgents);
+  writeFileSync(join(fakeAgents, "claude"), `#!/bin/sh
+echo '{"loggedIn":true}'
+`, { mode: 0o755 });
+  const capture2 = join(home2, "smarter-prompt.txt");
+  const env2 = { ...process.env, WYWO_LINK_ENDPOINT: "off", HOME: home2, TMPDIR: home2, PATH: fakeAgents + delimiter + process.env.PATH, NO_COLOR: "1", WYWO_LINK_TEST: "1" };
+  for (const name of ["CI", "CLAUDECODE", "CODEX_THREAD_ID", "T3CODE_THREAD_ID", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "T3CODE_HOME", "PI_CODING_AGENT_DIR", "PI_CODING_AGENT_SESSION_DIR", "XDG_CACHE_HOME", "XDG_CONFIG_HOME"]) delete env2[name];
+  const r2 = spawnSync("python3", [
+    join(cli, "scripts/measure/pty-term.py"), "--mode", "none", "--cols", "120",
+    "--transcript", capture2, "--timeout", "12",
+    "--send-on", "[y/p/N/v]", "n@600",
+    "--send-on", "What did yours run while you were away?", "q",
+    "--", process.execPath, join(home2, "bin/wywo.js"),
+    "--out-dir", join(home2, "out"), "--no-open", "--no-download",
+  ], { encoding: "utf8", env: env2, timeout: 15_000 });
+  assert.equal(r2.status, 0, readFileSync(capture2, "utf8") + r2.stderr + r2.stdout);
+  const raw2 = readFileSync(capture2, "utf8");
+  const smIdx = raw2.indexOf("[y/p/N/v]");
+  const summaryIdx = raw2.indexOf("Story", smIdx);
+  assert.ok(smIdx >= 0 && summaryIdx > smIdx, raw2);
+  const whileWaiting2 = raw2.slice(smIdx, summaryIdx);
+  assert.doesNotMatch(whileWaiting2, /Reading your agents' history|drawing your cards|making share files|q quit/, `status/menu overwrote smarter-mode prompt:\n${JSON.stringify(whileWaiting2)}`);
+});
+
+test("0.2.1 status redraws are idempotent at any width and quitting never redraws a duplicate menu line", { skip: ptyUnavailable }, (t) => {
+  const home = setup(t, `
+    import { writeFileSync } from "node:fs";
+    import { join } from "node:path";
+    const [command, ...args] = process.argv.slice(2);
+    if (command === "cards") {
+      for (const size of ["1200x675", "1080x1920", "1080x1350"]) {
+        writeFileSync(join(args.at(-1), "card-" + size + ".png"), "");
+      }
+    } else if (command === "cues") console.log("[]");
+    else if (command === "clip") writeFileSync(args[args.indexOf("--out") + 1], "");
+  `);
+  for (const cols of [25, 40, 80, 160]) {
+    const { stats, transcript } = drive(home, cols, [["What did yours run while you were away?", "q@400"]]);
+    assert.equal(stats.exit, 0);
+    const updates = transcript.split("\r\x1b[2K").map((line) => line.split(/[\r\n]/, 1)[0].replace(ansi, ""));
+    const menuUpdates = updates.filter((line) => line.includes("q quit"));
+    assert.deepEqual(menuUpdates.filter((line) => line.length >= cols), [], `${cols}: wrapped status line`);
+    // After render completes, the static menu line should be drawn once (not spammed every 100ms over 400ms)
+    const afterPost = transcript.slice(transcript.indexOf("What did yours run while you were away?"));
+    const staticMenuDraws = afterPost.split("\r\x1b[2K").filter((line) => line.split(/[\r\n]/, 1)[0].replace(ansi, "").includes("q quit"));
+    assert.equal(staticMenuDraws.length, 1, `${cols}: expected 1 static menu draw after post, got ${staticMenuDraws.length}: ${JSON.stringify(staticMenuDraws)}`);
+    // No menu redrawn after the closing line
+    const afterClose = transcript.slice(transcript.lastIndexOf("while you were away"));
+    assert.doesNotMatch(afterClose, /q quit/, `${cols}: duplicate menu printed after closing line`);
+  }
+});
+
+test("0.2.1 OSC 8 hyperlinks appear only in rich TTYs and the o key opens locally or copies via OSC 52 over SSH", { skip: ptyUnavailable }, (t) => {
+  const home = setup(t, `
+    import { writeFileSync } from "node:fs";
+    import { join } from "node:path";
+    const [command, ...args] = process.argv.slice(2);
+    if (command === "cards") {
+      for (const size of ["1200x675", "1080x1920", "1080x1350"]) {
+        writeFileSync(join(args.at(-1), "card-" + size + ".png"), "");
+      }
+    } else if (command === "cues") console.log("[]");
+    else if (command === "clip") writeFileSync(args[args.indexOf("--out") + 1], "");
+    else if (command === "probe") process.exit(3);
+  `);
+
+  // 1. Local TTY with color enabled: OSC 8 on file paths, `o open` opens story.html via browser opener
+  const shim = join(home, "shim");
+  mkdirSync(shim);
+  const openLog = join(home, "open.log");
+  for (const tool of ["open", "xdg-open"]) {
+    writeFileSync(join(shim, tool), `#!/bin/sh\necho "$*" >> "${openLog}"\nexit 0\n`, { mode: 0o755 });
+  }
+  const localRun = drive(home, 160, [
+    ["What did yours run while you were away?", "o"],
+    ["Story opened in your browser.", "q"],
+  ], [], [], { PATH: shim + delimiter + process.env.PATH, NO_COLOR: "" });
+  assert.equal(localRun.stats.exit, 0);
+  assert.match(localRun.transcript, /\x1b\]8;;file:\/\/[^\x1b]+story\.html\x1b\\/, "local TTY must emit OSC 8 file:// hyperlink for story.html");
+  assert.match(localRun.transcript, /\x1b\]8;;file:\/\/[^\x1b]+\.mp4\x1b\\/, "local TTY must emit OSC 8 file:// hyperlink for clips");
+  assert.match(localRun.transcript, /\x1b\]8;;file:\/\/[^\x1b]+\.png\x1b\\/, "local TTY must emit OSC 8 file:// hyperlink for cards");
+  assert.match(readFileSync(openLog, "utf8"), /story\.html/, "pressing o locally must open story.html");
+
+  // 2. Over SSH in rich TTY: OSC 8 on Open URL, tunnel hint present, `o copy url` emits OSC 52 with base64 URL
+  const sshCapture = join(home, "ssh-o.txt");
+  const sshEnv = {
+    ...process.env, WYWO_LINK_ENDPOINT: "off", WYWO_LINK_TEST: "1", WYWO_TAILSCALE_BIN: "off",
+    HOME: home, TMPDIR: home, T3CODE_THREAD_ID: "synthetic-terminal-test",
+    SSH_CONNECTION: "192.0.2.1 50000 192.0.2.2 22",
+  };
+  for (const name of ["CI", "NO_COLOR", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "T3CODE_HOME", "PI_CODING_AGENT_DIR", "PI_CODING_AGENT_SESSION_DIR", "XDG_CACHE_HOME", "XDG_CONFIG_HOME"]) delete sshEnv[name];
+  const sshRes = spawnSync("python3", [
+    join(cli, "scripts/measure/pty-term.py"), "--mode", "none", "--cols", "160",
+    "--transcript", sshCapture, "--timeout", "12",
+    "--send-on", "What did yours run while you were away?", "o",
+    "--send-on", "Sent to your terminal's clipboard", "q",
+    "--", process.execPath, join(home, "bin/wywo.js"), "--recap", recap,
+    "--out-dir", join(home, "out-ssh"), "--no-download",
+  ], { encoding: "utf8", env: sshEnv, timeout: 15_000 });
+  assert.equal(sshRes.status, 0, readFileSync(sshCapture, "utf8") + sshRes.stderr + sshRes.stdout);
+  const sshRaw = readFileSync(sshCapture, "utf8");
+  const urlMatch = sshRaw.match(/\x1b\]8;;(http:\/\/127\.0\.0\.1:\d+\/\?t=t[A-Za-z0-9_-]+)\x1b\\/);
+  assert.ok(urlMatch, `SSH rich TTY must emit OSC 8 hyperlink for Open URL:\n${sshRaw}`);
+  assert.doesNotMatch(sshRaw, /\x1b\]8;;file:\/\//, `SSH rich TTY must not emit file:// OSC 8 links:\n${sshRaw}`);
+  const expectedB64 = Buffer.from(urlMatch[1], "utf8").toString("base64");
+  assert.ok(sshRaw.includes(`\x1b]52;c;${expectedB64}\x1b\\`), `pressing o over SSH must emit OSC 52 with base64 URL:\n${sshRaw}`);
+  const sshPlain = sshRaw.replace(ansi, "");
+  assert.match(sshPlain, /o copy url/);
+  assert.match(sshPlain, /Sent to your terminal's clipboard \(works if your terminal allows it\)\./);
+  assert.doesNotMatch(sshPlain, /\bCopied http/);
+  assert.match(sshPlain, /or the name you SSH here with/);
+  assert.match(sshPlain, /Run the tunnel command above on your computer, then paste the URL into your browser\./);
+
+  // 2b. Over SSH without serving (--no-open): key is labelled `o copy path` and OSC 52 sends the story path
+  const sshNoServeCapture = join(home, "ssh-no-serve-o.txt");
+  const sshNoServeRes = spawnSync("python3", [
+    join(cli, "scripts/measure/pty-term.py"), "--mode", "none", "--cols", "160",
+    "--transcript", sshNoServeCapture, "--timeout", "12",
+    "--send-on", "What did yours run while you were away?", "o",
+    "--send-on", "Sent to your terminal's clipboard", "q",
+    "--", process.execPath, join(home, "bin/wywo.js"), "--recap", recap,
+    "--out-dir", join(home, "out-ssh-noserve"), "--no-open", "--no-download",
+  ], { encoding: "utf8", env: sshEnv, timeout: 15_000 });
+  assert.equal(sshNoServeRes.status, 0, readFileSync(sshNoServeCapture, "utf8") + sshNoServeRes.stderr + sshNoServeRes.stdout);
+  const sshNoServePlain = readFileSync(sshNoServeCapture, "utf8").replace(ansi, "");
+  assert.match(sshNoServePlain, /o copy path/);
+  assert.match(sshNoServePlain, /Sent to your terminal's clipboard \(works if your terminal allows it\)\./);
+
+  // 3. NO_COLOR=1, TERM=dumb, and piped stdout must emit zero OSC 8 sequences
+  const noColor = drive(home, 120, [["What did yours run while you were away?", "q"]], [], [], { NO_COLOR: "1" });
+  assert.doesNotMatch(noColor.transcript, /\x1b\]8;;/, "NO_COLOR=1 must not emit OSC 8");
+  const dumbTerm = spawnSync("python3", [
+    "-c", `
+import os, pty, select, sys
+pid, fd = pty.fork()
+if pid == 0:
+    os.environ["TERM"] = "dumb"
+    os.execvpe(sys.argv[1], sys.argv[1:], os.environ)
+out = b""
+quit_sent = False
+while True:
+    r, _, _ = select.select([fd], [], [], 0.2)
+    if r:
+        try: chunk = os.read(fd, 65536)
+        except OSError: break
+        if not chunk: break
+        out += chunk
+        if not quit_sent and b"What did yours run while you were away?" in out:
+            os.write(fd, b"q")
+            quit_sent = True
+    else:
+        done, _ = os.waitpid(pid, os.WNOHANG)
+        if done: break
+os.waitpid(pid, 0)
+sys.stdout.buffer.write(out)
+`,
+    process.execPath, join(home, "bin/wywo.js"), "--recap", recap,
+    "--out-dir", join(home, "out-dumb"), "--no-open", "--no-download",
+  ], { env: { ...sshEnv, SSH_CONNECTION: undefined, SSH_TTY: undefined, SSH_CLIENT: undefined }, timeout: 10_000 });
+  assert.equal(dumbTerm.status, 0);
+  assert.doesNotMatch(dumbTerm.stdout.toString("utf8"), /\x1b\]8;;/, "TERM=dumb must not emit OSC 8");
+  const piped = spawnSync(process.execPath, [join(home, "bin/wywo.js"), "--recap", recap, "--out-dir", join(home, "out-piped"), "--no-open", "--no-download"], {
+    encoding: "utf8",
+    env: { ...sshEnv, SSH_CONNECTION: undefined },
+    timeout: 10_000,
+  });
+  assert.equal(piped.status, 0, piped.stderr);
+  assert.doesNotMatch(piped.stdout, /\x1b\]8;;/, "piped stdout must not emit OSC 8");
 });

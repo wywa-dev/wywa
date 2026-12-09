@@ -35,6 +35,7 @@ pub struct T3Msg {
     pub ts: Ms,
     pub who: Who,
     pub correction: bool,
+    pub machine: u32,
 }
 
 pub struct T3Session {
@@ -400,7 +401,7 @@ pub fn read_from(c: &Connection, from: Ms, to: Ms) -> rusqlite::Result<AppRecord
                     .and_then(|p| p.text)
                     .is_some_and(|t| rules::word_count(&t) <= crate::ruleset::get().common.long_brief_words && rules::is_correction(&t));
             let key = crate::event::hash(format!("{tid}\0{mid}").as_bytes());
-            let msg = T3Msg { rowid, key, ts, who: w, correction };
+            let msg = T3Msg { rowid, key, ts, who: w, correction, machine: 0 };
             match run_ptid.and_then(|p| by_provider_thread.get(p)) {
                 Some(sid) => rec.sessions.get_mut(sid).unwrap().messages.push(msg),
                 None => runless.push((mid, tid, msg)),

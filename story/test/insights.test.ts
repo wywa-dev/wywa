@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { NOTE_SCENES as COMMAND_SCENES } from "../../cli/lib/agent/notes.js";
-import { detailOf, drawnNote, NOTE_SCENES, notesFor, slotOf } from "../src/insights";
+import { detailCardBadge, detailOf, detailPortraitNote, detailProjectsBadge, detailSceneBadge, drawnNote, NOTE_SCENES, notesFor, slotOf } from "../src/insights";
 import { syntheticInsights } from "../scripts/insights-fixture";
 import { sampleRecap } from "../../fixtures/gen";
 import { synthesize } from "../../share-link/shared/synthesis.mjs";
@@ -89,4 +89,37 @@ test("a frame draws an agent's note only on the rules' thread and within the 64 
   expect(at("x".repeat(64))).toBe("x".repeat(64));
   expect(at("x".repeat(65))).toBe(rules);
   expect(at("Their own line about the clock.", "not-this-year")).toBe(rules);
+});
+
+test("multi-machine Detail View marks smarter-mode portrait, patterns, and project summaries as 'on this machine'", () => {
+  const base = synthesize(sampleRecap());
+  const pattern = { kind: "delegates", title: "Long hand-offs", body: "You leave a run and come back to it.", personal: false, route: "codex" };
+  const theirs = notesFor({ state: "ready", data: data({ threadId: base.threadId, portrait: { text: "You ran a fleet most days.", personal: false }, patterns: [pattern] }) }, "h")!;
+  const single = detailOf(base, theirs, false, false);
+  const multi = detailOf(base, theirs, false, true);
+  expect(detailPortraitNote(single)).toBe("In your own agent's words, from the sessions it already had.");
+  expect(detailPortraitNote(multi)).toBe("In your own agent's words, from the sessions it already had on this machine.");
+  expect(detailPortraitNote(detailOf(base, null, false, true))).toBe("Read from your recap by fixed rules.");
+  expect(detailCardBadge(multi.cards[0], true)).toBe("codex · on this machine");
+  expect(detailCardBadge(single.cards[0], false)).toBe("codex");
+  const rulesCard = multi.cards.find((c) => c.by === "rules")!;
+  expect(detailCardBadge(rulesCard, true)).not.toContain("on this machine");
+  expect(detailProjectsBadge(false)).toBe("personal");
+  expect(detailProjectsBadge(true)).toBe("on this machine · personal");
+});
+
+test("multi-machine Detail View marks the smarter mode's scene notes as 'on this machine', never the rules' own", () => {
+  const base = synthesize(sampleRecap());
+  const scenes = { ...data().scenes, clock: { text: "Their own line about the clock.", personal: false }, trust: { text: "Their own line about the stops.", personal: true } };
+  const theirs = notesFor({ state: "ready", data: data({ threadId: base.threadId, scenes }) }, "h")!;
+  const multi = detailOf(base, theirs, false, true);
+  const single = detailOf(base, theirs, false, false);
+  const clock = multi.scenes.find((x) => x.scene === "clock")!;
+  expect(clock.agent).toBe(true);
+  expect(detailSceneBadge(clock, true)).toBe("on this machine");
+  expect(detailSceneBadge(multi.scenes.find((x) => x.scene === "trust")!, true)).toBe("on this machine · personal");
+  expect(detailSceneBadge(single.scenes.find((x) => x.scene === "clock")!, false)).toBe("");
+  const rules = detailOf(base, null, false, true).scenes;
+  expect(rules.length).toBeGreaterThan(0);
+  expect(rules.every((x) => !x.agent && !detailSceneBadge(x, true).includes("on this machine"))).toBe(true);
 });

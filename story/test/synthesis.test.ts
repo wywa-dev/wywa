@@ -133,3 +133,41 @@ test("sibling workspaces of one app are one project to the rules, as to the pers
   const m = synthesize(recap).measures;
   expect([m.projects, m.topAlone?.label, m.topPrompts?.label]).toEqual([2, "WorkspaceApp", "harbor"]);
 });
+
+test("delegation depth says agents deep (never layers deep) and checkLine rejects layers/hand-offs for deepest", () => {
+  const recap = structuredClone(sampleRecap()) as any;
+  recap.totals = { ...recap.totals, sessions: 100, agentStartedSessions: 80, subagentSessions: 40, scriptedSessions: 0 };
+  recap.fleet = { ...recap.fleet, deepestDelegation: 5 };
+  const s = synthesize(recap);
+  const dispatchPattern = s.patterns.find((p) => p.id === "dispatch")!.body;
+  expect(dispatchPattern).toContain("5 agents deep");
+  expect(dispatchPattern).not.toContain("layers deep");
+  if (s.notes.constellation) {
+    expect(s.notes.constellation.text).not.toContain("layers deep");
+  }
+  const facts = [{ id: "deepest", kind: "count" as const, value: 5, text: "5", who: "agents" as const }];
+  expect(checkLine("Your agents ran chains 5 agents deep.", recap, { facts, cited: ["deepest"] })).toEqual([]);
+  expect(checkLine("Your agents did their own hiring, 5 layers deep.", recap, { facts, cited: ["deepest"] })).not.toEqual([]);
+  expect(checkLine("Your agents handed work across 5 hand-offs.", recap, { facts, cited: ["deepest"] })).not.toEqual([]);
+});
+
+test("comparable-only year arcs state that they count tools with complete records", () => {
+  const recap = structuredClone(sampleRecap()) as any;
+  recap.period = { from: "2026-01-01", to: "2026-04-05", firstActivity: "2026-01-01", lastActivity: "2026-04-05" };
+  recap.sources = [
+    { id: "claude-code", homes: 1, sessions: 30, promptsFrom: "2026-01-01", sessionsFrom: "2026-03-01", lastActivity: "2026-03-31" },
+    { id: "codex", homes: 1, sessions: 40, promptsFrom: "2026-01-01", sessionsFrom: "2026-01-01", lastActivity: "2026-03-31" },
+  ];
+  recap.timeline = {
+    months: [
+      { month: "2026-01", all: { agentMinutes: 1200, presentMinutes: 1200, aloneMinutes: 600, longestRunMinutes: 60, longestRunStartedAt: null, maxParallel: 2, activeDays: 10 }, comparable: { agentMinutes: 1200, presentMinutes: 1200, longestRunMinutes: 60, longestRunStartedAt: null, maxParallel: 2, activeDays: 10 }, sources: { codex: { agentMinutes: 1200, presentMinutes: 1200, longestRunMinutes: 60, longestRunStartedAt: null, maxParallel: 2, activeDays: 10 } } },
+      { month: "2026-02", all: { agentMinutes: 2400, presentMinutes: 1200, aloneMinutes: 600, longestRunMinutes: 60, longestRunStartedAt: null, maxParallel: 4, activeDays: 10 }, comparable: { agentMinutes: 2400, presentMinutes: 1200, longestRunMinutes: 60, longestRunStartedAt: null, maxParallel: 4, activeDays: 10 }, sources: { codex: { agentMinutes: 2400, presentMinutes: 1200, longestRunMinutes: 60, longestRunStartedAt: null, maxParallel: 4, activeDays: 10 } } },
+      { month: "2026-03", all: { agentMinutes: 7200, presentMinutes: 1200, aloneMinutes: 600, longestRunMinutes: 120, longestRunStartedAt: null, maxParallel: 20, activeDays: 10 }, comparable: { agentMinutes: 4800, presentMinutes: 1200, longestRunMinutes: 90, longestRunStartedAt: null, maxParallel: 8, activeDays: 10 }, sources: { "claude-code": { agentMinutes: 2400, presentMinutes: 1200, longestRunMinutes: 120, longestRunStartedAt: null, maxParallel: 12, activeDays: 10 }, codex: { agentMinutes: 4800, presentMinutes: 1200, longestRunMinutes: 90, longestRunStartedAt: null, maxParallel: 8, activeDays: 10 } } },
+    ],
+    generations: [],
+  };
+  const s = synthesize(recap);
+  const shiftCard = s.patterns.find((p) => p.id === "shift")!.body;
+  expect(shiftCard).toContain("across tools with complete records");
+  expect(shiftCard).toContain("from 2 to 8");
+});

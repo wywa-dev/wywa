@@ -105,6 +105,7 @@ pub struct Prompt {
     pub ts: Ms,
     pub correction: bool,
     pub source: PromptSource,
+    pub machine: u32,
 }
 
 /// User-role messages by who wrote them: person, agent, uncertain.
@@ -177,6 +178,8 @@ struct Sent {
     short: HashMap<u64, Vec<(Ms, usize)>>,
     /// Every message tool call, by time.
     calls: Vec<(Ms, usize)>,
+    /// Each session's machines: its own plus any whose identical copy the merge folded into it.
+    machines: Vec<Vec<u32>>,
     skew: Ms,
     short_window: Ms,
     start_window: Ms,
@@ -188,6 +191,7 @@ impl Sent {
         let mut head: HashMap<u64, Vec<(Ms, usize)>> = HashMap::new();
         let mut short: HashMap<u64, Vec<(Ms, usize)>> = HashMap::new();
         let mut calls: Vec<(Ms, usize)> = Vec::new();
+        let machines: Vec<Vec<u32>> = ss.iter().map(|s| s.machines()).collect();
         for (i, s) in ss.iter().enumerate() {
             for &(k, ts) in &s.sent_short {
                 short.entry(k).or_default().push((ts, i));
@@ -210,40 +214,71 @@ impl Sent {
             head,
             short,
             calls,
+            machines,
             skew: c.sent_skew_seconds as Ms * 1000,
             short_window: c.sent_short_window_seconds as Ms * 1000,
             start_window: c.start_window_seconds as Ms * 1000,
         }
     }
 
-    /// How long before `at` another session's agent last called a message tool.
-    /// Accepts at most 1 s of clock skew so a session opened before an unrelated tool call is not blamed on it.
-    fn call_gap(&self, at: Ms, not: usize) -> Option<Ms> {
-        let end = self.calls.partition_point(|(t, _)| *t <= at + 1000);
-        self.calls[..end].iter().rev().find(|(_, i)| *i != not).map(|(t, _)| at - t)
+    /// Whether session `i` was on any of `on`.
+    fn shares(&self, i: usize, on: &[u32]) -> bool {
+        self.machines[i].iter().any(|m| on.contains(m))
     }
 
-    /// The last session other than `not` that sent `key` before `at`, at
+    /// How long before `at` another session's agent on the same machine last called a message tool.
+    /// Accepts at most 1 s of clock skew so a session opened before an unrelated tool call is not blamed on it.
+    fn call_gap(&self, at: Ms, not: usize) -> Option<Ms> {
+        let on = &self.machines[not];
+        let end = self.calls.partition_point(|(t, _)| *t <= at + 1000);
+        self.calls[..end]
+            .iter()
+            .rev()
+            .find(|(_, i)| *i != not && self.shares(*i, on))
+            .map(|(t, _)| at - t)
+    }
+
+    /// The last session other than `not` on any of `on` that sent `key` before `at`, at
     /// most `window` before it.
-    fn sender(&self, map: &HashMap<u64, Vec<(Ms, usize)>>, key: u64, at: Ms, window: Ms, not: Option<usize>) -> Option<usize> {
-        map.get(&key)?.iter().rev().find(|(ts, i)| *ts <= at + self.skew && *ts >= at - window && Some(*i) != not).map(|(_, i)| *i)
+    fn sender(&self, map: &HashMap<u64, Vec<(Ms, usize)>>, key: u64, at: Ms, window: Ms, not: Option<usize>, on: &[u32]) -> Option<usize> {
+        map.get(&key)?
+            .iter()
+            .rev()
+            .find(|(ts, i)| *ts <= at + self.skew && *ts >= at - window && Some(*i) != not && self.shares(*i, on))
+            .map(|(_, i)| *i)
     }
 
     /// The session whose agent sent this message, matched by its opening,
     /// by its text below a line a harness added, or whole when it is short
     /// and was sent moments before.
-    fn of_message(&self, m: &Msg, not: Option<usize>) -> Option<usize> {
+    fn of_message(&self, m: &Msg, not: Option<usize>, on: &[u32]) -> Option<usize> {
         [m.fp, m.rest_fp]
             .into_iter()
             .flatten()
-            .find_map(|k| self.sender(&self.fp, k, m.ts, Ms::MAX / 2, not))
-            .or_else(|| self.sender(&self.short, m.short?, m.ts, self.short_window, not))
+            .find_map(|k| self.sender(&self.fp, k, m.ts, Ms::MAX / 2, not, on))
+            .or_else(|| self.sender(&self.short, m.short?, m.ts, self.short_window, not, on))
     }
 
     /// The same, also matching the opening of any line of a first message
     /// against the openings agents sent.
-    fn of_first(&self, m: &Msg, alt: &[u64], not: Option<usize>) -> Option<usize> {
-        self.of_message(m, not).or_else(|| alt.iter().filter(|h| **h != 0).find_map(|h| self.sender(&self.head, *h, m.ts, Ms::MAX / 2, not)))
+    fn of_first(&self, m: &Msg, alt: &[u64], not: Option<usize>, on: &[u32]) -> Option<usize> {
+        self.of_message(m, not, on).or_else(|| alt.iter().filter(|h| **h != 0).find_map(|h| self.sender(&self.head, *h, m.ts, Ms::MAX / 2, not, on)))
+    }
+
+    /// When nothing on the session's own machines sent its first message: a sender on any machine, as
+    /// when an agent on one machine opens a session on another over ssh. Only within the start rule's own
+    /// window (sent at most `start_window` before the first message, or up to 1 s after it for clock
+    /// skew), so a brief resent later elsewhere is never taken for this one; and only by a brief's
+    /// opening, never a short message, which a person may type anywhere ("continue").
+    fn of_first_elsewhere(&self, m: &Msg, alt: &[u64], not: Option<usize>) -> Option<usize> {
+        let near = |map: &HashMap<u64, Vec<(Ms, usize)>>, key: u64| -> Option<usize> {
+            map.get(&key)?.iter().rev().find(|(ts, i)| *ts <= m.ts + 1000 && *ts >= m.ts - self.start_window && Some(*i) != not).map(|(_, i)| *i)
+        };
+        [m.fp, m.rest_fp]
+            .into_iter()
+            .flatten()
+            .find_map(|k| near(&self.fp, k))
+            .or_else(|| alt.iter().filter(|h| **h != 0).find_map(|h| near(&self.head, *h)))
     }
 }
 
@@ -270,11 +305,11 @@ fn chat_relay_exempt(m: &Msg, rule: &str) -> bool {
 }
 
 /// What the rules say one message is, given who started its session.
-fn message_rule(m: &Msg, sent: &Sent, tpl: &HashSet<u64>, me: Option<usize>, source: SourceId, subagent: bool) -> Option<&'static str> {
+fn message_rule(m: &Msg, sent: &Sent, tpl: &HashSet<u64>, me: Option<usize>, on: &[u32], source: SourceId, subagent: bool) -> Option<&'static str> {
     if m.quoted {
         return None;
     }
-    if sent.of_message(m, me).is_some() {
+    if sent.of_message(m, me, on).is_some() {
         return Some("sent by another agent");
     }
     let rule = m
@@ -310,16 +345,16 @@ pub fn decide(input: Input) -> Outcome {
         }
     }
 
-    let mut hist_groups: BTreeMap<(SourceId, String), Vec<Msg>> = BTreeMap::new();
-    let mut hist_folders: HashMap<(SourceId, String), String> = HashMap::new();
-    let mut hist_labels: HashMap<(SourceId, String), String> = HashMap::new();
+    let mut hist_groups: BTreeMap<(SourceId, u32, String), Vec<Msg>> = BTreeMap::new();
+    let mut hist_folders: HashMap<(SourceId, u32, String), String> = HashMap::new();
+    let mut hist_labels: HashMap<(SourceId, u32, String), String> = HashMap::new();
     for e in history {
         if let Some(folder) = e.project {
-            hist_folders.entry((e.source, e.session.clone())).or_insert(folder);
+            hist_folders.entry((e.source, e.machine, e.session.clone())).or_insert(folder);
         } else if let Some(label) = e.precomputed_label {
-            hist_labels.entry((e.source, e.session.clone())).or_insert(label);
+            hist_labels.entry((e.source, e.machine, e.session.clone())).or_insert(label);
         }
-        hist_groups.entry((e.source, e.session)).or_default().push(e.msg);
+        hist_groups.entry((e.source, e.machine, e.session)).or_default().push(e.msg);
     }
     let mut orphan_folders: Vec<(Ms, String)> = Vec::new();
     let mut orphan_labels: Vec<(Ms, String)> = Vec::new();
@@ -328,12 +363,16 @@ pub fn decide(input: Input) -> Outcome {
     }
     let tpl = templates(ss.iter().map(|s| s.msgs.as_slice()).chain(hist_groups.values().map(|v| v.as_slice())));
 
-    let by_id: HashMap<&str, usize> = {
-        let mut m = HashMap::new();
-        for (i, s) in ss.iter().enumerate() {
-            m.entry(s.id.as_str()).or_insert(i);
+    // A parent is looked up only on the child's own machines; a session the merge folded from
+    // several machines answers on each of them.
+    let mut by_machine_id: HashMap<(u32, &str), usize> = HashMap::new();
+    for (i, s) in ss.iter().enumerate() {
+        for m in &sent.machines[i] {
+            by_machine_id.entry((*m, s.id.as_str())).or_insert(i);
         }
-        m
+    }
+    let find_parent = |me: usize, p: &str| -> Option<usize> {
+        sent.machines[me].iter().find_map(|m| by_machine_id.get(&(*m, p)).copied().filter(|&idx| idx != me))
     };
 
     let mut decisions: Vec<Decision> = Vec::with_capacity(ss.len());
@@ -348,18 +387,21 @@ pub fn decide(input: Input) -> Outcome {
                 .any(|m| {
                     !m.sidechain
                         && !first.is_some_and(|f| std::ptr::eq(f, *m))
-                        && message_rule(m, &sent, &tpl, Some(i), s.source, false).is_none()
+                        && message_rule(m, &sent, &tpl, Some(i), &sent.machines[i], s.source, false).is_none()
                 });
         let (start, tier, rule) = if s.origin == Origin::Subagent {
-            parent = s.parent.as_deref().and_then(|p| by_id.get(p).copied()).filter(|p| *p != i);
+            parent = s.parent.as_deref().and_then(|p| find_parent(i, p));
             (Start::Agent, Tier::Structure, s.origin_rule.unwrap_or("subagent"))
         } else if s.origin == Origin::Scripted && !dont_ask_multi_turn {
             (Start::Script, Tier::Structure, s.origin_rule.unwrap_or("script client"))
         } else if s.origin == Origin::Fork && !first.is_some_and(|m| !m.quoted && m.machine == Some("harness template")) {
             (Start::Person, Tier::Structure, s.origin_rule.unwrap_or("Pi fork"))
-        } else if let Some(sender) = first.and_then(|m| sent.of_first(m, &s.first.alt, Some(i))) {
+        } else if let Some(sender) = first.and_then(|m| sent.of_first(m, &s.first.alt, Some(i), &sent.machines[i])) {
             parent = Some(sender);
             (Start::Agent, Tier::Structure, "first message sent by another agent")
+        } else if let Some(sender) = first.and_then(|m| sent.of_first_elsewhere(m, &s.first.alt, Some(i))) {
+            parent = Some(sender);
+            (Start::Agent, Tier::Structure, "first message sent by an agent on another machine")
         } else if first.is_some_and(|m| m.chat_relay) {
             let m = first.unwrap();
             match m
@@ -401,7 +443,7 @@ pub fn decide(input: Input) -> Outcome {
                     continue;
                 }
                 total += 1;
-                if message_rule(m, &sent, &tpl, Some(i), s.source, is_sub).is_none() {
+                if message_rule(m, &sent, &tpl, Some(i), &sent.machines[i], s.source, is_sub).is_none() {
                     unmatched += 1;
                 }
             }
@@ -429,22 +471,22 @@ pub fn decide(input: Input) -> Outcome {
                     Start::Unknown => 2,
                     Start::Agent if first.is_some_and(|f| std::ptr::eq(f, *m)) => 1,
                     Start::Agent => {
-                        if message_rule(m, &sent, &tpl, Some(i), s.source, is_sub).is_some() {
+                        if message_rule(m, &sent, &tpl, Some(i), &sent.machines[i], s.source, is_sub).is_some() {
                             1
                         } else if person_followups {
                             interruptions.extend(s.abort_before.get(&m.key));
-                            prompts.push(Prompt { ts: m.ts, correction: m.correction, source: PromptSource::of(s.source) });
+                            prompts.push(Prompt { ts: m.ts, correction: m.correction, source: PromptSource::of(s.source), machine: s.machine });
                             0
                         } else {
                             2
                         }
                     }
                     Start::Person => {
-                        if message_rule(m, &sent, &tpl, Some(i), s.source, is_sub).is_some() {
+                        if message_rule(m, &sent, &tpl, Some(i), &sent.machines[i], s.source, is_sub).is_some() {
                             1
                         } else {
                             interruptions.extend(s.abort_before.get(&m.key));
-                            prompts.push(Prompt { ts: m.ts, correction: m.correction, source: PromptSource::of(s.source) });
+                            prompts.push(Prompt { ts: m.ts, correction: m.correction, source: PromptSource::of(s.source), machine: s.machine });
                             0
                         }
                     }
@@ -489,7 +531,7 @@ pub fn decide(input: Input) -> Outcome {
                     let d = &mut decisions[i];
                     d.subagent = true;
                     d.start = Start::Agent;
-                    if let Some(p) = rec.parent.as_deref().and_then(|p| by_id.get(p).copied()).filter(|p| *p != i) {
+                    if let Some(p) = rec.parent.as_deref().and_then(|p| find_parent(i, p)) {
                         d.parent = Some(p);
                     }
                 }
@@ -501,7 +543,7 @@ pub fn decide(input: Input) -> Outcome {
             d.start = if rec.started_by == Who::Person && !d.subagent { Start::Person } else { Start::Agent };
             d.tier = Tier::AppRecord;
             d.rule = "app record";
-            if let Some(p) = rec.parent.as_deref().and_then(|p| by_id.get(p).copied()).filter(|p| *p != i) {
+            if let Some(p) = rec.parent.as_deref().and_then(|p| find_parent(i, p)) {
                 d.parent = Some(p);
             } else if s.source.is_pi_family() && rec.started_by == Who::Person && !d.subagent {
                 d.parent = None;
@@ -510,7 +552,7 @@ pub fn decide(input: Input) -> Outcome {
                 .messages
                 .iter()
                 .filter(|m| m.who == Who::Person)
-                .map(|m| Prompt { ts: m.ts, correction: m.correction, source: PromptSource::T3 })
+                .map(|m| Prompt { ts: m.ts, correction: m.correction, source: PromptSource::T3, machine: s.machine })
                 .collect();
             let person = d.prompts.len() as u64;
             let agent = rec.messages.iter().filter(|m| m.who == Who::Agent).count() as u64;
@@ -525,12 +567,12 @@ pub fn decide(input: Input) -> Outcome {
             stats.app_sessions_off_disk += 1;
             for m in rec.messages.iter().filter(|m| m.who == Who::Person) {
                 stats.app_prompts_off_disk += 1;
-                orphan_prompts.push(Prompt { ts: m.ts, correction: m.correction, source: PromptSource::T3 });
+                orphan_prompts.push(Prompt { ts: m.ts, correction: m.correction, source: PromptSource::T3, machine: m.machine });
             }
         }
         for m in app.unplaced.iter().filter(|m| m.who == Who::Person) {
             stats.app_unplaced_prompts += 1;
-            orphan_prompts.push(Prompt { ts: m.ts, correction: m.correction, source: PromptSource::T3 });
+            orphan_prompts.push(Prompt { ts: m.ts, correction: m.correction, source: PromptSource::T3, machine: m.machine });
         }
     }
 
@@ -547,7 +589,7 @@ pub fn decide(input: Input) -> Outcome {
     };
     let lower: HashMap<String, &str> = spans.keys().map(|k| (k.to_ascii_lowercase(), *k)).collect();
     let slack = 10 * MINUTE;
-    for ((source, sid), msgs) in &hist_groups {
+    for ((source, machine, sid), msgs) in &hist_groups {
         stats.history_entries += msgs.len() as u64;
         if app.is_some_and(|a| a.sessions.get(sid.as_str()).is_some_and(|r| r.started_by != Who::System)) {
             stats.history_in_app_record += msgs.len() as u64;
@@ -571,7 +613,7 @@ pub fn decide(input: Input) -> Outcome {
         }
         let repeats = crate::ruleset::get().common.loop_repeats;
         let rule_of = |m: &Msg| -> Option<&'static str> {
-            message_rule(m, &sent, &tpl, None, *source, false).or_else(|| m.loop_key.filter(|k| !m.quoted && loops[k] >= repeats).map(|_| "loop"))
+            message_rule(m, &sent, &tpl, None, std::slice::from_ref(machine), *source, false).or_else(|| m.loop_key.filter(|k| !m.quoted && loops[k] >= repeats).map(|_| "loop"))
         };
         if let Some(r) = rule_of(first) {
             *stats.history_dropped.entry(r).or_insert(0) += open.len() as u64;
@@ -582,10 +624,10 @@ pub fn decide(input: Input) -> Outcome {
                 Some(r) => *stats.history_dropped.entry(r).or_insert(0) += 1,
                 None => {
                     stats.history_prompts += 1;
-                    orphan_prompts.push(Prompt { ts: m.ts, correction: m.correction, source: PromptSource::of(*source) });
-                    if let Some(folder) = hist_folders.get(&(*source, sid.clone())) {
+                    orphan_prompts.push(Prompt { ts: m.ts, correction: m.correction, source: PromptSource::of(*source), machine: *machine });
+                    if let Some(folder) = hist_folders.get(&(*source, *machine, sid.clone())) {
                         orphan_folders.push((m.ts, folder.clone()));
-                    } else if let Some(label) = hist_labels.get(&(*source, sid.clone())) {
+                    } else if let Some(label) = hist_labels.get(&(*source, *machine, sid.clone())) {
                         orphan_labels.push((m.ts, label.clone()));
                     }
                 }
@@ -948,7 +990,7 @@ mod tests {
                     started_by: Who::Person,
                     subagent: false,
                     parent: None,
-                    messages: vec![T3Msg { rowid: 1, key: 1, ts: 10_000, who: Who::Person, correction: false }],
+                    messages: vec![T3Msg { rowid: 1, key: 1, ts: 10_000, who: Who::Person, correction: false, machine: 0 }],
                     stops: vec![],
                 },
             );

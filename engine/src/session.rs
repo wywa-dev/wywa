@@ -97,9 +97,23 @@ pub struct FirstMessage {
     pub alt: Vec<u64>,
 }
 
+impl SessionSummary {
+    /// Every machine this session's record came from: its own, plus any whose identical copy the merge dropped.
+    pub fn machines(&self) -> Vec<u32> {
+        let mut v = Vec::with_capacity(1 + self.also_on.len());
+        v.push(self.machine);
+        v.extend(self.also_on.iter().copied());
+        v
+    }
+}
+
 pub struct SessionSummary {
     pub sample_route: bool,
     pub source: SourceId,
+    /// Machine index assigned during cross-machine merges (0 = local scan).
+    pub machine: u32,
+    /// Other machines that held an identical copy of this session, folded in by the merge's dedup.
+    pub also_on: Vec<u32>,
     pub id: String,
     /// True when `id` fell back to a non-canonical transcript filename or folder name and must be salted on export.
     pub id_from_filename: bool,
@@ -734,6 +748,8 @@ impl SessionAcc {
             s: SessionSummary {
                 sample_route: false,
                 source,
+                machine: 0,
+                also_on: Vec::new(),
                 id,
                 id_from_filename: false,
                 parent_from_filename: false,

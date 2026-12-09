@@ -1,6 +1,7 @@
 import type { Recap } from "../../schema/recap";
 import { allocate, rng, shuffleInPlace } from "./util";
 import { clockOf, dayNumber, parseDate, shortDate, validDate } from "./format";
+import type { CoverLost } from "./beats";
 
 /** Points that stand for data; dust fills the sky so a light history still has a sky. */
 export const MAX_DATA = 11000;
@@ -55,7 +56,7 @@ export interface Data {
    * `none`: no agent work to show. `gone`: with none, the records show it expired (render-native's clip, `no_records`): no
    * session on record, coverage partial, and every prompt without its session. Otherwise no work was measured.
    */
-  coverage: { partial: boolean; from: string; label: string; lost: { id: string; from: string | null }[]; none: boolean; gone: boolean };
+  coverage: { partial: boolean; from: string; label: string; lost: CoverLost[]; none: boolean; gone: boolean; multiMachine: boolean };
   r0: Float32Array;
   r1: Float32Array;
   r2: Float32Array;
@@ -310,10 +311,21 @@ export function derive(recap: Recap): Data {
    * `sources[]` records one, is the start the coverage note names; until then, the day its session records start.
    */
   const workFrom = (s: { sessionsFrom?: string; agentWorkFrom?: unknown }) => (validDate(s.agentWorkFrom) ? s.agentWorkFrom : s.sessionsFrom);
+  // A tool is noted when its records start late, are all gone, or (merged recaps) are gone on some machine only.
+  const late = (s: (typeof R.sources)[number]) => num(s.sessions) === 0 || (validDate(workFrom(s)) && workFrom(s)! > s.promptsFrom);
+  const goneSomewhere = (s: (typeof R.sources)[number]) => num(s.sessions) > 0 && validDate(workFrom(s)) && Number.isInteger(s.machinesWithoutRecords) && s.machinesWithoutRecords! > 0;
   const lost = (Array.isArray(R.sources) ? R.sources : [])
-    .filter((s) => !!s?.promptsFrom && validDate(s.promptsFrom) && (num(s.sessions) === 0 || (validDate(workFrom(s)) && workFrom(s)! > s.promptsFrom)))
-    .map((s) => ({ id: String(s.id), from: num(s.sessions) === 0 ? null : workFrom(s)! }));
+    .filter((s) => !!s?.promptsFrom && validDate(s.promptsFrom) && (late(s) || goneSomewhere(s)))
+    .map((s): CoverLost => ({
+      id: String(s.id),
+      from: num(s.sessions) === 0 ? null : workFrom(s)!,
+      late: late(s),
+      ...(Number.isInteger(s.machinesWithRecords) ? { withRecords: s.machinesWithRecords } : {}),
+      ...(Number.isInteger(s.machinesWithoutRecords) ? { withoutRecords: s.machinesWithoutRecords } : {}),
+    }));
 
+  const machines = R.engine?.machines;
+  const multiMachine = typeof machines === "number" && Number.isInteger(machines) && machines > 1;
   return {
     recap,
     seed,
@@ -337,7 +349,7 @@ export function derive(recap: Recap): Data {
     lateIdx,
     maxWarmDay: Math.max(1, ...days.map((d) => d.warmPoints)),
     maxCoolDay: Math.max(1, ...days.map((d) => d.coolPoints)),
-    coverage: { partial: !!cov?.partial, from: covFrom, label: covLabel, lost, none: minutes <= 0, gone },
+    coverage: { partial: !!cov?.partial, from: covFrom, label: covLabel, lost, none: minutes <= 0, gone, multiMachine },
     r0,
     r1,
     r2,

@@ -31,7 +31,12 @@ pub struct Month {
 pub struct Year {
     /// From the first qualifying month to the last, every calendar month between.
     pub months: Vec<Month>,
+    /// True when one or more sources had expired early records and were excluded from the comparison.
+    pub comparable: bool,
 }
+
+/// Safe footnote drawn on the then-and-now PNG when tools with expired early records are excluded.
+pub const COMPARABLE_NOTE: &str = "tools with complete records only";
 
 impl Year {
     pub fn first(&self) -> &Month {
@@ -187,7 +192,7 @@ pub fn year_of(r: &Recap) -> Option<Year> {
             }
         })
         .collect();
-    Some(Year { months })
+    Some(Year { months, comparable: comparable.is_some() })
 }
 
 /// As the scene draws it: one decimal under 100, whole above.
@@ -275,6 +280,13 @@ pub fn render(r: &Recap, look: &Look, shape: Shape) -> Option<Pixmap> {
     f.draw(&mut pix, &axis, &y.name(y.first(), true), chart.0 + slot / 2.0, chart.3 + 46.0, Align::Center, dim);
     f.draw(&mut pix, &axis, &y.name(y.last(), true), chart.1 - slot / 2.0, chart.3 + 46.0, Align::Center, dim);
 
+    // The scope note sits under the two month headings, across both columns, so it reads as a note on every pair;
+    // where the headings and the first pair are close, the pairs move down to make room.
+    let shift = match (y.comparable, shape) {
+        (false, _) | (true, Shape::Feed) => 0.0,
+        (true, Shape::Story) => 40.0,
+        (true, Shape::Wide) => 26.0,
+    };
     match shape {
         Shape::Story | Shape::Feed => {
             let story = matches!(shape, Shape::Story);
@@ -285,7 +297,12 @@ pub fn render(r: &Recap, look: &Look, shape: Shape) -> Option<Pixmap> {
             let hs = Style::new(look.w_title, if story { 40.0 } else { 36.0 });
             f.draw(&mut pix, &hs, &first, lx, head_y, Align::Center, dim);
             f.draw(&mut pix, &hs, &last, rx, head_y, Align::Center, ink);
+            if y.comparable {
+                let ns = Style::new(look.w_label, if story { 26.0 } else { 24.0 });
+                f.draw(&mut pix, &ns, COMPARABLE_NOTE, 540.0, head_y + if story { 46.0 } else { 40.0 }, Align::Center, col(look.dim, 0.85));
+            }
             for (i, ((a, b, label), (by, _))) in pairs.iter().zip(rows(shape)).enumerate() {
+                let by = by + shift;
                 let size = pair_size(f, look, shape, i, a, b);
                 f.draw(&mut pix, &num(size), a, lx, by, Align::Center, col(look.dim, 0.95));
                 f.draw(&mut pix, &num(size), b, rx, by, Align::Center, cool);
@@ -315,18 +332,24 @@ pub fn render(r: &Recap, look: &Look, shape: Shape) -> Option<Pixmap> {
             let hs = Style::new(look.w_title, 26.0);
             f.draw(&mut pix, &hs, &first, x, 128.0, Align::Left, dim);
             f.draw(&mut pix, &hs, &last, rx, 128.0, Align::Left, ink);
+            if y.comparable {
+                let ns = Style::new(look.w_label, 18.0);
+                let mid = (x + rx + f.width(&hs, &last)) / 2.0;
+                f.draw(&mut pix, &ns, COMPARABLE_NOTE, mid, 154.0, Align::Center, col(look.dim, 0.85));
+            }
             let ls = Style::new(look.w_label, WIDE_LABEL.0);
             for (i, ((a, b, label), (by, big))) in pairs.iter().zip(rows(shape)).enumerate() {
+                let by = by + shift;
                 let size = pair_size(f, look, shape, i, a, b);
                 f.draw(&mut pix, &num(size), a, x, by, Align::Left, col(look.dim, 0.95));
                 f.draw(&mut pix, &num(size), b, rx, by, Align::Left, cool);
                 arrow(&mut pix, x + f.width(&num(size), a) + 22.0, rx - 22.0, by - f.cap_height(size) / 2.0, 1.8, col(look.dim, 0.55));
                 f.draw(&mut pix, &ls, label, x, by + if big > 60.0 { 34.0 } else { 28.0 }, Align::Left, dim);
             }
-            rect(&mut pix, 1.0, x, 446.0, width, 1.0, rule);
+            rect(&mut pix, 1.0, x, if y.comparable { 468.0 } else { 446.0 }, width, 1.0, rule);
             let bs = f.fit(&Style::new(300.0, 60.0).track(look.track_brand), &brand, width);
-            f.draw(&mut pix, &Style::new(300.0, bs).track(look.track_brand), &brand, x, 520.0, Align::Left, ink);
-            command(f, &mut pix, look, x, 604.0, 46.0, warm, Align::Left);
+            f.draw(&mut pix, &Style::new(300.0, bs).track(look.track_brand), &brand, x, if y.comparable { 528.0 } else { 520.0 }, Align::Left, ink);
+            command(f, &mut pix, look, x, if y.comparable { 608.0 } else { 604.0 }, 46.0, warm, Align::Left);
         }
     }
     Some(pix)
@@ -565,6 +588,46 @@ mod tests {
             active_days: 10,
         });
         assert_eq!(shown(&with_union), Some(("January".into(), "March".into(), [s("1.0", "4.0"), s("1.0 h", "1.5 h"), s("1", "2")])));
+        assert!(year_of(&with_union).unwrap().comparable);
+        assert!(!year_of(&recap("2026-11-30", &CLIMB)).unwrap().comparable);
+
+        // The comparable PNG draws its scope note under the month headings, between the columns, and keeps inside
+        // X's safe band on wide.
+        let look = Look::bundled();
+        let plain = recap("2026-04-05", &[("2026-01", 1.0, 1.0, 1, 10, 20.0), ("2026-02", 1.0, 1.0, 1, 10, 20.0), ("2026-03", 4.0, 1.5, 2, 10, 20.0)]);
+        let bg = look.bg.map(|v| (v * 255.0).round() as u8);
+        let band_ink = |pix: &Pixmap, xs: std::ops::Range<usize>, ys: std::ops::Range<usize>| {
+            let w = pix.width() as usize;
+            let mut count = 0usize;
+            for y in ys {
+                for x in xs.clone() {
+                    let p = &pix.data()[(y * w + x) * 4..(y * w + x) * 4 + 3];
+                    if p.iter().zip(bg).any(|(&a, b)| a.abs_diff(b) > 25) {
+                        count += 1;
+                    }
+                }
+            }
+            count
+        };
+        for (shape, xs, ys) in [
+            (Shape::Story, 400..680, 940..972),
+            (Shape::Feed, 400..680, 540..566),
+            (Shape::Wide, 770..880, 140..158),
+        ] {
+            let p_comp = render(&with_union, &look, shape).unwrap();
+            let p_plain = render(&plain, &look, shape).unwrap();
+            assert!(band_ink(&p_comp, xs.clone(), ys.clone()) > 20, "{}: comparable card must draw the scope note", shape.file_name());
+            assert_eq!(band_ink(&p_plain, xs, ys), 0, "{}: non-comparable card must not draw a scope note", shape.file_name());
+        }
+        let wide = render(&with_union, &look, Shape::Wide).unwrap();
+        let (w, h) = (wide.width() as usize, wide.height() as usize);
+        let band = WIDE_SAFE_Y as usize;
+        for y in (0..band).chain(h - band..h) {
+            for x in 0..w {
+                let p = &wide.data()[(y * w + x) * 4..(y * w + x) * 4 + 3];
+                assert!(p.iter().all(|&v| v < 40), "comparable wide card drew in safe margin at ({x}, {y}): {p:?}");
+            }
+        }
     }
 
     /// The headline pair, scaled to a 270 px-wide thumbnail, keeps a cap height of at least 18 px on every size: what

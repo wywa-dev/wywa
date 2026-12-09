@@ -328,3 +328,42 @@ test("multi-machine recaps show the machine count on the opening sky and card br
   audit.on = false;
   expect(titleWords).toContain("2026 · 3 machines");
 });
+
+test("T.clip accounts for letterSpacing tracking and wide end card fits multi-machine brand without clipping", async () => {
+  const T = await import("../src/type");
+  let letterSpacing = "0px";
+  let fontSize = 44;
+  const ctx = {
+    get letterSpacing() {
+      return letterSpacing;
+    },
+    set letterSpacing(v: string) {
+      letterSpacing = v;
+    },
+    set font(v: string) {
+      const m = /(\d+(?:\.\d+)?)px/.exec(v);
+      if (m) fontSize = Number(m[1]);
+    },
+    measureText(s: string) {
+      const sp = Number.parseFloat(letterSpacing) || 0;
+      const width = s.length * (fontSize * 0.55) + Math.max(0, s.length - 1) * sp;
+      return { width, actualBoundingBoxAscent: fontSize * 0.72, actualBoundingBoxDescent: fontSize * 0.22 };
+    },
+  } as unknown as CanvasRenderingContext2D;
+
+  const str = "while you were away · 2026 · 12 machines";
+  const clipped = T.clip(ctx, str, 44, 300, 690, false, 0.04);
+  expect(T.measure(ctx, clipped, 44, 300, 0.04)).toBeLessThanOrEqual(690);
+  // Ignoring tracking leaves the clipped string wider than the column once tracking is applied.
+  const untracked = T.clip(ctx, str, 44, 300, 690, false, 0);
+  expect(T.measure(ctx, untracked, 44, 300, 0.04)).toBeGreaterThan(690);
+  expect(clipped.length).toBeLessThan(untracked.length);
+
+  // At min=28, 2 machines and 12 machines both shrink to fit inside 700 px without ellipsis.
+  for (const machines of [2, 12]) {
+    const line = `while you were away · 2026 · ${machines} machines`;
+    const fitted = T.fitLine(ctx, line, 78, 28, 300, 700, 0.02);
+    expect(fitted.s).toBe(line);
+    expect(T.measure(ctx, fitted.s, fitted.size, 300, 0.02)).toBeLessThanOrEqual(700);
+  }
+});

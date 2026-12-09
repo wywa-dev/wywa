@@ -4,19 +4,22 @@ import { basename, dirname, join } from "node:path";
 import { HEARTBEAT_MS, localHost, localOwner, lockOwnerScope, pidGone } from "./output-owner.js";
 import { ownedPrefix } from "./output-temps.js";
 import { removeTemporary, retrySharing } from "./sharing.js";
+import { dim, formatLocalTime, say, tty } from "./term.js";
 
 const MAX_AGE = 6 * 60 * 60_000;
 const recordName = "owner.json";
 const uuid = "[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}";
 const runIdPattern = new RegExp("^" + uuid + "$");
 const identityFilePattern = new RegExp("^identity-" + uuid + "\\.json$");
+const stateFilePattern = new RegExp("^state-" + uuid + "\\.json$");
 const held = new Set();
+const activeLocks = new Map();
 
 function openRecord(path, flags) {
   const stat = lstatSync(path);
   if (stat.isDirectory()) {
     const names = readdirSync(path);
-    if (!names.includes(recordName) || names.some((name) => name !== recordName && !identityFilePattern.test(name))) return;
+    if (!names.includes(recordName) || names.some((name) => name !== recordName && !identityFilePattern.test(name) && !stateFilePattern.test(name))) return;
     path = join(path, recordName);
     if (!lstatSync(path).isFile()) return;
   } else if (!stat.isFile()) return;
@@ -47,6 +50,7 @@ function readRecord(fd) {
 }
 
 const identityFile = (path, runId) => join(path, "identity-" + runId + ".json");
+const stateFile = (path, runId) => join(path, "state-" + runId + ".json");
 
 function readIdentity(path, runId) {
   try {
@@ -62,13 +66,34 @@ function readIdentity(path, runId) {
   } catch {}
 }
 
+function readState(path, runId) {
+  try {
+    const file = stateFile(path, runId);
+    if (!lstatSync(file).isFile()) return;
+    const fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    try {
+      const data = readJson(fd) ?? {};
+      const out = {};
+      if (data.servingMode === "loopback" || data.servingMode === "tailnet") out.servingMode = data.servingMode;
+      if (Number.isFinite(data.servingUntil) && data.servingUntil > 0 && data.servingUntil <= 8.64e15) {
+        out.servingUntil = data.servingUntil;
+      }
+      return out;
+    } finally {
+      closeSync(fd);
+    }
+  } catch {}
+}
+
 function readLock(path) {
   try {
     const fd = openRecord(path, constants.O_RDONLY);
     if (fd === undefined) return null;
     try {
       const record = readRecord(fd);
-      return record?.runId ? { ...record, ...readIdentity(path, record.runId) } : record;
+      return record?.runId
+        ? { ...record, ...readIdentity(path, record.runId), ...readState(path, record.runId) }
+        : record;
     }
     finally { closeSync(fd); }
   } catch (error) {
@@ -81,9 +106,9 @@ async function stale(record, filesystemNow) {
   const heartbeatAge = filesystemNow - record.mtimeMs;
   if (heartbeatAge > MAX_AGE) return true;
   if (!record.runId || record.host !== localHost) return false;
-  if (!record.machine) return record.pid === process.pid && heartbeatAge > 2 * HEARTBEAT_MS;
-  if (!record.boot) return false;
   const deadPid = record.pid === process.pid || pidGone(record.pid);
+  if (!record.machine) return deadPid && heartbeatAge > 2 * HEARTBEAT_MS;
+  if (!record.boot) return false;
   const scope = await lockOwnerScope(record, heartbeatAge, deadPid);
   return scope === "previous-boot" || (scope === "local" && deadPid);
 }
@@ -94,8 +119,33 @@ const sameLock = (a, b) => a && b && a.pid === b.pid && a.startedAt === b.starte
     && a.firmware === b.firmware && a.bootTime === b.bootTime));
 
 function locked(path, owner) {
-  const start = owner ? new Date(owner.startedAt).toISOString() : "unknown";
-  return new Error(`the output folder is locked by ${path} (pid ${owner?.pid ?? "unknown"}, started ${start}). It is safe to delete the lock if no wywa is running for this folder.`);
+  if (!owner) {
+    return new Error(`the output folder is locked by ${path} (pid unknown, started unknown). It is safe to delete the lock if no wywa is running for this folder.`);
+  }
+  if (owner.host === localHost) {
+    const alive = !pidGone(owner.pid);
+    if (alive) {
+      const started = formatLocalTime(owner.startedAt);
+      if (owner.servingUntil) {
+        return new Error(
+          `the output folder is locked by a running wywa (pid ${owner.pid}, started ${started}, serving until ${formatLocalTime(owner.servingUntil)}; ${path}). Wait for it to stop, stop it with \`kill ${owner.pid}\`, or pass --out-dir DIR.`,
+        );
+      }
+      if (owner.servingMode) {
+        return new Error(
+          `the output folder is locked by a running wywa (pid ${owner.pid}, started ${started}, serving the story; ${path}). Press q in that terminal, stop it with \`kill ${owner.pid}\`, or pass --out-dir DIR.`,
+        );
+      }
+      return new Error(
+        `the output folder is locked by a running wywa (pid ${owner.pid}, started ${started}; ${path}). Wait for it to finish, stop it with \`kill ${owner.pid}\`, or pass --out-dir DIR.`,
+      );
+    }
+    return new Error(
+      `the output folder is locked by ${path} (pid ${owner.pid}, started ${new Date(owner.startedAt).toISOString()}; pid is not running). It is safe to delete the lock if no wywa is running for this folder.`,
+    );
+  }
+  const start = new Date(owner.startedAt).toISOString();
+  return new Error(`the output folder is locked by ${path} (pid ${owner.pid}, started ${start}). It is safe to delete the lock if no wywa is running for this folder.`);
 }
 
 const retiredPrefix = (lock) => `${lock}.retired-`;
@@ -164,6 +214,34 @@ async function recordIdentity(lock, owner) {
   }
 }
 
+/** Records live serving metadata on an active lock held by this process, or clears it when `state` is null. */
+export function updateLockState(lock, state) {
+  const owner = activeLocks.get(lock);
+  if (!owner?.runId) return;
+  try {
+    for (const path of [lock, ...retiredLocks(lock)]) {
+      if (!sameLock(readLock(path), owner)) continue;
+      const file = stateFile(path, owner.runId);
+      if (!state) {
+        removeTemporary(file);
+        return;
+      }
+      const payload = {};
+      if (state.servingMode === "loopback" || state.servingMode === "tailnet") payload.servingMode = state.servingMode;
+      if (Number.isFinite(state.servingUntil) && state.servingUntil > 0 && state.servingUntil <= 8.64e15) {
+        payload.servingUntil = state.servingUntil;
+      }
+      const fd = openSync(file, constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | (constants.O_NOFOLLOW ?? 0), 0o600);
+      try {
+        writeFileSync(fd, JSON.stringify(payload));
+      } finally {
+        closeSync(fd);
+      }
+      return;
+    }
+  } catch {}
+}
+
 export async function lockOutput(lock) {
   const owner = { pid: process.pid, startedAt: Date.now(), host: localHost, runId: randomUUID() };
   const temp = mkdtempSync(ownedPrefix(`${lock}.new-`));
@@ -191,6 +269,9 @@ export async function lockOutput(lock) {
           const moved = readLock(path);
           if (!sameLock(moved, observed) || !await stale(moved, filesystemNow)) throw locked(path, moved);
           removeTemporary(path, { recursive: true });
+          const note = `Reclaimed stale lock from previous run (pid ${observed.pid}).`;
+          if (tty) say(`  ${dim(note)}`);
+          else process.stderr.write(`wywa: ${note.charAt(0).toLowerCase()}${note.slice(1)}\n`);
         }
       }
       if (!publish()) throw locked(lock, readLock(lock));
@@ -209,6 +290,7 @@ export async function lockOutput(lock) {
       throw error;
     }
     held.add(owner.runId);
+    activeLocks.set(lock, owner);
     // The reading page can open before platform probes run. The run ID keeps their result with this lock.
     setImmediate(() => { recordIdentity(lock, owner).catch(() => {}); });
     const timer = setInterval(() => heartbeat(lock, owner), HEARTBEAT_MS).unref();
@@ -216,6 +298,7 @@ export async function lockOutput(lock) {
       clearInterval(timer);
       release(lock, owner);
       held.delete(owner.runId);
+      activeLocks.delete(lock);
     });
   } finally {
     removeTemporary(temp, { recursive: true });

@@ -253,6 +253,12 @@ try {
             checkedBoxes += m.boxes.length;
             const where = `${job.name} ${job.shape} ${m.beat}@${m.ms}`;
             for (const b of m.boxes) if (b.a > 0.25 && (b.x0 < MARGIN || b.x1 > FW - MARGIN || b.y0 < 0 || b.y1 > FH)) violations.push(`${where}: off the frame ${JSON.stringify(b.s)}`);
+            if (m.beat === "card") {
+              for (const b of m.boxes.filter((b) => b.a > 0.25)) {
+                if (b.s.endsWith("…")) violations.push(`${where}: clipped end-card line ${JSON.stringify(b.s)}`);
+                if (job.shape === "wide" && b.s.startsWith("while you were away") && b.x1 > 140 + 700 + 1) violations.push(`${where}: brand past column (${Math.round(b.x1)} > 840) ${JSON.stringify(b.s)}`);
+              }
+            }
             // A scene's note stands centred on its column, and on portrait at least NOTE_EDGE in from each side.
             for (const b of m.boxes.filter((b) => b.note && b.a > 0.25)) {
               if (Math.abs((b.x0 + b.x1) / 2 - COLUMN[job.shape]) > 3) violations.push(`${where}: note off its column's centre ${JSON.stringify(b.s)}`);

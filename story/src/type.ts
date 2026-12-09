@@ -178,17 +178,19 @@ function fitWrapLines(ctx: Ctx, clean: string, size: number, minSize: number, we
 }
 
 /** Shorten one line to `maxWidth`, ending in an ellipsis when cut. */
-export function clip(ctx: Ctx, str: string, size: number, weight: number, maxWidth: number, forceEllipsis = false): string {
-  if (measure(ctx, str, size, weight) <= maxWidth && !(forceEllipsis && !str.endsWith("…"))) return str;
+export function clip(ctx: Ctx, str: string, size: number, weight: number, maxWidth: number, forceEllipsis = false, tracking = 0): string {
+  if (measure(ctx, str, size, weight, tracking) <= maxWidth && !(forceEllipsis && !str.endsWith("…"))) return str;
   let s = str.replace(/…$/, "");
-  while (s.length > 1 && measure(ctx, `${s}…`, size, weight) > maxWidth) s = s.slice(0, -1);
+  while (s.length > 1 && measure(ctx, `${s}…`, size, weight, tracking) > maxWidth) s = s.slice(0, -1);
   return `${s.replace(/[\s,.;:]+$/, "")}…`;
 }
 
 /** Fit a single line: shrink to `minSize`, then cut with an ellipsis. */
-export function fitLine(ctx: Ctx, str: string, size: number, minSize: number, weight: number, maxWidth: number): { s: string; size: number } {
-  const fitted = Math.max(minSize, fitSize(ctx, str, size, maxWidth, weight));
-  return { s: clip(ctx, str, fitted, weight, maxWidth), size: fitted };
+export function fitLine(ctx: Ctx, str: string, size: number, minSize: number, weight: number, maxWidth: number, tracking = 0): { s: string; size: number } {
+  const w = measure(ctx, str, size, weight, tracking);
+  let fitted = w > maxWidth ? Math.max(minSize, Math.floor((size * maxWidth) / w)) : size;
+  while (fitted > minSize && measure(ctx, str, fitted, weight, tracking) > maxWidth) fitted--;
+  return { s: clip(ctx, str, fitted, weight, maxWidth, false, tracking), size: fitted };
 }
 
 /**

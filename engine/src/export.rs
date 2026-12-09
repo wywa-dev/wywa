@@ -370,6 +370,13 @@ pub struct ExportPeriod {
     pub to_ms: Option<Ms>,
 }
 
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportExactWindow {
+    pub from_ms: Ms,
+    pub to_ms: Ms,
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportExcluded {
@@ -581,6 +588,8 @@ pub struct ExportDoc {
     pub case_folding: bool,
     pub salt_check: String,
     pub period: ExportPeriod,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exact_window: Option<ExportExactWindow>,
     pub homes: BTreeMap<String, u64>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub retention_days: BTreeMap<String, u64>,
@@ -916,6 +925,7 @@ pub struct ExportInput<'a> {
     pub to: NaiveDate,
     pub from_ms: Ms,
     pub to_ms: Ms,
+    pub exact_window: Option<ExportExactWindow>,
     pub home: &'a str,
     pub machine_id: String,
     pub salt: ExportSalt,
@@ -1288,6 +1298,7 @@ pub fn build(input: ExportInput<'_>) -> ExportDoc {
             from_ms: Some(input.from_ms),
             to_ms: Some(input.to_ms),
         },
+        exact_window: input.exact_window,
         homes,
         retention_days,
         app_record: input.app.is_some(),
@@ -1510,6 +1521,7 @@ pub struct ValidatedImport {
     pub to: NaiveDate,
     pub from_ms: Option<Ms>,
     pub to_ms: Option<Ms>,
+    pub exact_window: Option<ExportExactWindow>,
     pub homes: [u64; SourceId::ALL.len()],
     pub retention_days: [Option<u64>; SourceId::ALL.len()],
     pub app_record: bool,
@@ -1521,26 +1533,72 @@ pub struct ValidatedImport {
     pub t3: Option<AppRecord>,
 }
 
+/// Returns an error reason when an `--exact-window` export is imported into a scan whose `[from_ms, to_ms]` differs.
+pub fn exact_window_mismatch_reason(imp: &ValidatedImport, from_ms: Ms, to_ms: Ms) -> Option<String> {
+    let ew = imp.exact_window?;
+    if ew.from_ms != from_ms || ew.to_ms != to_ms {
+        Some(format!(
+            "export was built with --exact-window for {}..{} (ms {}..{}) and cannot be imported into a different scan window (ms {}..{}); re-export without --exact-window or match the scan period",
+            imp.from, imp.to, ew.from_ms, ew.to_ms, from_ms, to_ms
+        ))
+    } else {
+        None
+    }
+}
+
 /// Reads and strictly validates an exported session file. Refuses any incompatible schema version plainly.
 pub fn read_file(path: &Path) -> Result<ValidatedImport, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("could not read export {}: {e}", path.display()))?;
     parse_bytes(&bytes).map_err(|e| format!("{}: {e}", path.display()))
 }
 
+#[derive(Deserialize)]
+struct SchemaProbe {
+    #[serde(default)]
+    schema: Option<serde_json::Value>,
+}
+
 pub fn parse_bytes(bytes: &[u8]) -> Result<ValidatedImport, String> {
-    let raw: serde_json::Value = serde_json::from_slice(bytes).map_err(|e| format!("invalid export JSON: {e}"))?;
-    let obj = raw.as_object().ok_or("export must be a JSON object")?;
-    let schema = obj
-        .get("schema")
-        .and_then(serde_json::Value::as_u64)
-        .ok_or_else(|| format!("missing or invalid export schema version (expected {EXPORT_SCHEMA_VERSION})"))?;
-    if schema != EXPORT_SCHEMA_VERSION as u64 {
-        return Err(format!(
-            "export schema version {schema} is not supported (expected {EXPORT_SCHEMA_VERSION})"
-        ));
+    match serde_json::from_slice::<ExportDoc>(bytes) {
+        Ok(doc) => {
+            if doc.schema != EXPORT_SCHEMA_VERSION {
+                return Err(format!(
+                    "export schema version {} is not supported (expected {EXPORT_SCHEMA_VERSION})",
+                    doc.schema
+                ));
+            }
+            validate(doc)
+        }
+        Err(doc_err) => {
+            let trimmed = bytes
+                .iter()
+                .position(|b| !b.is_ascii_whitespace())
+                .map_or(&[][..], |i| &bytes[i..]);
+            if !trimmed.starts_with(b"{") {
+                if serde_json::from_slice::<serde::de::IgnoredAny>(bytes).is_ok() {
+                    return Err("export must be a JSON object".into());
+                }
+                return Err(format!("invalid export JSON: {doc_err}"));
+            }
+            if let Ok(probe) = serde_json::from_slice::<SchemaProbe>(bytes) {
+                match probe.schema.and_then(|v| v.as_u64()) {
+                    Some(schema) if schema != EXPORT_SCHEMA_VERSION as u64 => {
+                        return Err(format!(
+                            "export schema version {schema} is not supported (expected {EXPORT_SCHEMA_VERSION})"
+                        ));
+                    }
+                    None => {
+                        return Err(format!(
+                            "missing or invalid export schema version (expected {EXPORT_SCHEMA_VERSION})"
+                        ));
+                    }
+                    Some(_) => {}
+                }
+                return Err(format!("invalid export format: {doc_err}"));
+            }
+            Err(format!("invalid export JSON: {doc_err}"))
+        }
     }
-    let doc: ExportDoc = serde_json::from_value(raw).map_err(|e| format!("invalid export format: {e}"))?;
-    validate(doc)
 }
 
 fn validate(doc: ExportDoc) -> Result<ValidatedImport, String> {
@@ -1565,6 +1623,13 @@ fn validate(doc: ExportDoc) -> Result<ValidatedImport, String> {
     if let (Some(a), Some(b)) = (doc.period.from_ms, doc.period.to_ms) {
         if a > b {
             return Err("export period.fromMs is after period.toMs".into());
+        }
+    }
+    if let Some(ew) = doc.exact_window {
+        check_ts(ew.from_ms, "exactWindow.fromMs")?;
+        check_ts(ew.to_ms, "exactWindow.toMs")?;
+        if ew.from_ms > ew.to_ms {
+            return Err("export exactWindow.fromMs is after exactWindow.toMs".into());
         }
     }
     if doc.skipped_records > MAX_SKIPPED_OR_TRUNCATED || doc.truncated_records > MAX_SKIPPED_OR_TRUNCATED {
@@ -1849,6 +1914,8 @@ fn validate(doc: ExportDoc) -> Result<ValidatedImport, String> {
         sessions.push(SessionSummary {
             sample_route: es.sample_route,
             source,
+            machine: 0,
+            also_on: Vec::new(),
             id: es.id,
             id_from_filename: false,
             parent_from_filename: false,
@@ -1863,7 +1930,7 @@ fn validate(doc: ExportDoc) -> Result<ValidatedImport, String> {
             precomputed_project: Some(project),
             precomputed_file_keys: Some(file_keys),
             precomputed_file_keys_folded: (!file_keys_folded.is_empty()).then_some(file_keys_folded),
-            precomputed_file_edits: Some(file_edits),
+            precomputed_file_edits: (!file_edits.is_empty()).then_some(file_edits),
             precomputed_file_edits_folded: (!file_edits_folded.is_empty()).then_some(file_edits_folded),
             client: None,
             msgs,
@@ -1915,6 +1982,7 @@ fn validate(doc: ExportDoc) -> Result<ValidatedImport, String> {
         }
         history.push(history::Entry {
             source,
+            machine: 0,
             session: he.session,
             msg: import_msg(&he.msg)?,
             project: None,
@@ -1935,7 +2003,7 @@ fn validate(doc: ExportDoc) -> Result<ValidatedImport, String> {
                 for m in ts.messages {
                     check_ts(m.ts, "t3.message.ts")?;
                     let key = parse_hex_u64(&m.key, "t3.message.key")?;
-                    messages.push(T3Msg { rowid: 0, key, ts: m.ts, who: parse_who(&m.who)?, correction: m.correction });
+                    messages.push(T3Msg { rowid: 0, key, ts: m.ts, who: parse_who(&m.who)?, correction: m.correction, machine: 0 });
                 }
                 for &st in &ts.stops {
                     check_ts(st, "t3.stop")?;
@@ -1948,7 +2016,7 @@ fn validate(doc: ExportDoc) -> Result<ValidatedImport, String> {
             for m in t.unplaced {
                 check_ts(m.ts, "t3.unplaced.ts")?;
                 let key = parse_hex_u64(&m.key, "t3.unplaced.key")?;
-                app.unplaced.push(T3Msg { rowid: 0, key, ts: m.ts, who: parse_who(&m.who)?, correction: m.correction });
+                app.unplaced.push(T3Msg { rowid: 0, key, ts: m.ts, who: parse_who(&m.who)?, correction: m.correction, machine: 0 });
             }
             Some(app)
         }
@@ -1963,6 +2031,7 @@ fn validate(doc: ExportDoc) -> Result<ValidatedImport, String> {
         to,
         from_ms: doc.period.from_ms,
         to_ms: doc.period.to_ms,
+        exact_window: doc.exact_window,
         homes,
         retention_days,
         app_record: doc.app_record,
@@ -2196,6 +2265,7 @@ pub struct MergeState {
     pub seen_machines: HashSet<String>,
     pub case_folding: bool,
     pub home_counts: [u64; SourceId::ALL.len()],
+    pub t3_homes: u64,
     pub retentions: [Option<u64>; SourceId::ALL.len()],
     pub skipped_records: u64,
     pub truncated_records: u64,
@@ -2232,10 +2302,11 @@ pub fn merge(state: &mut MergeState, imports: Vec<ValidatedImport>, from_ms: Ms,
             apply_case_folding(s);
         }
     }
-    let mut seen_across_machines: HashMap<(SourceId, String, u64), String> = HashMap::new();
-    for s in &state.sessions {
+    // Kept copy's id and its index in `state.sessions`, so a dropped copy's machine can join the kept one.
+    let mut seen_across_machines: HashMap<(SourceId, String, u64), (String, usize)> = HashMap::new();
+    for (i, s) in state.sessions.iter().enumerate() {
         let key = (s.source, normalized_session_id(s), session_content_hash(s));
-        seen_across_machines.entry(key).or_insert_with(|| s.id.clone());
+        seen_across_machines.entry(key).or_insert_with(|| (s.id.clone(), i));
     }
     let mut id_remap: HashMap<String, String> = HashMap::new();
     let mut hist_seen: HashSet<(SourceId, String, Ms)> = state
@@ -2244,11 +2315,25 @@ pub fn merge(state: &mut MergeState, imports: Vec<ValidatedImport>, from_ms: Ms,
         .map(|e| (e.source, e.session.to_ascii_lowercase(), e.msg.ts))
         .collect();
 
+    let mut machine_index: HashMap<String, u32> = HashMap::new();
+    let mut next_machine: u32 = if state.seen_machines.is_empty() { 0 } else { 1 };
+    for mid in &state.seen_machines {
+        machine_index.insert(mid.clone(), 0);
+    }
+
     for imp in imports {
+        let machine_idx = *machine_index.entry(imp.machine_id.clone()).or_insert_with(|| {
+            let idx = next_machine;
+            next_machine += 1;
+            idx
+        });
         let is_new_machine = state.seen_machines.insert(imp.machine_id.clone());
         if is_new_machine {
             for s in SourceId::ALL {
                 state.home_counts[s as usize] = state.home_counts[s as usize].saturating_add(imp.homes[s as usize]);
+            }
+            if imp.app_record || imp.t3.is_some() {
+                state.t3_homes = state.t3_homes.saturating_add(1);
             }
             state.skipped_records = state.skipped_records.saturating_add(imp.skipped_records);
             state.truncated_records = state.truncated_records.saturating_add(imp.truncated_records);
@@ -2263,8 +2348,9 @@ pub fn merge(state: &mut MergeState, imports: Vec<ValidatedImport>, from_ms: Ms,
         }
 
         // Only compare against machines seen *before* this import so same-machine sessions are never collapsed.
-        let mut batch_added: Vec<((SourceId, String, u64), String)> = Vec::new();
+        let mut batch_added: Vec<((SourceId, String, u64), (String, usize))> = Vec::new();
         for mut s in imp.sessions {
+            s.machine = machine_idx;
             if use_folded {
                 apply_case_folding(&mut s);
             }
@@ -2272,12 +2358,16 @@ pub fn merge(state: &mut MergeState, imports: Vec<ValidatedImport>, from_ms: Ms,
                 continue;
             }
             let key = (s.source, normalized_session_id(&s), session_content_hash(&s));
-            if let Some(existing_id) = seen_across_machines.get(&key) {
+            if let Some((existing_id, kept)) = seen_across_machines.get(&key) {
                 if s.id != *existing_id {
                     id_remap.insert(s.id.clone(), existing_id.clone());
                 }
+                let k = &mut state.sessions[*kept];
+                if k.machine != machine_idx && !k.also_on.contains(&machine_idx) {
+                    k.also_on.push(machine_idx);
+                }
             } else {
-                batch_added.push((key, s.id.clone()));
+                batch_added.push((key, (s.id.clone(), state.sessions.len())));
                 state.sessions.push(s);
             }
         }
@@ -2286,10 +2376,11 @@ pub fn merge(state: &mut MergeState, imports: Vec<ValidatedImport>, from_ms: Ms,
         }
 
         let mut batch_hist: Vec<(SourceId, String, Ms)> = Vec::new();
-        for e in imp.history {
+        for mut e in imp.history {
             if e.msg.ts < from_ms || e.msg.ts > to_ms {
                 continue;
             }
+            e.machine = machine_idx;
             let hkey = (e.source, e.session.to_ascii_lowercase(), e.msg.ts);
             if !hist_seen.contains(&hkey) {
                 batch_hist.push(hkey);
@@ -2300,7 +2391,7 @@ pub fn merge(state: &mut MergeState, imports: Vec<ValidatedImport>, from_ms: Ms,
 
         if let Some(imp_t3) = imp.t3 {
             let target = state.app.get_or_insert_with(AppRecord::default);
-            merge_app_record(target, imp_t3, from_ms, to_ms);
+            merge_app_record(target, imp_t3, machine_idx, from_ms, to_ms);
         } else if imp.app_record {
             state.app.get_or_insert_with(AppRecord::default);
         }
@@ -2382,9 +2473,12 @@ fn insert_t3_session(map: &mut HashMap<String, T3Session>, sid: String, mut inco
     }
 }
 
-fn merge_app_record(target: &mut AppRecord, incoming: AppRecord, from_ms: Ms, to_ms: Ms) {
+fn merge_app_record(target: &mut AppRecord, incoming: AppRecord, machine: u32, from_ms: Ms, to_ms: Ms) {
     for (sid, mut rec) in incoming.sessions {
         rec.messages.retain(|m| m.ts >= from_ms && m.ts <= to_ms);
+        for m in &mut rec.messages {
+            m.machine = machine;
+        }
         rec.stops.retain(|&ts| ts >= from_ms && ts <= to_ms);
         insert_t3_session(&mut target.sessions, sid, rec);
     }
@@ -2393,7 +2487,8 @@ fn merge_app_record(target: &mut AppRecord, incoming: AppRecord, from_ms: Ms, to
         .iter()
         .map(|m| (m.key, m.ts, who_id(m.who), m.correction))
         .collect();
-    for m in incoming.unplaced {
+    for mut m in incoming.unplaced {
+        m.machine = machine;
         if m.ts >= from_ms && m.ts <= to_ms && unplaced_seen.insert((m.key, m.ts, who_id(m.who), m.correction)) {
             target.unplaced.push(m);
         }

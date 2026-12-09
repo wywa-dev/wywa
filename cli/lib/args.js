@@ -37,7 +37,7 @@ Usage: npx wywa [options]
   --pi-route MODE       where smarter mode sends Pi sessions: direct (default), family or off
   --numbers             also print the numbers when output is not a terminal
   --no-download         Linux: skip downloads and use a verified cached copy if available
-  --yes-download        Linux, in a terminal: download it without asking
+  --yes-download        Linux: download Cisco's OpenH264 without asking (works without a terminal too)
   --openh264 off        Linux: disable Cisco's OpenH264 so wywa makes no clips
   --openh264 on         Linux: use it again, asking before any download
   --openh264 status     Linux: whether it is on, and what is downloaded
@@ -169,7 +169,7 @@ export function parseArgs(argv) {
     claude: [], codex: [], pi: [], hosts: [], imports: [],
     onlyDirs: false, here: false, link: false, yes: false, open: true,
     serve: null, serveTimeout: DEFAULT_SERVE_TIMEOUT_S,
-    listHosts: false, exportPath: null, tz: null, exportSalt: null, fromMs: null, toMs: null,
+    listHosts: false, exportPath: null, exactWindow: false, tz: null, exportSalt: null, fromMs: null, toMs: null,
     numbers: false, noDownload: false, yesDownload: false, verbose: false,
   };
   const value = (i, flag) => {
@@ -220,6 +220,7 @@ export function parseArgs(argv) {
       case "--to": o.to = date(value(i++, a), a); break;
       case "--from-ms": o.fromMs = parseEpochMs(value(i++, a), a); break;
       case "--to-ms": o.toMs = parseEpochMs(value(i++, a), a); break;
+      case "--exact-window": o.exactWindow = true; break;
       case "--tz": {
         const tz = validateTimezone(value(i++, a));
         if (!tz) throw new UsageError("--tz needs a valid IANA timezone name");
@@ -301,6 +302,9 @@ export function parseArgs(argv) {
   if (o.noDownload && o.yesDownload) throw new UsageError("--no-download and --yes-download contradict each other");
   if (o.yes && !o.link) throw new UsageError("--yes can only be used with --link");
   if (o.recap && (o.hosts.length || o.imports.length)) throw new UsageError("--host and --import cannot be used with --recap");
+  if (o.exactWindow && (!o.exportPath || o.fromMs === null || o.toMs === null)) {
+    throw new UsageError("--exact-window can only be used with --export, --from-ms and --to-ms");
+  }
   if (o.exportPath && (o.recap || o.hosts.length || o.imports.length || o.serve || o.link)) {
     throw new UsageError("--export cannot be combined with --recap, --host, --import, --serve or --link");
   }

@@ -74,6 +74,7 @@ const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? Math.
 export interface Facts {
   interruptions: number;
   records: Records;
+  multiMachine: boolean;
   tA: number;
   tB: number;
   span: number;
@@ -118,6 +119,7 @@ export function readTrust(d: Data): Facts {
   return {
     interruptions: num(R.trust?.interruptions?.count),
     records,
+    multiMachine: cov.multiMachine,
     tA,
     tB,
     span,
@@ -514,7 +516,7 @@ export function trust(c: Context, shape: Shape, prior: Prior) {
 
   const beat: Beat = {
     textFadeMs: TEXT_FADE,
-    more: ({ corrections }) => trustCopy(facts.interruptions, corrections, facts.records).more,
+    more: ({ corrections }) => trustCopy(facts.interruptions, corrections, facts.records, facts.multiMachine).more,
     fill: (t, out, rm) => stars.fill(out, Math.min(t, tm.ms), rm),
     light(t, rm) {
       if (t < 700) return blendLight(lightAtEnd(origin, rm), QUIET_LIGHT, ramp(t, 0, 700, smooth));
@@ -527,7 +529,7 @@ export function trust(c: Context, shape: Shape, prior: Prior) {
     text({ ctx, rm, corrections, stateFacts, note }, local, fade) {
       const t = Math.min(local, tm.ms);
       const at = (start: number, ms = 450) => fade * ramp(t, rm ? Math.min(start, RM_AT) : start, rm ? 0 : ms, smooth);
-      const copy = trustCopy(facts.interruptions, corrections, facts.records);
+      const copy = trustCopy(facts.interruptions, corrections, facts.records, facts.multiMachine);
       const hy = wide ? Col.GEO.wide.heroBase : 476;
       // The column's last line, for the scene's note to keep clear of.
       let end = -Infinity;

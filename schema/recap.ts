@@ -94,6 +94,10 @@ export interface SourceSummary {
   /** Days the client keeps session records, when its config says so (Claude Code's `cleanupPeriodDays`, 30 by default). */
   retentionDays?: number;
   lastActivity: LocalDate;
+  /** Merged recaps only: machines with this source's sessions in the period. */
+  machinesWithRecords?: number;
+  /** Merged recaps only: machines with this source's prompts in the period but none of its sessions. */
+  machinesWithoutRecords?: number;
 }
 
 /** All SAFE. */

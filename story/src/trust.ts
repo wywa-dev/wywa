@@ -31,23 +31,24 @@ export const FLICKERS = "Each red flicker is one of them.";
 export const FLICKERS_SAID = "Each red flicker is a time you stopped an agent mid-turn.";
 export const NEEDS_SMARTER = "Corrections need the smarter mode.";
 
-export function trustCopy(interruptions: number, corrections: SampledCorrections | null | undefined, records: Records): TrustCopy {
+export function trustCopy(interruptions: number, corrections: SampledCorrections | null | undefined, records: Records, multiMachine = false): TrustCopy {
   const c = corrections ?? null;
   const words = c && correctionWords(c);
+  const scope = multiMachine ? " on this machine" : "";
   /** Who read the sample: the note on the frame says how many messages, so this line never says it again. */
   const estimate = c ? `Each message in that sample was read by the agent that received it: ${readers(c)}.` : null;
-  const short = c ? `Corrections estimated from ${F.int(c.sampleSize)} of your messages.` : null;
+  const short = c ? `Corrections estimated from ${F.int(c.sampleSize)} of your messages${scope}.` : null;
   if (interruptions > 0) {
     const label = `${F.plural(interruptions, "time", "times")} you stopped an agent mid-turn.`;
     if (!words) return { hero: { count: interruptions }, statement: null, label, support: FLICKERS, supportIsRange: false, honesty: NEEDS_SMARTER, more: [] };
-    const support = `${words.range} of your messages corrected an agent${words.share ? `, ${words.share}` : ""}.`;
+    const support = `${words.range} of your messages${scope} corrected an agent${words.share ? `, ${words.share}` : ""}.`;
     return { hero: { count: interruptions }, statement: null, label, support, supportIsRange: true, honesty: short, more: [FLICKERS_SAID, estimate!] };
   }
   if (words)
     return {
       hero: { text: words.range },
       statement: null,
-      label: words.share ? `of your messages were corrections, ${words.share}.` : "of your messages were corrections.",
+      label: words.share ? `of your messages${scope} were corrections, ${words.share}.` : `of your messages${scope} were corrections.`,
       support: "No interruptions on record.",
       supportIsRange: false,
       honesty: short,

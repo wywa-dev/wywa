@@ -33,12 +33,12 @@ mod timeline;
 use authorship::{Start, Tier};
 use chrono::{Datelike, Local, NaiveDate};
 use event::SourceId;
-use std::io::{IsTerminal, Write};
+use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
-const USAGE: &str = "usage: wrapped scan [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--tz IANA] [--claude-dir DIR]... [--codex-dir DIR]... [--pi-dir DIR]... [--session-dir DIR] [--t3-db FILE] [--only-dirs] [--import FILE]... [--only-imports] [--salt HEX32] [--out FILE|-]
+const USAGE: &str = "usage: wrapped scan [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--tz IANA] [--claude-dir DIR]... [--codex-dir DIR]... [--pi-dir DIR]... [--session-dir DIR] [--t3-db FILE] [--only-dirs] [--import FILE]... [--imports-stdin] [--only-imports] [--salt HEX32] [--out FILE|-]
        wrapped export [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--from-ms MS --to-ms MS] [--tz IANA] [--salt HEX32] [--claude-dir DIR]... [--codex-dir DIR]... [--pi-dir DIR]... [--session-dir DIR] [--t3-db FILE] [--only-dirs] [--out FILE|-]
        wrapped validate-export FILE [--salt HEX32]
        wrapped bounds [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--tz IANA] [--each-day]
@@ -68,7 +68,9 @@ struct Args {
     t3_db: Option<PathBuf>,
     only_dirs: bool,
     imports: Vec<PathBuf>,
+    imports_stdin: bool,
     only_imports: bool,
+    exact_window: bool,
     out: PathBuf,
     no_app_record: bool,
     classification_out: Option<PathBuf>,
@@ -235,7 +237,9 @@ fn parse_args() -> Result<Args, String> {
         t3_db: None,
         only_dirs: false,
         imports: Vec::new(),
+        imports_stdin: false,
         only_imports: false,
+        exact_window: false,
         out: if command == Command::Export {
             PathBuf::from("-")
         } else {
@@ -311,7 +315,9 @@ fn parse_args() -> Result<Args, String> {
             "--t3-db" => a.t3_db = Some(it.next().ok_or("missing file")?.into()),
             "--only-dirs" => a.only_dirs = true,
             "--import" => a.imports.push(it.next().ok_or("missing export file")?.into()),
+            "--imports-stdin" => a.imports_stdin = true,
             "--only-imports" => a.only_imports = true,
+            "--exact-window" => a.exact_window = true,
             "--out" => a.out = it.next().ok_or("missing file")?.into(),
             "--no-app-record" => a.no_app_record = true,
             "--classification-out" => a.classification_out = Some(it.next().ok_or("missing file")?.into()),
@@ -347,11 +353,14 @@ fn parse_args() -> Result<Args, String> {
         (Some(_), None) | (None, Some(_)) => return Err("--from-ms and --to-ms must be given together".into()),
         _ => {}
     }
-    if a.command == Command::Export && (!a.sample.is_empty() || !a.imports.is_empty() || a.only_imports) {
-        return Err("export does not accept --sample, --import or --only-imports".into());
+    if a.command == Command::Export && (!a.sample.is_empty() || !a.imports.is_empty() || a.only_imports || a.imports_stdin) {
+        return Err("export does not accept --sample, --import, --imports-stdin or --only-imports".into());
     }
-    if a.only_imports && a.imports.is_empty() {
-        return Err("--only-imports needs at least one --import FILE".into());
+    if a.exact_window && (a.command != Command::Export || a.from_ms.is_none() || a.to_ms.is_none()) {
+        return Err("--exact-window requires export with --from-ms and --to-ms".into());
+    }
+    if a.only_imports && a.imports.is_empty() && !a.imports_stdin {
+        return Err("--only-imports needs at least one --import FILE or --imports-stdin".into());
     }
     if !a.sample.is_empty() && (a.out.as_os_str() != "-" || std::io::stdout().is_terminal() || a.classification_out.as_ref().is_some_and(|p| p.as_os_str() == "-")) {
         return Err("--sample needs piped recap output and no classification on stdout".into());
@@ -518,6 +527,10 @@ fn main() -> ExitCode {
             }
         }
         for (path, imp) in args.imports.iter().zip(&validated_imports) {
+            if let Some(reason) = export::exact_window_mismatch_reason(imp, from_ms, to_ms) {
+                eprintln!("{}: {reason}", path.display());
+                return ExitCode::from(2);
+            }
             let narrower_dates = imp.from > args.from || imp.to < args.to;
             let narrower_ms = imp.from_ms.is_some_and(|m| m > from_ms)
                 || (to_ms <= future_cutoff && imp.to_ms.is_some_and(|m| m < to_ms));
@@ -533,6 +546,103 @@ fn main() -> ExitCode {
             }
         }
     }
+    if args.imports_stdin && !args.only_imports && args.salt.is_none() {
+        eprintln!("cannot merge exported files with a local scan without a shared --salt (pass the same --export-salt when exporting and scanning, or use --host which coordinates it automatically)");
+        return ExitCode::from(2);
+    }
+    let stdin_thread = args.imports_stdin.then(|| {
+        let mut expected_check = args
+            .salt
+            .as_ref()
+            .map(export::ExportSalt::check_value)
+            .or_else(|| validated_imports.first().map(|i| i.salt_check.clone()));
+        let scan_from = args.from;
+        let scan_to = args.to;
+        let test_guard = env_dir("WYWO_TEST_HOME").and_then(|expected| {
+            let root = expected.canonicalize().ok()?;
+            let cwd = std::env::current_dir().ok()?;
+            Some((root, cwd))
+        });
+        std::thread::spawn(move || {
+            #[derive(serde::Deserialize)]
+            struct StdinEntry {
+                #[serde(default)]
+                seq: Option<usize>,
+                path: String,
+            }
+            let emit_skip = |path: &str, reason: &str| {
+                eprintln!("import-skipped: {}", serde_json::json!({ "path": path, "reason": reason }));
+            };
+            let mut loaded: Vec<(usize, usize, export::ValidatedImport)> = Vec::new();
+            let stdin = std::io::stdin();
+            for (arrival, line) in stdin.lock().lines().enumerate() {
+                let Ok(raw) = line else { break };
+                let trimmed = raw.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let (seq, path) = if trimmed.starts_with('{') {
+                    match serde_json::from_str::<StdinEntry>(trimmed) {
+                        Ok(entry) => (entry.seq.unwrap_or(arrival), entry.path),
+                        Err(_) => {
+                            emit_skip("", "invalid import entry on stdin");
+                            continue;
+                        }
+                    }
+                } else {
+                    (arrival, trimmed.to_string())
+                };
+                if let Some((root, cwd)) = &test_guard {
+                    if !inside_test_home(&cwd.join(&path), root) {
+                        emit_skip(&path, "test scan input paths must be inside WYWO_TEST_HOME");
+                        continue;
+                    }
+                }
+                let imp = match export::read_file(Path::new(&path)) {
+                    Ok(imp) => imp,
+                    Err(e) => {
+                        let prefix = format!("{path}: ");
+                        let io_prefix = format!("could not read export {path}: ");
+                        let reason = e
+                            .strip_prefix(&prefix)
+                            .map(str::to_string)
+                            .or_else(|| e.strip_prefix(&io_prefix).map(|s| format!("could not read export: {s}")))
+                            .unwrap_or(e);
+                        emit_skip(&path, &reason);
+                        continue;
+                    }
+                };
+                if let Some(expected) = expected_check.as_deref() {
+                    if imp.salt_check != expected {
+                        emit_skip(
+                            &path,
+                            "export was created with a different salt (re-export with the same --export-salt / --salt, or use --host)",
+                        );
+                        continue;
+                    }
+                } else {
+                    expected_check = Some(imp.salt_check.clone());
+                }
+                if let Some(reason) = export::exact_window_mismatch_reason(&imp, from_ms, to_ms) {
+                    emit_skip(&path, &reason);
+                    continue;
+                }
+                let narrower_dates = imp.from > scan_from || imp.to < scan_to;
+                let narrower_ms = imp.from_ms.is_some_and(|m| m > from_ms)
+                    || (to_ms <= future_cutoff && imp.to_ms.is_some_and(|m| m < to_ms));
+                if narrower_dates || narrower_ms {
+                    eprintln!(
+                        "warning: import {path} covers {}..{}, which is narrower than the scan period {scan_from}..{scan_to} (totals may be missing data)",
+                        imp.from,
+                        imp.to,
+                    );
+                }
+                loaded.push((seq, arrival, imp));
+            }
+            loaded.sort_by_key(|&(seq, arrival, _)| (seq, arrival));
+            loaded.into_iter().map(|(_, _, imp)| imp).collect::<Vec<_>>()
+        })
+    });
     let home_dir = PathBuf::from(home());
     let isolated_home = env_dir("WYWO_TEST_HOME").is_some();
     let found = if args.only_imports {
@@ -557,7 +667,8 @@ fn main() -> ExitCode {
     };
 
     let for_export = args.command == Command::Export;
-    let need_content_digest = for_export || !validated_imports.is_empty();
+    let record_clip_meta = for_export && !args.exact_window;
+    let need_content_digest = for_export || !validated_imports.is_empty() || args.imports_stdin;
 
     let t3_path = found.t3.clone().filter(|_| !args.no_app_record);
     let t3_thread = t3_path.map(|p| {
@@ -567,18 +678,18 @@ fn main() -> ExitCode {
         })
     });
     let oc_thread = found.opencode.clone().map(|p| {
-        std::thread::spawn(move || opencode::read_with_options(&p, from_ms, read_to, for_export))
+        std::thread::spawn(move || opencode::read_with_options(&p, from_ms, read_to, record_clip_meta))
     });
     let ag_paths = found.antigravity.clone();
     let ag_thread = (!ag_paths.is_empty()).then(|| {
-        std::thread::spawn(move || antigravity::read_with_options(&ag_paths, from_ms, read_to, for_export))
+        std::thread::spawn(move || antigravity::read_with_options(&ag_paths, from_ms, read_to, record_clip_meta))
     });
     let cur_thread = found.cursor.clone().map(|p| {
-        std::thread::spawn(move || cursor::read_with_options(&p, from_ms, read_to, for_export))
+        std::thread::spawn(move || cursor::read_with_options(&p, from_ms, read_to, record_clip_meta))
     });
     let gem_paths = found.gemini_cli.clone();
     let gem_thread = (!gem_paths.is_empty()).then(|| {
-        std::thread::spawn(move || gemini_cli::read_with_options(&gem_paths, from_ms, read_to, for_export))
+        std::thread::spawn(move || gemini_cli::read_with_options(&gem_paths, from_ms, read_to, record_clip_meta))
     });
 
     let jobs = scan::discover(&found.homes, from_ms);
@@ -621,7 +732,7 @@ fn main() -> ExitCode {
         args.pi_family,
         app_before_scan.as_ref().and_then(|(app, _, _)| app.as_ref()),
         need_content_digest,
-        for_export,
+        record_clip_meta,
     );
     let unreadable_files = scans.unreadable + unreadable_history;
     if !scans.excluded.is_empty() {
@@ -701,6 +812,7 @@ fn main() -> ExitCode {
             to: args.to,
             from_ms,
             to_ms: read_to,
+            exact_window: args.exact_window.then_some(export::ExportExactWindow { from_ms, to_ms }),
             home: &home(),
             machine_id: local_mid,
             salt,
@@ -722,7 +834,16 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
+    let stdin_wait_start = Instant::now();
+    if let Some(handle) = stdin_thread {
+        if let Ok(stdin_imports) = handle.join() {
+            validated_imports.extend(stdin_imports);
+        }
+    }
+    let stdin_wait = stdin_wait_start.elapsed();
+
     let mut machine_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut t3_homes = (!args.only_imports && app.is_some()) as u64;
     let mut excluded = scans.excluded;
     if !validated_imports.is_empty() {
         let mut seen_machines: std::collections::HashSet<String> = std::collections::HashSet::new();
@@ -745,6 +866,7 @@ fn main() -> ExitCode {
             app,
             excluded,
             home_counts,
+            t3_homes,
             retentions,
             skipped_records,
             truncated_records,
@@ -756,6 +878,7 @@ fn main() -> ExitCode {
         hist_entries = state.history;
         app = state.app;
         home_counts = state.home_counts;
+        t3_homes = state.t3_homes;
         retentions = state.retentions;
         skipped_records = state.skipped_records;
         truncated_records = state.truncated_records;
@@ -769,7 +892,7 @@ fn main() -> ExitCode {
 
     let bytes_on_disk = scans.bytes + hist_bytes + oc_bytes + ag_bytes + cur_bytes + gem_bytes;
     let n_files = scans.files + hist_files + oc_files + ag_files + cur_files + gem_files;
-    let homes_found = home_counts.iter().fold(0u64, |acc, &n| acc.saturating_add(n)).saturating_add(app.is_some() as u64);
+    let homes_found = home_counts.iter().fold(0u64, |acc, &n| acc.saturating_add(n)).saturating_add(t3_homes);
     let machines_count = machine_ids.len() as u64;
     let empty_worktrees = std::collections::HashMap::new();
     let (recap, extra) = analysis::build(analysis::Input {
@@ -791,7 +914,7 @@ fn main() -> ExitCode {
         },
         homes: home_counts,
         retention_days: retentions,
-        app_record: app.is_some(),
+        t3_homes,
         worktree_roots: app.as_ref().map_or(&empty_worktrees, |a| &a.worktree_roots),
         presence_window_minutes: analysis::PRESENCE_WINDOW_MINUTES,
         skipped_records,
@@ -846,6 +969,10 @@ fn main() -> ExitCode {
     }
     if truncated_records > 0 {
         eprintln!("truncated {truncated_records} oversized text records at adapter cap");
+    }
+    if args.imports_stdin {
+        let local_ms = t_analysis.saturating_sub(stdin_wait).as_millis() as u64;
+        eprintln!("local-scan-ms: {local_ms}");
     }
     if args.quiet {
         return ExitCode::SUCCESS;

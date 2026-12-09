@@ -35,7 +35,7 @@ const NEVER_WHY = "claims or implies you never stepped in; corrections are known
  * A scene's one coverage note (story/src/beats.ts `coverNote`): where its records start, then each tool's later start or
  * lost records, as one sentence. "Agent work since 8 Oct, Claude Code's since 23 Oct."
  */
-const COVER_NOTE = /^(Agent work|Time alone|Interruptions) since (\d{1,2} [A-Z][a-z]{2})(?:, (?:[A-Z][\w ]*'s since \d{1,2} [A-Z][a-z]{2}|[A-Z][\w ]*'s records are gone))*(?:; early [A-Z][\w ,]* records are missing)?\.$/;
+const COVER_NOTE = /^(Agent work|Time alone|Interruptions) since (\d{1,2} [A-Z][a-z]{2})(?:, (?:[A-Z][\w ]*'s (?:on all machines )?since \d{1,2} [A-Z][a-z]{2}(?:, its records gone on (?:one|\d+) machines?)?|[A-Z][\w ]*'s records are gone))*(?:; early [A-Z][\w ,]* records are missing)?\.$/;
 
 /** The Dispatcher's evidence: whole sessions agents started, as a share of whole sessions. */
 const WHOLE = /^Whole sessions agents started: (\d+)%\.?$/;
@@ -222,8 +222,8 @@ const LINES = [
   [/^Corrections: about 1 in [\d,]+ of your messages, \d+(–\d+)?%$/, { stepped: "some", corrected: "some" }],
   [/^Corrections: [1-9]\d*(–\d+)?% of your messages$/, { stepped: "some", corrected: "some" }],
   [/^Corrections: up to \d+% of your messages$/, {}],
-  [/^of your messages were corrections, about 1 in [\d,]+\.$/, { stepped: "some", corrected: "some" }],
-  [/^of your messages were corrections\.$/, {}],
+  [/^of your messages(?: on this machine)? were corrections, about 1 in [\d,]+\.$/, { stepped: "some", corrected: "some" }],
+  [/^of your messages(?: on this machine)? were corrections\.$/, {}],
   [/^Corrections: an estimate from [\d,]+ of your messages to .+, each read by the agent that received it\.$/, {}],
   [/^Each message in that sample was read by the agent that received it: .+\.$/, {}],
   [/^Each red flicker is a time you stopped an agent mid-turn\.$/, { stepped: "some", interrupted: "some" }],
@@ -244,7 +244,7 @@ const LINES = [
   [/^Your agents never overlapped(?: on .+)?\.$/, { fleet: "one" }],
   [/^you started$/, {}],
   [/^[\d,]+ of the day's(?: [\d,]+)? sessions shown\.$/, {}],
-  [/^Other agents wrote (?:about )?\d+(–\d+)?% of the instructions your agents got\.$/, {}],
+  [/^Other agents wrote (?:about )?\d+(–\d+)?% of the instructions your agents got(?: on this machine)?\.$/, {}],
   [/^Of the (?:day's )?[\d,]+ sessions?(?: that day| shown)?, (?:you started [\d,]+)?(?:,? ?(?:and )?agents started ([\d,]+))?(?:,? ?(?:and )?scripts started [\d,]+)?\.(?: For [\d,]+, the records don't say who did\.)?$/, (m) => (m[1] && num(m[1]) > 0 ? { started: "some" } : {})],
   [/^started by scripts$/, {}],
   [/^[\d,]+ sessions? (?:this year|since [A-Z][a-z]{2} \d{4}) (was a scripted run|were scripted runs)\.$/, {}],
@@ -259,9 +259,9 @@ const LINES = [
   [/^Of the day's [\d,]+ sessions, agents started ([\d,]+)(?: and scripts started [\d,]+)?; you started the other [\d,]+, or the records don't say who did\.$/, (m) => (num(m[1]) > 0 ? { started: "some" } : {})],
   [/^Lit here: that day's deepest, .+ deep\.$/, { started: "some" }],
   [/^Each red flicker is one of them\.$/, { stepped: "some", interrupted: "some" }],
-  [/^[1-9]\d*(–\d+)?% of your messages corrected an agent(?:, about 1 in [\d,]+)?\.$/, { stepped: "some", corrected: "some" }],
-  [/^up to \d+% of your messages corrected an agent\.$/, {}],
-  [/^Corrections estimated from [\d,]+ of your messages\.$/, {}],
+  [/^[1-9]\d*(–\d+)?% of your messages(?: on this machine)? corrected an agent(?:, about 1 in [\d,]+)?\.$/, { stepped: "some", corrected: "some" }],
+  [/^up to \d+% of your messages(?: on this machine)? corrected an agent\.$/, {}],
+  [/^Corrections estimated from [\d,]+ of your messages(?: on this machine)?\.$/, {}],
   [/^Warm is your prompts, cool is their time alone\.$/, { alone: "some" }],
   [/^Warm is your prompts\.$/, {}],
   [/^Early [A-Z][\w ,]* records are missing\.$/, {}],

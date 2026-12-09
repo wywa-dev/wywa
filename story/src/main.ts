@@ -8,7 +8,7 @@ import { CARD_SHAPES, CARD_SPECS, type CardShape } from "./card";
 import { FOOT, HINT_MS, HINT_FADE_MS, HINT_REDUCED_FADE_MS, WORDS_TOP } from "./column";
 import { Fullscreen } from "./fullscreen";
 import { FULLSCREEN_LABELS, SOUND_LABELS, type SoundLabel } from "./labels";
-import { detailOf, notesFor, slotOf, type AgentInsights, type InsightsSlot } from "./insights";
+import { detailCardBadge, detailOf, detailPortraitNote, detailProjectsBadge, detailSceneBadge, notesFor, slotOf, type AgentInsights, type InsightsSlot } from "./insights";
 import { Renderer, WEBGL_FAILED } from "./gl";
 import { PLAY_STILL_MS, PlayScreen } from "./play-screen";
 import { ReadingScreen, type Reading } from "./reading";
@@ -438,7 +438,9 @@ function showNotes() {
   const base = story?.synthesis ?? fallback?.synthesis;
   notesBtn.hidden = !base;
   if (!base) return setNotesOpen(false);
-  const d = detailOf(base, latestNotes, hideBox.checked);
+  const machines = (window.story?.recap ?? fallbackRecap)?.engine?.machines;
+  const multiMachine = typeof machines === "number" && Number.isInteger(machines) && machines > 1;
+  const d = detailOf(base, latestNotes, hideBox.checked, multiMachine);
   const key = JSON.stringify(d);
   if (key === notesShown) return;
   notesShown = key;
@@ -463,13 +465,13 @@ function showNotes() {
   portrait.textContent = d.portrait;
   const by = document.createElement("p");
   by.className = "notes-by";
-  by.textContent = d.portraitBy === "agent" ? "In your own agent's words, from the sessions it already had." : "Read from your recap by fixed rules.";
+  by.textContent = detailPortraitNote(d);
   notesList.replaceChildren(
     portrait,
     by,
-    ...d.cards.map((x) => item(x.title, x.body, [x.by === "rules" ? "" : x.by, x.personal ? "personal" : ""].filter(Boolean).join(" · "))),
-    ...d.scenes.map((x) => item(SCENE_TITLES[x.scene], x.text, x.personal ? "personal" : "")),
-    ...(d.projects.length ? [item("What you built", d.projects.map((p) => `${p.label}: ${p.summary}`).join(" · "), "personal")] : []),
+    ...d.cards.map((x) => item(x.title, x.body, detailCardBadge(x, d.multiMachine))),
+    ...d.scenes.map((x) => item(SCENE_TITLES[x.scene], x.text, detailSceneBadge(x, d.multiMachine))),
+    ...(d.projects.length ? [item("What you built", d.projects.map((p) => `${p.label}: ${p.summary}`).join(" · "), detailProjectsBadge(d.multiMachine))] : []),
   );
 }
 
@@ -535,6 +537,7 @@ trapKeys(notesSheet, () => setNotesOpen(false));
  * from scenes planned without WebGL. It is written again whenever personal text is shown or hidden or notes arrive.
  */
 let fallback: Awaited<ReturnType<typeof storyWords>> | null = null;
+let fallbackRecap: Recap | null = null;
 const told = (): Told | null => story ?? fallback;
 const textOpen = () => textView.open;
 function showText() {
@@ -1478,6 +1481,7 @@ async function offerText(recap: Recap, generation: number) {
     const words = await storyWords(recap, shape, () => ({ hidePersonal: hideBox.checked, reducedMotion: reduced() }));
     if (generation !== loadGeneration) return;
     fallback = words;
+    fallbackRecap = recap;
     fallback.setNotes(latestNotes);
     readBtn.hidden = false;
     readBtn.classList.add("shown");

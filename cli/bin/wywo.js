@@ -1,32 +1,33 @@
 #!/usr/bin/env node
 import { randomBytes, randomUUID } from "node:crypto";
-import { closeSync, existsSync, lstatSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, lstatSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { stripVTControlCharacters } from "node:util";
 import { smarterMode } from "../lib/agent/mode.js";
 import { agentHome } from "../lib/agent/service.js";
 import { HELP, parseArgs, UsageError } from "../lib/args.js";
 import { bin, binDir, PLATFORM, platformName, platformPackage, SUPPORTED, supportedNames } from "../lib/bins.js";
-import { evidenceScan, exportScan, scan } from "../lib/engine.js";
+import { evidenceScan, exportScan, scan, startScan } from "../lib/engine.js";
 import { composeUrls, facts, POST_UPLOAD_PROMISE, postText } from "../lib/facts.js";
 import { findHomes, homeCount, searchedPaths } from "../lib/homes.js";
-import { enginePeriodMs, fetchAllHosts, sanitizeHostReason } from "../lib/hosts.js";
+import { enginePeriodMs, fetchAllHosts, matchSshAliasesToPeers, sanitizeHostHint, sanitizeHostReason, validateHostPackage } from "../lib/hosts.js";
 import { LINKS_OFF, linksEnabled, makeLink, postLinks, removeLink } from "../lib/link.js";
+import { pidGone } from "../lib/output-owner.js";
 import { canOpenBrowser, openFile, openReadingPage, pageKeys, readTemplate, writePage } from "../lib/page.js";
 import { openh264For, openh264Switch } from "../lib/openh264.js";
 import { startPostHandoff } from "../lib/post-handoff.js";
-import { interruptChildren, killAll, runHere } from "../lib/proc.js";
+import { childrenExited, interruptChildren, killAll, runHere } from "../lib/proc.js";
 import { recapError } from "../lib/recap-validation.js";
-import { CLIP_UNAVAILABLE, clearShareFiles, dropRenderTemps, dropStill, renderer, startShareRun } from "../lib/render.js";
+import { CLIP_UNAVAILABLE, clearShareFiles, dropRenderTemps, dropStill, renderer, startShareRun, updateShareLock } from "../lib/render.js";
 import { dropScore, dropScoreTemps, makeScore } from "../lib/score.js";
 import { generateToken, startStoryServer } from "../lib/serve.js";
 import { copyImage, openUrl, reveal } from "../lib/share.js";
 import { removeTemporary, retrySharing } from "../lib/sharing.js";
+import { findSshdAncestor, isStreamFd, startLinuxFifoWatch, stopLinuxFifoWatches } from "../lib/ssh-session.js";
 import { detectTailscale, hasAutoPortForward, sanitizePeerField, sshFromTailnet, sshTunnelCommand } from "../lib/tailscale.js";
-import { bold, cool, dim, interactive, keys, n, overSsh, saveTerminal, say, secs, star, status, tilde, tty, warm, withQuietInput } from "../lib/term.js";
+import { afterPrompt, bold, cool, copyOsc52, dim, fileLink, formatLocalTime, hyperlink, interactive, keys, n, overSsh, saveStty, saveTerminal, say, secs, star, status, stripAnsi, tilde, tty, warm, withForegroundInput, withPrompt, withQuietInput } from "../lib/term.js";
 
 const PKG = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const HOME = homedir();
@@ -44,18 +45,22 @@ let stopping = false;
 let cleanInterrupt = null;
 let playingHere = null;
 let restorePlayerTerminal = null;
+let restoreHostTerminal = null;
 let stopChildren = null;
 let stopAgent = null;
 let postHandoff = null;
 let storyServer = null;
 let hostTempDir = null;
 let stopCode = 130;
+let shareWorkComplete = false;
 
 function cleanupHostTempDir() {
   if (!hostTempDir) return;
   const dir = hostTempDir;
-  hostTempDir = null;
-  try { rmSync(dir, { recursive: true, force: true }); } catch {}
+  try {
+    rmSync(dir, { recursive: true, force: true });
+    if (!existsSync(dir)) hostTempDir = null;
+  } catch {}
 }
 
 function finishReading(state) {
@@ -71,14 +76,19 @@ function finishReading(state) {
 
 function fail(msg, code = 1) {
   if (stopping) return;
+  stopLinuxFifoWatches();
   const grace = finishReading(code >= 128 ? "stopped" : "failed");
   status.clear();
   storyServer?.close();
   storyServer = null;
-  cleanupHostTempDir();
   process.stderr.write(`wywa: ${msg}\n`);
   killAll();
-  if (grace) return grace.then(() => { if (!stopping) process.exit(code); });
+  // On Windows a child still exiting can hold the host exports open, so wait for it (briefly) before removing them.
+  const exited = hostTempDir ? childrenExited(2000) : null;
+  if (grace || exited) {
+    return Promise.all([grace, exited]).then(() => { cleanupHostTempDir(); if (!stopping) process.exit(code); });
+  }
+  cleanupHostTempDir();
   process.exit(code);
 }
 
@@ -91,28 +101,36 @@ async function interrupt(code = 130) {
     return;
   }
   stopping = true;
+  stopLinuxFifoWatches();
   postHandoff?.close();
   const activeServer = storyServer;
   storyServer = null;
   const closingServer = activeServer ? activeServer.close().catch(() => {}) : null;
-  cleanupHostTempDir();
   stopCode = code;
   const grace = finishReading("stopped");
   status.clear();
   const restore = restorePlayerTerminal;
+  const restoreHost = restoreHostTerminal;
+  restoreHostTerminal = null;
   stopChildren = interruptChildren();
   try { stopAgent?.(); } catch {}
   const [{ value: forced }] = await Promise.allSettled([stopChildren.done, playingHere, closingServer]);
+  cleanupHostTempDir();
   try {
     if (process.stdin.isRaw) process.stdin.setRawMode(false);
+    restoreHost?.();
     if (forced) restore?.();
     cleanInterrupt?.();
   } finally {
     if (activeServer) {
-      if (tty) say(`  ${dim("Story server stopped.")}`);
-      else process.stdout.write("serve_status: stopped\n");
+      try {
+        if (tty) say(`  ${dim("Story server stopped.")}`);
+        else process.stdout.write("serve_status: stopped\n");
+      } catch {}
     }
-    if (stopCode) process.stderr.write("Stopped. Run npx wywa again to make your share files.\n");
+    if (stopCode) {
+      try { process.stderr.write("Stopped. Run npx wywa again to make your share files.\n"); } catch {}
+    }
     if (grace) await grace;
     process.exit(stopCode);
   }
@@ -210,14 +228,26 @@ async function main() {
       console.log("No other Tailscale peers found on your tailnet.");
       return;
     }
+    const aliases = await matchSshAliasesToPeers(ts.peers, { home: HOME });
     console.log("Tailscale peers (wywa never connects to a host unless you pass --host):");
-    for (const peer of ts.peers) {
+    let usedPlaceholderUser = false;
+    for (let i = 0; i < ts.peers.length; i++) {
+      const peer = ts.peers[i];
       const target = sanitizePeerField(peer.dnsName || peer.hostName);
-      if (!target) continue;
+      const alias = sanitizePeerField(aliases.get(i) ?? "");
+      if (!target && !alias) continue;
       const state = peer.online ? "online" : "offline";
       const cleanOs = sanitizePeerField(peer.os);
       const os = cleanOs ? `, ${cleanOs}` : "";
-      console.log(`  --host ${target}  (${state}${os})`);
+      if (alias) {
+        console.log(`  --host ${alias}  (${state}${os}; ssh config)`);
+      } else {
+        usedPlaceholderUser = true;
+        console.log(`  --host USER@${target}  (${state}${os})`);
+      }
+    }
+    if (usedPlaceholderUser) {
+      console.log("Replace USER with the account name on that machine.");
     }
     return;
   }
@@ -272,6 +302,11 @@ async function main() {
   let template, scanned;
   let evidenceFor;
   let hostSummary = null;
+  let hostFetchMs = null;
+  /** True once a host was retried in the foreground: its time then includes the person answering ssh. */
+  let hostPrompted = false;
+  let localScanMs = null;
+  let readWallMs = null;
   let pageReady = false;
   let summaryShown = false;
   let smarterSaid = false;
@@ -280,7 +315,8 @@ async function main() {
     const line = summaryShown && !smarterSaid ? agent.summary(quitting) : null;
     if (!line || (!line.final && !quitting)) return;
     smarterSaid = true;
-    say(`  ${dim("Smarter mode")}  ${line.text}`);
+    if (quitting) say(`  ${dim("Smarter mode")}  ${line.text}`);
+    else afterPrompt(() => { if (!stopping) say(`  ${dim("Smarter mode")}  ${line.text}`); });
   }
   let readingHandoff;
   const agent = smarterMode(o, HOME, () => {
@@ -302,55 +338,138 @@ async function main() {
     }
     await output;
     const t0 = Date.now();
-    let importFiles = [...o.imports];
     const runSalt = o.hosts.length ? (o.exportSalt ?? randomBytes(16).toString("hex")) : o.exportSalt;
     const engine = bin(dir, "wrapped");
     if (o.hosts.length) {
+      try {
+        validateHostPackage(process.env.WYWO_HOST_PACKAGE);
+      } catch (e) {
+        return fail(e.message, 2);
+      }
+      const readStart = Date.now();
       const { fromMs, toMs } = o.fromMs !== null ? { fromMs: o.fromMs, toMs: o.toMs } : enginePeriodMs(engine, o.from, o.to, o.tz);
       hostTempDir = mkdtempSync(join(tmpdir(), "wywo-hosts-"));
       const hostLabel = o.hosts.length === 1 ? o.hosts[0] : `${o.hosts.length} remote hosts`;
-      status.set(() => `  ${cool("✧")} ${dim(`Reading ${hostLabel} over SSH`)}  ${dim(secs(Date.now() - t0))}`);
-      const fetched = await fetchAllHosts({
-        hosts: o.hosts,
-        version: pkgVersion,
-        from: o.from,
-        to: o.to,
-        fromMs,
-        toMs,
+      status.set(() => `  ${cool("✧")} ${dim(`Reading ${hostLabel} over SSH`)}  ${dim(secs(Date.now() - readStart))}`);
+      // The same resolved window the hosts get, so an exact-window export always matches the scan it merges into.
+      const activeScan = startScan(engine, { ...o, fromMs, toMs }, {
+        yieldToBrowser: false,
+        imports: o.imports,
+        importsStdin: true,
         salt: runSalt,
-        tempDir: hostTempDir,
-        engineBin: engine,
       });
+      const hostStart = Date.now();
+      const hostAbort = new AbortController();
+      activeScan.done.then((r) => {
+        if (!r.ok && !stopping) hostAbort.abort();
+      });
+      let fetched;
+      try {
+        fetched = await fetchAllHosts({
+          hosts: o.hosts,
+          version: pkgVersion,
+          from: o.from,
+          to: o.to,
+          fromMs,
+          toMs,
+          salt: runSalt,
+          tempDir: hostTempDir,
+          engineBin: null,
+          interactive,
+          onHostReady: (seq, file) => activeScan.addImport(seq, file),
+          runInteractive: (fn) => withPrompt(() => withForegroundInput(async () => {
+            hostPrompted = true;
+            status.clear();
+            const restore = saveStty();
+            restoreHostTerminal = restore;
+            try {
+              return await fn();
+            } finally {
+              restore();
+              if (!stopping) restoreHostTerminal = null;
+            }
+          })),
+          onInteractiveHost: (host) => {
+            say(`  ${dim("Host")}   ${sanitizeHostReason(host)}  ${dim("retrying interactively (SSH needs input)...")}`);
+          },
+          shouldStop: () => stopping,
+          signal: hostAbort.signal,
+        });
+      } catch (e) {
+        activeScan.endImports();
+        cleanupHostTempDir();
+        return fail(e.message, e.exitCode || 1);
+      }
+      hostFetchMs = Date.now() - hostStart;
+      activeScan.endImports();
       if (stopping) {
         cleanupHostTempDir();
         return;
       }
+      if (fetched.interrupted) {
+        await interrupt(130);
+        return;
+      }
+      status.set(() => `  ${cool("✧")} ${dim("Reading your agents' history")}  ${dim(secs(Date.now() - readStart))}`);
+      let scanRes;
+      try {
+        scanRes = await activeScan.done;
+      } finally {
+        cleanupHostTempDir();
+      }
+      readWallMs = Date.now() - readStart;
+      if (stopping) return;
       status.clear();
-      for (const bad of fetched.failed) {
+      const skippedMap = scanRes.skippedImports ?? new Map();
+      const finalResults = fetched.results.map((res) => {
+        if (res.ok && skippedMap.has(res.file)) {
+          return {
+            host: res.host,
+            ok: false,
+            kind: "invalid-export",
+            retryable: false,
+            reason: sanitizeHostReason(skippedMap.get(res.file)),
+            hint: null,
+          };
+        }
+        return res;
+      });
+      const finalFailed = finalResults.filter((r) => !r.ok && r.kind !== "aborted");
+      for (const bad of finalFailed) {
         const cleanHost = sanitizeHostReason(bad.host);
         const cleanReason = sanitizeHostReason(bad.reason);
-        if (tty) say(`  ${dim("Host")}   ${cleanHost}  ${dim(`skipped: ${cleanReason}`)}`);
-        else process.stderr.write(`wywa: host ${cleanHost} skipped: ${cleanReason}\n`);
+        const cleanHint = bad.hint ? sanitizeHostHint(bad.hint) : "";
+        if (tty) {
+          say(`  ${dim("Host")}   ${cleanHost}  ${dim(`skipped: ${cleanReason}`)}`);
+          if (cleanHint) say(`         ${dim(`hint: ${cleanHint}`)}`);
+        } else {
+          process.stderr.write(`wywa: host ${cleanHost} skipped: ${cleanReason}\n`);
+          if (cleanHint) process.stderr.write(`wywa: hint (${cleanHost}): ${cleanHint}\n`);
+        }
       }
-      importFiles = [...o.imports, ...fetched.importFiles];
+      if (!scanRes.ok) {
+        return fail(scanRes.error.message, scanRes.error.exitCode || 1);
+      }
+      ({ recap, json: scanned } = scanRes);
+      localScanMs = Math.min(scanRes.localScanMs ?? recap.engine?.scanMs ?? recap.engine?.scan_ms ?? readWallMs, readWallMs);
       hostSummary = {
-        requested: fetched.results.length,
-        succeeded: fetched.importFiles.length,
-        failed: fetched.failed.length,
-        results: fetched.results,
+        requested: finalResults.length,
+        succeeded: finalResults.length - finalFailed.length,
+        failed: finalFailed.length,
+        results: finalResults,
       };
+      agent.allowOffer();
+    } else {
+      agent.allowOffer();
+      status.set(() => `  ${cool("✧")} ${dim("Reading your agents' history")}  ${dim(secs(Date.now() - t0))}`);
+      try {
+        ({ recap, json: scanned } = await scan(engine, o, { yieldToBrowser: false, imports: o.imports, salt: runSalt }));
+      } catch (e) {
+        return fail(e.message, e.exitCode || 1);
+      }
+      if (stopping) return;
+      status.clear();
     }
-    status.set(() => `  ${cool("✧")} ${dim("Reading your agents' history")}  ${dim(secs(Date.now() - t0))}`);
-    try {
-      ({ recap, json: scanned } = await scan(engine, o, { yieldToBrowser: Boolean(readingPage), imports: importFiles, salt: runSalt }));
-    } catch (e) {
-      cleanupHostTempDir();
-      return fail(e.message, e.exitCode || 1);
-    } finally {
-      cleanupHostTempDir();
-    }
-    if (stopping) return;
-    status.clear();
     // Each agent reads only sessions recorded under the home its own call uses, scanned apart from the recap's.
     const own = { claude: agentHome("claude", process.env, HOME), codex: agentHome("codex", process.env, HOME) };
     const samples = new Map();
@@ -424,30 +543,6 @@ async function main() {
   pageReady = true;
   const opening = readingPage?.opening;
   readingPage = null;
-  const homesN = f.homes ?? (homes ? homeCount(homes) : null);
-  const machinesN = recap.engine?.machines ?? 1;
-  const count = [
-    `${n(f.prompts)} prompts`,
-    `${n(f.sessions)} sessions`,
-    machinesN > 1 ? `${machinesN} machines` : null,
-    homesN !== null ? `${homesN} ${homesN === 1 ? "home" : "homes"}` : null,
-    `read in ${f.scanMs < 1000 ? `${Math.round(f.scanMs)} ms` : secs(f.scanMs)}`,
-  ].filter(Boolean);
-  say(`  ${warm("✦")} ${count.map((c) => star(c)).join(dim(" · "))}`);
-  if (plain && o.numbers && !structuredNonTty) out(count.join(" · "));
-
-  const mergedRemote = machinesN > 1 || Boolean(hostSummary?.failed);
-  if (mergedRemote) {
-    if (hostSummary?.failed) {
-      const okRemote = hostSummary.succeeded;
-      say(`  ${dim("Hosts")}  ${machinesN} ${machinesN === 1 ? "machine" : "machines"} (this machine${okRemote ? ` + ${okRemote} remote` : ""}; ${hostSummary.failed} remote ${hostSummary.failed === 1 ? "host" : "hosts"} skipped)`);
-    } else if (machinesN > 1) {
-      say(`  ${dim("Hosts")}  ${machinesN} machines (this machine + ${machinesN - 1} remote)`);
-    }
-    if (machinesN > 1) {
-      say(`  ${dim("Note")}   ${dim("Smarter mode reads only this machine's history; remote hosts' sessions are included in the numbers only.")}`);
-    }
-  }
 
   const r = renderer(dir);
   let score = null;
@@ -521,10 +616,26 @@ async function main() {
     if (played === "played") where = "played";
     else if (played === "cannot") say(`  ${dim(`This terminal cannot draw images${browser ? ", so the story opens in your browser" : o.open ? ", so wywa serves the story locally" : ""}.`)}`);
   }
+  const homesN = f.homes ?? (homes ? homeCount(homes) : null);
+  const machinesN = recap.engine?.machines ?? 1;
+  const fmtDur = (ms) => (ms < 1000 ? `${Math.round(ms)} ms` : secs(ms));
+  const readSummary = readWallMs !== null && hostFetchMs !== null && localScanMs !== null
+    ? `read in ${fmtDur(readWallMs)} (this machine ${fmtDur(localScanMs)}, other ${o.hosts.length === 1 ? "machine" : "machines"} ${fmtDur(hostFetchMs)}${hostPrompted ? " incl. SSH sign-in" : ""})`
+    : `read in ${fmtDur(f.scanMs)}`;
+  const count = [
+    `${n(f.prompts)} prompts`,
+    `${n(f.sessions)} sessions`,
+    machinesN > 1 ? `${machinesN} machines` : null,
+    homesN !== null ? `${homesN} ${homesN === 1 ? "home" : "homes"}` : null,
+    readSummary,
+  ].filter(Boolean);
+  if (plain && o.numbers && !structuredNonTty) out(count.join(" · "));
+
   const wantServe = Boolean(o.serve) || (where !== "played" && !browser && interactive && o.open);
   if (where !== "played" && wantServe) {
     try {
       storyServer = await startServing(o.serve ?? "loopback");
+      updateShareLock(outDir, { servingMode: storyServer.mode, servingUntil: null });
       where = "served";
     } catch (e) {
       return fail(e.message);
@@ -547,40 +658,56 @@ async function main() {
     served: storyServer?.mode === "tailnet" ? "served on your tailnet" : "served locally",
     written: o.open ? (overSsh() ? "copy it locally to open in a browser" : "open it in a browser") : "",
   }[where];
-  say(`  ${dim("Story")}  ${tilde(pageFile)}${note ? dim(`  (${note})`) : ""}`);
-  say(`  ${dim("Recap")}  ${tilde(recapFile)} ${dim("(private: holds your project names)")}`);
-  if (storyServer && tty) {
-    if (storyServer.mode === "loopback") {
-      const ts = interactive || sshFromTailnet() ? getTailscale() : null;
-      if (overSsh() && !hasAutoPortForward()) {
-        const tunnelHost = sshFromTailnet() ? (ts?.dnsName || undefined) : undefined;
-        say(`  ${dim("Tunnel")} ${star(sshTunnelCommand({ port: storyServer.port, host: tunnelHost }))}`);
-      }
-      say(`  ${dim("Open")}   ${storyServer.url}`);
-      if (interactive && ts) {
-        const target = ts.dnsName || ts.ip;
-        const prefix = sshFromTailnet() ? "SSH came from your tailnet. " : "";
-        say(`  ${dim("Tailnet")} ${dim(`${prefix}Press t to serve directly on ${target} (visible to devices on your tailnet).`)}`);
-      }
-    } else {
-      say(`  ${dim("Tailnet")} ${storyServer.url}`);
-      say(`          ${dim(`Bound to ${storyServer.bind}:${storyServer.port} (your tailnet only). Press q to stop.`)}`);
-    }
-    if (canPlayHere) {
-      say(`  ${dim("Here")}   ${dim("Press p to play the clip in this terminal instead.")}`);
-    }
-  }
   if (!structuredNonTty) {
     out(pageFile);
     for (const file of factsFiles) out(file);
   }
-  for (const file of factsFiles) say(`  ${dim("Agent notes")}  ${tilde(file)}`);
-  summaryShown = true;
-  saySmarter();
-  if (f.claudeKeepsDays) {
-    const since = f.agentWorkSince ? `Agent work starts ${f.agentWorkSince}: ` : "";
-    say(`  ${dim(`${since}Claude Code keeps ${f.claudeKeepsDays} days of it. Set "cleanupPeriodDays": 365 in ~/.claude/settings.json to keep next year whole.`)}`);
-  }
+  const mergedRemote = machinesN > 1 || Boolean(hostSummary?.failed);
+  afterPrompt(() => {
+    if (stopping) return;
+    say(`  ${warm("✦")} ${count.map((c) => star(c)).join(dim(" · "))}`);
+    if (mergedRemote) {
+      if (hostSummary?.failed) {
+        const okRemote = hostSummary.succeeded;
+        say(`  ${dim("Hosts")}  ${machinesN} ${machinesN === 1 ? "machine" : "machines"} (this machine${okRemote ? ` + ${okRemote} remote` : ""}; ${hostSummary.failed} remote ${hostSummary.failed === 1 ? "host" : "hosts"} skipped)`);
+      } else if (machinesN > 1) {
+        say(`  ${dim("Hosts")}  ${machinesN} machines (this machine + ${machinesN - 1} remote)`);
+      }
+      if (machinesN > 1 && agent.isOn()) {
+        say(`  ${dim("Note")}   ${dim("Smarter mode reads only this machine's history; remote hosts' sessions are included in the numbers only.")}`);
+      }
+    }
+    say(`  ${dim("Story")}  ${fileLink(pageFile)}${note ? dim(`  (${note})`) : ""}`);
+    say(`  ${dim("Recap")}  ${fileLink(recapFile)} ${dim("(private: holds your project names)")}`);
+    if (storyServer && tty) {
+      if (storyServer.mode === "loopback") {
+        const ts = interactive || sshFromTailnet() ? getTailscale() : null;
+        if (overSsh() && !hasAutoPortForward()) {
+          const tunnelHost = sshFromTailnet() ? (ts?.dnsName || undefined) : undefined;
+          say(`  ${dim("Tunnel")} ${star(sshTunnelCommand({ port: storyServer.port, host: tunnelHost }))}  ${dim("(or the name you SSH here with)")}`);
+        }
+        say(`  ${dim("Open")}   ${hyperlink(storyServer.url)}`);
+        if (interactive && ts) {
+          const target = ts.dnsName || ts.ip;
+          const prefix = sshFromTailnet() ? "SSH came from your tailnet. " : "";
+          say(`  ${dim("Tailnet")} ${dim(`${prefix}Press t to serve directly on ${target} (visible to devices on your tailnet).`)}`);
+        }
+      } else {
+        say(`  ${dim("Tailnet")} ${hyperlink(storyServer.url)}`);
+        say(`          ${dim(`Bound to ${storyServer.bind}:${storyServer.port} (your tailnet only). Press q to stop.`)}`);
+      }
+      if (canPlayHere) {
+        say(`  ${dim("Here")}   ${dim("Press p to play the clip in this terminal instead.")}`);
+      }
+    }
+    for (const file of factsFiles) say(`  ${dim("Agent notes")}  ${fileLink(file)}`);
+    summaryShown = true;
+    saySmarter();
+    if (f.claudeKeepsDays) {
+      const since = f.agentWorkSince ? `Agent work starts ${f.agentWorkSince}: ` : "";
+      say(`  ${dim(`${since}Claude Code keeps ${f.claudeKeepsDays} days of it. Set "cleanupPeriodDays": 365 in ~/.claude/settings.json to keep next year whole.`)}`);
+    }
+  });
 
   const settleShare = () => {
     try {
@@ -635,6 +762,7 @@ async function main() {
     }
     if (stopping) return;
     share.done = true;
+    shareWorkComplete = true;
     settleShare();
   }
   const codec =
@@ -646,8 +774,10 @@ async function main() {
   if (!interactive) {
     await rendering;
     if (stopping) return;
+    const serveStopsAt = storyServer ? Date.now() + o.serveTimeout * 1000 : null;
+    if (storyServer) updateShareLock(outDir, { servingMode: storyServer.mode, servingUntil: serveStopsAt });
     if (structuredNonTty) {
-      printMachineBlock({ pageFile, factsFiles, share, storyServer, o, machinesN, hostSummary, getTailscale });
+      printMachineBlock({ pageFile, factsFiles, share, storyServer, serveStopsAt, o, machinesN, hostSummary, getTailscale });
       if (o.numbers) process.stdout.write(`\n${count.join(" · ")}\n\n${post}\n`);
     } else {
       for (const c of share.cards ?? []) out(c);
@@ -707,18 +837,26 @@ async function main() {
     }
     if (tty) {
       sayClipFiles(share, o.verbose);
-      for (const c of share.cards ?? []) say(`  ${dim("Card")}   ${tilde(c)}`);
+      for (const c of share.cards ?? []) say(`  ${dim("Card")}   ${fileLink(c)}`);
+      if (storyServer && serveStopsAt) {
+        say(`  ${dim("Serve")}  ${dim(`serving until ${formatLocalTime(serveStopsAt)} (change with --serve-timeout SECS)`)}`);
+      }
     }
     await agent.done();
     saySmarter();
     if (storyServer && !stopping) {
-      await delay(o.serveTimeout * 1000).catch(() => {});
+      const { clientGone } = await waitForServeEnd(serveStopsAt ?? Date.now() + o.serveTimeout * 1000);
       if (!stopping && storyServer) {
         const active = storyServer;
         storyServer = null;
         await active.close().catch(() => {});
-        if (tty) say(`  ${dim("Story server stopped.")}`);
-        else process.stdout.write("serve_status: stopped\n");
+        updateShareLock(outDir, null);
+        if (!clientGone) {
+          try {
+            if (tty) say(`  ${dim("Story server stopped.")}`);
+            else process.stdout.write("serve_status: stopped\n");
+          } catch {}
+        }
       }
     }
     return;
@@ -740,12 +878,37 @@ async function main() {
         const next = await startServing("tailnet");
         const prev = storyServer;
         storyServer = next;
+        updateShareLock(outDir, { servingMode: storyServer.mode, servingUntil: null });
         await prev.close().catch(() => {});
-        say(`  ${dim("Tailnet")} ${storyServer.url}`);
+        say(`  ${dim("Tailnet")} ${hyperlink(storyServer.url)}`);
         say(`          ${dim(`Bound to ${storyServer.bind}:${storyServer.port} (your tailnet only). Press q to stop.`)}`);
       } catch (e) {
         say(`  ${dim(`Could not serve on Tailscale: ${e.message}`)}`);
       }
+    },
+  };
+  const openControl = {
+    label: () => (overSsh() ? (storyServer ? "copy url" : "copy path") : "open"),
+    async open() {
+      if (overSsh()) {
+        const target = storyServer?.url ?? pageFile;
+        copyOsc52(target);
+        const oscNote = "Sent to your terminal's clipboard (works if your terminal allows it).";
+        if (storyServer?.mode === "tailnet") {
+          say(`  ${warm("✦")} ${dim(oscNote)} ${hyperlink(storyServer.url)} ${dim("Paste it into your browser.")}`);
+        } else if (storyServer?.mode === "loopback") {
+          const hint = hasAutoPortForward()
+            ? "Paste it into your browser."
+            : "Run the tunnel command above on your computer, then paste the URL into your browser.";
+          say(`  ${warm("✦")} ${dim(oscNote)} ${hyperlink(storyServer.url)} ${dim(hint)}`);
+        } else {
+          say(`  ${warm("✦")} ${dim(`${oscNote} ${tilde(pageFile)} — copy that file to your computer to open it in a browser.`)}`);
+        }
+        return;
+      }
+      const ok = storyServer ? await openUrl(storyServer.url) : await openFile(pageFile);
+      if (ok) say(`  ${dim("Story opened in your browser.")}`);
+      else say(`  ${dim("Could not open a browser. Open")} ${storyServer ? hyperlink(storyServer.url) : fileLink(pageFile)}`);
     },
   };
   const playHereControl = {
@@ -753,7 +916,7 @@ async function main() {
     play: () => playHereWithScore(),
   };
   try {
-    await terminalLoop({ o, files, share, rendering, post, compose, links, recap, agent, saySmarter, serveControl, playHereControl, makeStill: (shape) => r.still(recapFile, files, shape) });
+    await terminalLoop({ o, files, share, rendering, post, compose, links, recap, agent, saySmarter, openControl, serveControl, playHereControl, makeStill: (shape) => r.still(recapFile, files, shape) });
   } finally {
     clearInterval(heartbeat);
     postHandoff?.close();
@@ -774,7 +937,61 @@ function cardKey(path) {
   return "card";
 }
 
-function printMachineBlock({ pageFile, factsFiles, share, storyServer, o, machinesN, hostSummary, getTailscale }) {
+function pipeClosed(fd) {
+  try {
+    const st = fstatSync(fd);
+    // On Linux, a zero-byte write to a closed FIFO returns 0; FIFOs there are watched via select.poll() instead.
+    if (process.platform === "linux" ? !st.isSocket() : (!st.isFIFO() && !st.isSocket())) return false;
+    writeSync(fd, Buffer.alloc(0));
+    return false;
+  } catch (e) {
+    return e?.code === "EPIPE" || e?.code === "EBADF" || e?.code === "ECONNRESET";
+  }
+}
+
+/**
+ * Waits until the serve timeout expires or, when attached to an SSH session, the SSH client / pipe disappears.
+ * Local runs and detached runs (e.g. `nohup npx wywa --serve &`) stay up until the timeout.
+ */
+function waitForServeEnd(stopAtMs) {
+  const watchSsh = overSsh() && (isStreamFd(1) || isStreamFd(2));
+  const sshdPid = watchSsh ? findSshdAncestor() : null;
+  return new Promise((resolve) => {
+    let settled = false;
+    let stopFifoWatch = () => {};
+    const done = (clientGone) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeoutTimer);
+      clearInterval(watchTimer);
+      stopFifoWatch();
+      process.stdout.off("close", onGone);
+      process.stdout.off("error", onGone);
+      process.stderr.off("close", onGone);
+      process.stderr.off("error", onGone);
+      resolve({ clientGone });
+    };
+    const onGone = () => done(true);
+    const check = () => {
+      if (stopping) return done(true);
+      if (!watchSsh) return;
+      if ((sshdPid && pidGone(sshdPid)) || pipeClosed(1) || pipeClosed(2)) return done(true);
+    };
+    const remaining = Math.max(0, stopAtMs - Date.now());
+    const timeoutTimer = setTimeout(() => done(false), remaining);
+    const watchTimer = watchSsh ? setInterval(check, 250).unref() : null;
+    if (watchSsh) {
+      stopFifoWatch = startLinuxFifoWatch([1, 2], onGone);
+      process.stdout.on("close", onGone);
+      process.stdout.on("error", onGone);
+      process.stderr.on("close", onGone);
+      process.stderr.on("error", onGone);
+      check();
+    }
+  });
+}
+
+function printMachineBlock({ pageFile, factsFiles, share, storyServer, serveStopsAt, o, machinesN, hostSummary, getTailscale }) {
   const lines = [
     "wywa-output-v1",
     `story: ${pageFile}`,
@@ -787,14 +1004,36 @@ function printMachineBlock({ pageFile, factsFiles, share, storyServer, o, machin
   for (const [shape, path] of share.clips.entries()) {
     lines.push(`${shape === "vertical" ? "clip_vertical" : "clip_feed"}: ${path}`);
   }
+  const ts = storyServer || overSsh() ? (getTailscale?.() ?? null) : null;
   if (storyServer) {
     lines.push(`url: ${storyServer.url}`);
     lines.push(`bind: ${storyServer.bind}`);
-    if (storyServer.mode === "loopback" && overSsh() && !hasAutoPortForward()) {
-      const tunnelHost = sshFromTailnet() ? (getTailscale?.()?.dnsName || undefined) : undefined;
+    const needsTunnel = storyServer.mode === "loopback" && overSsh() && !hasAutoPortForward();
+    if (needsTunnel) {
+      const tunnelHost = sshFromTailnet() ? (ts?.dnsName || undefined) : undefined;
       lines.push(`tunnel: ${sshTunnelCommand({ port: storyServer.port, host: tunnelHost })}`);
     }
     lines.push(`serve_timeout_s: ${o.serveTimeout}`);
+    lines.push(`stops_at: ${new Date(serveStopsAt ?? Date.now() + o.serveTimeout * 1000).toISOString()}`);
+    const timeoutNote = " (change duration with --serve-timeout SECS)";
+    if (storyServer.mode === "tailnet") {
+      lines.push(`tailnet: ${storyServer.url}`);
+      lines.push(`how_to_view: Open ${storyServer.url} in a browser on any device connected to your tailnet${timeoutNote}.`);
+    } else {
+      const tailnetAlt = ts ? ` Or rerun with --serve=tailnet (Tailscale is up: ${ts.dnsName || ts.ip}) to open directly over Tailscale.` : "";
+      if (needsTunnel) {
+        lines.push(`how_to_view: On your computer run the tunnel command above (using that destination or the name you SSH here with), then open ${storyServer.url} in a browser${timeoutNote}.${tailnetAlt}`);
+      } else {
+        lines.push(`how_to_view: Open ${storyServer.url} in your browser${timeoutNote}.${tailnetAlt}`);
+      }
+    }
+  } else {
+    const tailnetAlt = ts ? ` or npx wywa --serve=tailnet (Tailscale is up: ${ts.dnsName || ts.ip})` : "";
+    if (overSsh() && !hasAutoPortForward()) {
+      lines.push(`how_to_view: Run npx wywa --serve (then tunnel over SSH using the name you SSH here with)${tailnetAlt} to view in a browser, or copy ${pageFile} to your computer.`);
+    } else {
+      lines.push(`how_to_view: Open ${pageFile} in a browser, or run npx wywa --serve${tailnetAlt} to serve it over HTTP.`);
+    }
   }
   process.stdout.write(lines.join("\n") + "\n");
 }
@@ -804,7 +1043,7 @@ function rendererReasons(share) {
 }
 
 function sayClipFiles(share, verbose) {
-  for (const path of share.clips.values()) say(`  ${dim("Clip")}   ${tilde(path)}`);
+  for (const path of share.clips.values()) say(`  ${dim("Clip")}   ${fileLink(path)}`);
   if (share.clipNone) say(`  ${dim("Clip")}   ${dim(share.clipNone)}`);
   for (const error of share.clipErrors) say(`  ${dim("Clip")}   ${dim(`not made: ${error}`)}`);
   if (verbose) {
@@ -812,11 +1051,12 @@ function sayClipFiles(share, verbose) {
   }
 }
 
-async function terminalLoop({ o, files, share, rendering, post, compose, links, recap, agent, saySmarter, serveControl, playHereControl, makeStill }) {
+async function terminalLoop({ o, files, share, rendering, post, compose, links, recap, agent, saySmarter, openControl, serveControl, playHereControl, makeStill }) {
   const keyLine = () => {
     const canLink = linksEnabled && (!share.done || Boolean(share.clip));
     const canShowClip = !share.done || share.clips.size > 0;
     return [
+      openControl ? `${star("o")} ${dim(openControl.label())}` : null,
       `${star("c")} ${dim("copy card")}`,
       `${star("f")} ${dim(canShowClip ? "show clip" : "show cards")}`,
       `${star("x")} ${dim("post on X")}`,
@@ -839,7 +1079,7 @@ async function terminalLoop({ o, files, share, rendering, post, compose, links, 
   const shareStatus = () => {
     const line = `  ${keyLine()}${progress()}`;
     const width = process.stdout.columns;
-    if (!width || stripVTControlCharacters(line).length < width) return line;
+    if (!width || stripAnsi(line).length < width) return line;
     const compact = share.done ? "q quit  c copy card  f show files" : "q quit  making share files";
     // Narrower, the smarter mode's key and its writing status outlast the post keys, then go too.
     const smarter = `${compact}${agent.canChange() ? "  a smarter mode" : ""}${writing() ? "  smarter mode writing" : ""}`;
@@ -862,7 +1102,7 @@ async function terminalLoop({ o, files, share, rendering, post, compose, links, 
     if (k === "q" || k === "Q" || k === "\u001b") {
       if (share.done || quitAsked) return resolveQuit();
       quitAsked = true;
-      say(`  ${dim("Still making the clip. Press q again to leave without it.")}`);
+      say(`  ${dim("Leaving once the clip is made. Press q again to leave now, without it.")}`);
       return;
     }
     busy = true;
@@ -882,6 +1122,7 @@ async function terminalLoop({ o, files, share, rendering, post, compose, links, 
   }
 
   async function action(k) {
+    if (k === "o" && openControl) return void (await openControl.open());
     if (k === "c") return void (await copyCard());
     if (k === "f") {
       const path = share.clip;
@@ -905,7 +1146,7 @@ async function terminalLoop({ o, files, share, rendering, post, compose, links, 
     if (k === "l") return link();
     if (k === "t" && serveControl?.canTailnet()) {
       await serveControl.switchToTailnet();
-      status.draw();
+      status.draw(true);
       return;
     }
     if (k === "p" && playHereControl?.canPlay()) {
@@ -980,12 +1221,15 @@ async function terminalLoop({ o, files, share, rendering, post, compose, links, 
     status.clear();
     say("");
     sayClipFiles(share, o.verbose);
-    for (const c of share.cards ?? []) say(`  ${dim("Card")}   ${tilde(c)}`);
+    for (const c of share.cards ?? []) say(`  ${dim("Card")}   ${fileLink(c)}`);
     if (!share.cardsOk) say(`  ${dim(`Cards not made: ${share.cardsError}`)}`);
     say("");
     for (const l of post.split("\n")) say(`  ${l}`);
     say("");
-    if (quitAsked) say(`  ${dim("Done. Press q to leave.")}`);
+    if (quitAsked) {
+      resolveQuit();
+      return;
+    }
     status.set(shareStatus);
     if (o.link) link({ yes: o.yes });
   }
@@ -996,27 +1240,38 @@ async function terminalLoop({ o, files, share, rendering, post, compose, links, 
       deferredRenderSummary = true;
       return;
     }
-    showRenderSummary();
+    afterPrompt(showRenderSummary);
   });
 
   await finished;
   stop();
+  status.clear();
   saySmarter(true);
   if (!share.done) {
-    status.clear();
     sayClipFiles(share, o.verbose);
     for (const { shape } of files.clips) {
       if (!share.clips.has(shape)) say(`  ${dim("Clip")}   ${dim(`not made: quit before the ${shape === "feed" ? "4:5" : "vertical"} clip finished`)}`);
     }
-    for (const c of share.cards ?? []) say(`  ${dim("Card")}   ${tilde(c)}`);
+    for (const c of share.cards ?? []) say(`  ${dim("Card")}   ${fileLink(c)}`);
   }
   say(`  ${bold(star("while you were away"))} ${dim("· npx wywa")}`);
   await interrupt(0);
 }
 
+for (const stream of [process.stdout, process.stderr]) {
+  stream.on("error", (err) => {
+    if (err?.code === "EPIPE") void interrupt(shareWorkComplete ? 0 : 141);
+    else fail(err?.message ?? String(err));
+  });
+}
 process.on("SIGINT", () => void interrupt());
 process.on("SIGTERM", () => void interrupt(143));
 process.on("SIGHUP", () => void interrupt(129));
-process.on("exit", () => tty && process.stdout.write("\x1b[?25h"));
+process.on("exit", () => {
+  stopLinuxFifoWatches();
+  cleanupHostTempDir();
+  if (!tty) return;
+  try { process.stdout.write("\x1b[?25h"); } catch {}
+});
 
 main().catch((e) => fail(e?.stack ?? String(e)));

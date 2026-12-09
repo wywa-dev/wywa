@@ -179,6 +179,7 @@ switch (args[0]) {
       else writeFileSync(join(args[3], "card-" + size + ".png"), "");
       if (process.env.TEST_THEN_AND_NOW) writeFileSync(join(args[3], "then-and-now-" + size + ".png"), size);
     }
+    if (process.env.TEST_SHARE_DONE) appendFileSync(process.env.TEST_SHARE_DONE, "cards\\n");
     break;
   case "cues": console.log("[]"); break;
   case "openh264":
@@ -217,6 +218,7 @@ switch (args[0]) {
     else if (code === 0) writeFileSync(out, "synthetic clip");
     else if (code !== 4) writeFileSync(out + ".part", "partial clip");
     if (code) console.error(code === 4 ? process.env["TEST_RENDERER_REASON_" + shape] ?? "no H.264 encoder" : shape + " encode failed");
+    else if (process.env.TEST_SHARE_DONE) appendFileSync(process.env.TEST_SHARE_DONE, "clip " + shape + "\\n");
     process.exitCode = code;
     break;
   }
@@ -1414,6 +1416,14 @@ while time.monotonic() < deadline:
         if os.path.exists(pids) and len(open(pids).read().splitlines()) >= 3:
             os.write(fd, b"\x03" if mode == "active-interrupt" else b"q")
             interrupted = True
+    # B1: answer only once the cards and both clips are made, with the question still the last thing on screen.
+    if mode == "share-first" and not pressed and b"[y/p/N/v]" in seen:
+        done = os.environ["TEST_SHARE_DONE"]
+        lines = open(done).read().split() if os.path.exists(done) else []
+        if lines.count("cards") == 1 and lines.count("clip") == 2:
+            assert b"What did yours run" not in seen, "the summary must wait for the answer"
+            os.write(fd, b"n")
+            pressed = True
     if not select.select([fd], [], [], 0.1)[0]:
         continue
     try:
@@ -1424,10 +1434,12 @@ while time.monotonic() < deadline:
     if not data: break
     seen += data
     if not pressed and b"[y/p/N/v]" in seen:
-        if mode in ("empty", "interrupt") or b"What did yours run" in seen:
-            key = {"esc":b"\x1b", "enter":b"\r", "empty":b"v", "interrupt":b"\x03", "active-interrupt":b"y", "active-quit":b"y", "pager":b"v", "tier-1":b"v"}.get(mode)
-            if key: os.write(fd, key)
+        key = {"esc":b"\x1b", "enter":b"\r", "empty":b"v", "interrupt":b"\x03", "active-interrupt":b"y", "active-quit":b"y", "pager":b"v", "tier-1":b"v"}.get(mode)
+        if key:
+            os.write(fd, key)
             if mode == "empty": open(os.environ["TEST_SCAN_RELEASE"], "w").close()
+            pressed = True
+        elif mode == "here" and b"What did yours run" in seen:
             pressed = True
     if mode == "saved-off" and not pressed and b"a smarter mode" in seen and b"What did yours run" in seen:
         assert not os.path.exists(os.environ["TEST_AGENT_AUTH"]), "signed-in status ran while smarter mode was off"
@@ -1451,14 +1463,14 @@ while time.monotonic() < deadline:
         approved_tier = True
     if mode == "tier-1" and approved_tier and not quit:
         story = os.path.join(os.environ["HOME"], "out", "story.html")
-        if b"Paper Moon set the pace." in open(story, "rb").read():
+        if os.path.exists(story) and b"Paper Moon set the pace." in open(story, "rb").read() and b"What did yours run" in seen:
             os.write(fd, b"q")
             quit = True
-    if mode == "pager" and approved_tier and not quit:
+    if mode == "pager" and approved_tier and not quit and b"What did yours run" in seen:
         time.sleep(0.15)
         os.write(fd, b"q")
         quit = True
-    if pressed and not quit and mode in ("esc", "enter", "here"):
+    if pressed and not quit and mode in ("esc", "enter", "here", "share-first") and b"What did yours run" in seen:
         time.sleep(0.15)
         os.write(fd, b"q")
         quit = True
@@ -1472,7 +1484,7 @@ if mode in ("interrupt", "active-interrupt", "active-quit"):
     assert b"\x1b[?25h" in seen, "cursor not restored"
 sys.exit(os.waitstatus_to_exitcode(code))
 `;
-  for (const name of ["esc", "enter", "here", "empty", "interrupt", "active-interrupt", "active-quit", "pipe", "pager", "tier-1", "saved-off"]) {
+  for (const name of ["esc", "enter", "here", "empty", "interrupt", "active-interrupt", "active-quit", "pipe", "pager", "tier-1", "saved-off", "share-first"]) {
     await t.test(name, (t) => {
       const home = join(root, name);
       const out = join(home, "out");
@@ -1485,6 +1497,8 @@ sys.exit(os.waitstatus_to_exitcode(code))
       for (const key of ["CLAUDECODE", "CODEX_THREAD_ID", "T3CODE_THREAD_ID"]) delete vars[key];
       if (name === "empty" || name === "interrupt") vars.TEST_SCAN_RELEASE = release;
       if (name === "enter") vars.TEST_SCAN_STARTED = join(home, "scan-started");
+      // B1: the cards and both clips are made while the smarter-mode question is still open; the driver answers only then.
+      if (name === "share-first") vars.TEST_SHARE_DONE = join(home, "share-done");
       if (name === "pager" || name === "tier-1") {
         vars.PAGER = pager;
         vars.TEST_RECAP_FIXTURE = join(repo, "fixtures", "recap.sample.json");
@@ -1548,7 +1562,7 @@ sys.exit(os.waitstatus_to_exitcode(code))
       if (name === "pipe") assert.doesNotMatch(r.stdout, /\[y\/p\/N\/v\]/);
       else assert.match(r.stdout, /claude and codex \(both signed in on this machine\)/);
       if (name === "pager") assert.match(r.stdout, /Preview pager closed/);
-      if (["enter", "pager", "saved-off"].includes(name)) assert.deepEqual(JSON.parse(readFileSync(settings, "utf8")).agent, { agent: "off", agents: [], tier: 0 });
+      if (["enter", "pager", "saved-off", "share-first"].includes(name)) assert.deepEqual(JSON.parse(readFileSync(settings, "utf8")).agent, { agent: "off", agents: [], tier: 0 });
       else if (name === "tier-1") {
         assert.match(r.stdout, /Where wywa can't verify that service, it sends your agent no messages and no dossier\./);
         const viewed = readFileSync(vars.TEST_FACTS_VIEWED, "utf8").split("Facts for claude with project names (p)")[1];

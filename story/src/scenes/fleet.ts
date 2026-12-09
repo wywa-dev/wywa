@@ -119,6 +119,7 @@ export function readFleet(c: Context) {
     /** The year's scripted sessions, where the engine records them: said in Read as text. */
     scriptedYear: count((R.totals as { scriptedSessions?: unknown } | undefined)?.scriptedSessions),
     coverage: coverOf(d.coverage),
+    multiMachine: d.coverage.multiMachine,
   };
 }
 type Facts = ReturnType<typeof readFleet>;
@@ -252,7 +253,7 @@ function chainWords(f: Facts): [string, string | null] {
 function voicesText(f: Facts, sampled: Env["voices"], stateFacts?: Env["stateFacts"]): string | null {
   const range = sampled ? [sampled.lowPct, sampled.highPct] : rulesVoices(f.voices);
   if (!range) return null;
-  const line = voicesLine(range[0], range[1]);
+  const line = voicesLine(range[0], range[1], Boolean(sampled && f.multiMachine));
   if (line && !sampled && range[1] - range[0] >= 3) stateFacts?.("voices.agentShareLowPct", "voices.agentShareHighPct");
   return line;
 }

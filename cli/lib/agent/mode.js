@@ -90,14 +90,22 @@ export function smarterMode(options, home, onChange, interrupt) {
   }
   // --agent picks who writes the notes. It keeps what the person already allowed that agent to read, and asks for no more.
   if (!caller && options.agent) choose({ agent: options.agent, agents: AGENTS.filter((agent) => agent === options.agent), tier: stored?.agent === options.agent && stored.tier === 1 ? 1 : 0 });
+  let resolveOfferGate;
+  const offerGate = options.hosts?.length
+    ? new Promise((resolve) => { resolveOfferGate = resolve; })
+    : Promise.resolve();
   const discover = !caller && pref?.agent !== "off" && (interactive || enabled()) ? availableAgents(checking.signal) : Promise.resolve({});
-  const initial = discover.then(async (signedIn) => {
+  const offerDone = discover.then(async (signedIn) => {
     if (abandoned) return;
     agents = signedIn;
     if (!pref && interactive && Object.keys(agents).length) {
-      choose(await askAgent(Object.keys(agents)[0], agents, scanned, interrupt, offer.signal, piRoute));
+      await offerGate;
+      if (abandoned || offer.signal.aborted || pref) return;
+      await askAgent(Object.keys(agents)[0], agents, scanned, interrupt, offer.signal, piRoute, choose);
     }
-    if (!enabled()) return;
+  }).catch(() => {});
+  const initial = offerDone.then(async () => {
+    if (abandoned || !enabled()) return;
     if (await scanned) await start();
   }).catch(() => {});
 
@@ -290,10 +298,17 @@ export function smarterMode(options, home, onChange, interrupt) {
       if (saved.insights) return { state: "ready", data: saved.insights };
       return { state: enabled() && !settled ? "pending" : "none" };
     },
-    skipOffer() { offer.abort(); },
+    /** True while smarter mode is on for this run: chosen now or saved, and not dropped. */
+    isOn: () => !abandoned && Boolean(enabled()),
+    allowOffer() { resolveOfferGate?.(); },
+    skipOffer() {
+      resolveOfferGate?.();
+      offer.abort();
+    },
     discard() {
       abandoned = true;
       settled = true;
+      resolveOfferGate?.();
       offer.abort();
       checking.abort();
       activeRun?.abort();

@@ -186,6 +186,11 @@ export function checkLine(line, recap, { facts, cited = [], withheld = [], echo 
   const own = cites.filter((f) => f.scope === "agent");
   for (const agent of new Set(own.map((f) => f.agent))) if (agent !== under && !AGENT_NAMES[agent]?.test(text)) why.push(`gives ${agent}'s own sessions as the whole year; say "with ${agent === "codex" ? "Codex" : "Claude"}"`);
   if (SUPERLATIVE.test(text) && !cites.some((f) => f.scope !== "agent" && RANKED.test(f.id))) why.push(`ranks ("${SUPERLATIVE.exec(text)[0]}") on no fact ranked across every agent`);
+  // `deepest` counts agents/sessions in the chain (root included), not layers of hiring or hand-offs.
+  const deep = cites.find((f) => f.id === "deepest");
+  if (deep && new RegExp(`(?<![\\p{N}])${deep.text.replace(/[.*+?^${}()|[\\]\\\\]/g, "\\$&")}\\s+(?:layers?|levels?|hops?|hand-?offs?)\\b`, "iu").test(text)) {
+    why.push(`calls deepest chain "${deep.text}" layers or hand-offs; deepest counts agents in the chain, root included`);
+  }
   why.push(...contradictions([text], recap, { agent: [text] }));
   return why;
 }

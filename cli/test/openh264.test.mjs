@@ -166,31 +166,52 @@ test("an unreachable server gives one plain reason and writes nothing", { timeou
   assert.equal(existsSync(dir), false);
 });
 
-test("without a terminal, or with --no-download, nothing is asked or downloaded, and a verified copy is still used", async (t) => {
+test("without a terminal, nothing downloads unless --yes-download is given; --yes-download prints Cisco's notice and verifies SHA-256; --no-download and cache work", { skip: !compressor && "no bzip2 here", timeout: 20_000 }, async (t) => {
   const home = tmp(t);
   const lib = synthetic(3000, 8);
-  const want = { file: "libopenh264-2.7.0-linux64.8.so", sha256: sha256(lib), url: "http://127.0.0.1:9/never.so.bz2", bytes: 1 };
+  const baseUrl = await serve(t, { "/lib.so.bz2": { body: bzip2(lib) } });
+  const want = { file: "libopenh264-2.7.0-linux64.8.so", sha256: sha256(lib), url: baseUrl + "/lib.so.bz2", bytes: 3000 };
   const renderer = { openh264: async () => want };
   const env = { XDG_CACHE_HOME: join(home, "cache") };
   const dir = cacheDir(env, home);
+  const pkgRoot = join(home, "pkg");
+  mkdirSync(pkgRoot, { recursive: true });
+  writeFileSync(join(pkgRoot, "OPENH264-LICENSE.txt"), readFileSync(licence));
   const stderr = [];
   const write = process.stderr.write;
-  process.stderr.write = (s) => stderr.push(String(s));
+  process.stderr.write = (s) => (stderr.push(String(s)), true);
   try {
-    const base = { renderer, env, home, pkgRoot: join(home, "pkg") };
-    const piped = await openh264For({ ...base, o: { yesDownload: true }, tty: false, interactive: false });
+    const base = { renderer, env, home, pkgRoot };
+
+    // Without --yes-download in non-TTY: downloads nothing and names the exact fix command
+    const piped = await openh264For({ ...base, o: {}, tty: false, interactive: false });
     assert.equal(piped.path, null);
-    assert.match(piped.why, /only after you say yes in a terminal\. --yes-download needs a terminal too\./);
+    assert.match(piped.why, /npx wywa --yes-download/);
+    const pipedLink = await openh264For({ ...base, o: { link: true, yes: true }, tty: false, interactive: false });
+    assert.equal(pipedLink.path, null);
+    assert.match(pipedLink.why, /npx wywa --yes-download --link --yes/);
+
+    // With --no-download: downloads nothing and names the exact fix command
     const declined = await openh264For({ ...base, o: { noDownload: true }, tty: true, interactive: true });
     assert.equal(declined.path, null);
     assert.match(declined.why, /--no-download/);
+    assert.match(declined.why, /npx wywa --yes-download/);
     assert.equal(existsSync(dir), false);
     assert.deepEqual(stderr, []);
 
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, want.file), lib);
+    // With --yes-download without a terminal: downloads, prints Cisco notice + source host, verifies SHA-256
+    const consented = await openh264For({ ...base, o: { yesDownload: true, link: true, yes: true }, tty: false, interactive: false });
+    assert.equal(consented.path, join(dir, want.file));
+    assert.ok(readFileSync(consented.path).equals(lib));
+    assert.ok(existsSync(join(dir, "BINARY_LICENSE.txt")));
+    const log = stderr.join("");
+    assert.ok(log.includes(CISCO_NOTICE), log);
+    assert.ok(log.includes(new URL(baseUrl).host), log);
+
+    // Verified cached copy is reused without re-downloading
+    stderr.length = 0;
     assert.deepEqual(await openh264For({ ...base, o: {}, tty: false, interactive: false }), { path: join(dir, want.file) });
-    assert.deepEqual(readdirSync(dir), [want.file]);
+    assert.deepEqual(stderr, []);
   } finally {
     process.stderr.write = write;
   }

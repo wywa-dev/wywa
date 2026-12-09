@@ -74,6 +74,12 @@ pub struct SourceSummary {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub retention_days: Option<u64>,
     pub last_activity: String,
+    /// Merged recaps only: how many machines have this tool's sessions in the period.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub machines_with_records: Option<u64>,
+    /// Merged recaps only: how many machines have this tool's prompts in the period but none of its sessions.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub machines_without_records: Option<u64>,
 }
 
 #[derive(Serialize, Default, Clone, Copy)]

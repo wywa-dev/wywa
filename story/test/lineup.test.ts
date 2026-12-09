@@ -320,9 +320,9 @@ test("the card says where agent work starts when the records are partial, under 
 test("a tool's own agent-work start, once the recap records one, is the start its coverage note names", () => {
   const r = sampleRecap();
   const source = { id: "claude-code", homes: 1, sessions: 40, promptsFrom: "2026-01-05", sessionsFrom: "2026-08-28", lastActivity: "2026-11-23" };
-  expect(derive({ ...r, sources: [source] } as never).coverage.lost).toEqual([{ id: "claude-code", from: "2026-08-28" }]);
-  expect(derive({ ...r, sources: [{ ...source, agentWorkFrom: "2026-09-04" }] } as never).coverage.lost).toEqual([{ id: "claude-code", from: "2026-09-04" }]);
-  expect(derive({ ...r, sources: [{ ...source, agentWorkFrom: "2026-02-31" }] } as never).coverage.lost).toEqual([{ id: "claude-code", from: "2026-08-28" }]);
+  expect(derive({ ...r, sources: [source] } as never).coverage.lost).toEqual([{ id: "claude-code", from: "2026-08-28", late: true }]);
+  expect(derive({ ...r, sources: [{ ...source, agentWorkFrom: "2026-09-04" }] } as never).coverage.lost).toEqual([{ id: "claude-code", from: "2026-09-04", late: true }]);
+  expect(derive({ ...r, sources: [{ ...source, agentWorkFrom: "2026-02-31" }] } as never).coverage.lost).toEqual([{ id: "claude-code", from: "2026-08-28", late: true }]);
 });
 
 test("past the cap, every number in a fleet sentence is on one basis, the day's or the sessions shown, and says which", () => {

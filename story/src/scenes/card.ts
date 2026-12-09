@@ -98,8 +98,9 @@ function layoutOf(c: Context, shape: Shape): Layout {
   const numW = (s: string, size: number) => (m ? T.numberWidth(m, s, size, 280) : s.length * size * 0.56);
   const fitLine = (s: string, size: number, min: number, weight: number, w: number, tracking = 0) => {
     const at = measure(s, size, weight, tracking);
-    const fitted = at > w ? Math.max(min, Math.floor((size * w) / at)) : size;
-    return { s: m && measure(s, fitted, weight, tracking) > w ? T.clip(m, s, fitted, weight, w) : s, size: fitted };
+    let fitted = at > w ? Math.max(min, Math.floor((size * w) / at)) : size;
+    while (fitted > min && measure(s, fitted, weight, tracking) > w) fitted--;
+    return { s: m && measure(s, fitted, weight, tracking) > w ? T.clip(m, s, fitted, weight, w, false, tracking) : s, size: fitted };
   };
   const fitWrap = (s: string, size: number, min: number, w: number) => (m ? T.fitWrap(m, s, size, min, 400, w, 2) : { lines: [s], size });
   const x = wide ? COL.x : 540;
@@ -117,7 +118,7 @@ function layoutOf(c: Context, shape: Shape): Layout {
     const lw = fitWrap(b.label, 28, 22, wide ? (one ? COL.w : 340) : one ? 800 : 380);
     return { key: b.key, v: b.v, value: Number(b.v.replace(/[^\d]/g, "")) || 0, x: nx, size, color: ROLE.number(b.key), lines: lw.lines, lsize: lw.size };
   });
-  const brand = fitLine(brandAndYear(R), wide ? 78 : 76, 44, 300, wide ? COL.w : 940, TRACK);
+  const brand = fitLine(brandAndYear(R), wide ? 78 : 76, 28, 300, wide ? COL.w : 940, TRACK);
   const at = CHIP[shape];
   const textW = measure(CMD, at.size, LOOK.type.weight.title, TRACK);
   const pad = at.size * 0.62;

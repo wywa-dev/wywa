@@ -2,7 +2,7 @@ import { rmSync } from "node:fs";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { keys, say, withForegroundInput } from "../term.js";
+import { keys, say, withForegroundInput, withPrompt } from "../term.js";
 import { runHere, which } from "../proc.js";
 import { buildFactsPack, scopedDossier } from "./facts-pack.js";
 import { notesRequest, patternsRequest } from "./notes.js";
@@ -19,47 +19,57 @@ const PI_LINE = {
 export function pickAgent(agents, active, interrupt, signal) {
   const names = Object.keys(agents);
   if (names.length === 1) return Promise.resolve(names[0]);
-  say(`  ${active ? `Smarter mode is on with ${active}.` : "Smarter mode is off."} Choose 1 for claude, 2 for codex, or n to turn it off.`);
-  return key(["1", "2", "n"], interrupt, signal).then((answer) => ({ 1: "claude", 2: "codex", n: "off" })[answer]);
+  return withPrompt(() => {
+    if (signal?.aborted) return;
+    say(`  ${active ? `Smarter mode is on with ${active}.` : "Smarter mode is off."} Choose 1 for claude, 2 for codex, or n to turn it off.`);
+    return key(["1", "2", "n"], interrupt, signal).then((answer) => ({ 1: "claude", 2: "codex", n: "off" })[answer]);
+  });
 }
 
 /**
  * The one question. Every answer is a key away: on, on with the names of the projects each agent already worked in,
  * off, or a look at exactly what would be sent, after which the same question stands.
  */
-export async function askAgent(agent, agents, scanned, interrupt, signal, piRoute = "direct") {
-  if (signal?.aborted) return;
-  say(`  ${PROMISE}`);
-  say(`  ${PI_LINE[piRoute] ?? PI_LINE.direct}`);
-  say("  This uses your CLI's plan or API quota. The clip, cards and ready post use the local numbers.");
-  const names = Object.keys(agents);
-  say(`  Use your own ${names.join(" and ")} (${names.length === 1 ? "signed in" : "both signed in"} on this machine), with ${agent} writing the notes?`);
-  const on = (tier) => ({ agent, agents: names, tier });
-  for (;;) {
-    say("  Press y to turn it on, p to turn it on with project names too, n to leave it off, or v to view exactly what is sent. [y/p/N/v]");
-    const answer = await key(["y", "p", "n", "v"], interrupt, signal);
-    if (answer === "y") return on(0);
-    if (answer === "p") return on(1);
-    if (answer === "n") return { agent: "off", agents: [], tier: 0 };
-    if (answer !== "v") return;
+export function askAgent(agent, agents, scanned, interrupt, signal, piRoute = "direct", onChoice = null) {
+  if (signal?.aborted) return Promise.resolve();
+  return withPrompt(async () => {
+    if (signal?.aborted) return;
+    say(`  ${PROMISE}`);
+    say(`  ${PI_LINE[piRoute] ?? PI_LINE.direct}`);
+    say("  This uses your CLI's plan or API quota. The clip, cards and ready post use the local numbers.");
+    const names = Object.keys(agents);
+    say(`  Use your own ${names.join(" and ")} (${names.length === 1 ? "signed in" : "both signed in"} on this machine), with ${agent} writing the notes?`);
+    const on = (tier) => ({ agent, agents: names, tier });
+    const done = (choice) => {
+      onChoice?.(choice);
+      return choice;
+    };
+    for (;;) {
+      say("  Press y to turn it on, p to turn it on with project names too, n to leave it off, or v to view exactly what is sent. [y/p/N/v]");
+      const answer = await key(["y", "p", "n", "v"], interrupt, signal);
+      if (answer === "y") return done(on(0));
+      if (answer === "p") return done(on(1));
+      if (answer === "n") return done({ agent: "off", agents: [], tier: 0 });
+      if (answer !== "v") return;
 
-    const data = await scanned;
-    if (!data || signal?.aborted) return;
-    const { recap } = data;
-    const { sample, dossiers } = await data.evidenceFor(names);
-    if (signal?.aborted) return;
-    const requests = [0, 1].map((tier) => [`Facts for ${agent} ${tier ? "with project names (p)" : "without project names (y)"}`, notesRequest(buildFactsPack(recap, tier, agent)), agent]);
-    for (const name of names) {
-      if (dossiers?.[name]) requests.push([`Sessions dossier for ${name}, as y sends it`, patternsRequest(scopedDossier(dossiers[name], 0)), name]);
+      const data = await scanned;
+      if (!data || signal?.aborted) return;
+      const { recap } = data;
+      const { sample, dossiers } = await data.evidenceFor(names);
+      if (signal?.aborted) return;
+      const requests = [0, 1].map((tier) => [`Facts for ${agent} ${tier ? "with project names (p)" : "without project names (y)"}`, notesRequest(buildFactsPack(recap, tier, agent)), agent]);
+      for (const name of names) {
+        if (dossiers?.[name]) requests.push([`Sessions dossier for ${name}, as y sends it`, patternsRequest(scopedDossier(dossiers[name], 0)), name]);
+      }
+      for (const request of authorshipRequests(sample, agents)) requests.push([`Message sample for ${request.agent}`, request, request.agent]);
+      try { await preview(requests, signal); }
+      catch {
+        say("  Could not open the smarter mode preview.");
+        return;
+      }
+      if (signal?.aborted) return;
     }
-    for (const request of authorshipRequests(sample, agents)) requests.push([`Message sample for ${request.agent}`, request, request.agent]);
-    try { await preview(requests, signal); }
-    catch {
-      say("  Could not open the smarter mode preview.");
-      return;
-    }
-    if (signal?.aborted) return;
-  }
+  });
 }
 
 async function preview(requests, signal) {

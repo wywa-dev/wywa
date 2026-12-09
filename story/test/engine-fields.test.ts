@@ -2,7 +2,8 @@ import { expect, mock, setDefaultTimeout, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { sampleRecap } from "../../fixtures/gen";
-import { lanesLegend, makeBuf, yearNote } from "../src/beats";
+import { coverNote, lanesLegend, makeBuf, recordsGoneLine, yearNote } from "../src/beats";
+import { derive } from "../src/data";
 import { planStory } from "../src/scenes";
 import { KEY_C, readFleet } from "../src/scenes/fleet";
 import { contextOf } from "../src/story";
@@ -119,6 +120,52 @@ test("scripted lanes have a second cue besides their colour: they are dashed, an
   expect(f.byScript).toBeGreaterThan(0);
 });
 
+test("multi-machine recaps qualify per-tool coverage dates and sampled smarter-mode voices", () => {
+  const r = structuredClone(sampleRecap()) as any;
+  r.engine = { ...r.engine, machines: 2 };
+  r.coverage = { ...r.coverage, partial: true, agentWorkFrom: "2026-01-01" };
+  r.sources = [
+    { id: "claude-code", homes: 2, sessions: 50, promptsFrom: "2026-01-07", sessionsFrom: "2026-08-28", agentWorkFrom: "2026-08-28", lastActivity: "2026-11-23", machinesWithRecords: 2, machinesWithoutRecords: 0 },
+    ...r.sources.filter((s: { id: string }) => s.id !== "claude-code"),
+  ];
+  const alone = planStory(contextOf(r), "wide").find((b) => b.id === "alone")!;
+  const note = saidIn(drawn(r, "alone", alone.ms - 500, { shape: "wide", rm: false }), audit.wraps).find((s) => s.startsWith("Agent work since"));
+  expect(note).toBe("Agent work since 1 Jan, Claude Code's on all machines since 28 Aug.");
+  expect(contradictions([note!], r)).toEqual([]);
+
+  // A third machine has Claude Code prompts in the period but none of its sessions: "on all machines" would be false.
+  const gone = structuredClone(r);
+  gone.engine.machines = 3;
+  gone.sources[0] = { ...gone.sources[0], machinesWithoutRecords: 1 };
+  const goneAlone = planStory(contextOf(gone), "wide").find((b) => b.id === "alone")!;
+  const goneNote = saidIn(drawn(gone, "alone", goneAlone.ms - 500, { shape: "wide", rm: false }), audit.wraps).find((s) => s.startsWith("Agent work since"));
+  expect(goneNote).toBe("Agent work since 1 Jan, Claude Code's since 28 Aug, its records gone on one machine.");
+  expect(contradictions([goneNote!], gone)).toEqual([]);
+
+  // Only one of the merged machines ever ran the tool: no "on all machines".
+  const one = structuredClone(r);
+  one.sources[0] = { ...one.sources[0], machinesWithRecords: 1 };
+  const oneAlone = planStory(contextOf(one), "wide").find((b) => b.id === "alone")!;
+  const oneNote = saidIn(drawn(one, "alone", oneAlone.ms - 500, { shape: "wide", rm: false }), audit.wraps).find((s) => s.startsWith("Agent work since"));
+  expect(oneNote).toBe("Agent work since 1 Jan, Claude Code's since 28 Aug.");
+
+  const moons = planStory(contextOf(r), "wide").find((b) => b.id === "moons")!;
+  const sampledVoices = { method: "agent-sample" as const, agents: ["claude" as const], sampleSize: 300, uncertain: 10, lowPct: 12, highPct: 19 };
+  audit.on = true;
+  audit.draws.length = 0;
+  audit.wraps.length = 0;
+  moons.beat.text({ ctx: blankContext(), hide: false, rm: true, voices: sampledVoices }, moons.ms - 500, 1);
+  const saidSampled = saidIn(audit.draws.filter((x) => x.a > 0.05), audit.wraps);
+  audit.draws.length = 0;
+  audit.wraps.length = 0;
+  moons.beat.text({ ctx: blankContext(), hide: false, rm: true, voices: null }, moons.ms - 500, 1);
+  const saidRules = saidIn(audit.draws.filter((x) => x.a > 0.05), audit.wraps);
+  audit.on = false;
+  expect(saidSampled).toContain("Other agents wrote 12–19% of the instructions your agents got on this machine.");
+  expect(saidRules.some((s) => s.includes("on this machine"))).toBe(false);
+  expect(contradictions(saidSampled, r)).toEqual([]);
+});
+
 test("a short scripted run is dashed too: every other bead of a lane of under five is faint", () => {
   const r = scriptedFleet(edge("fleet-500"));
   // Every scripted session cut to its first twelve minutes: a lane of two or three beads.
@@ -158,4 +205,17 @@ test("a scripted run of one bead still differs without its colour: its stars are
   for (let i = 0; i < a.n; i++) if (a.out.a[i] > 0.01 && is(a.out, i, KEY_C.scripts) && is(b.out, i, KEY_C.agents) && a.out.x[i] === b.out.x[i] && a.out.y[i] === b.out.y[i]) pairs.push([a.out.s[i], b.out.s[i]]);
   expect(pairs.length).toBeGreaterThan(20);
   expect(pairs.filter(([script, agent]) => script > agent * 0.65)).toEqual([]);
+});
+
+test("a tool whose records are gone on one merged machine only is still named, as gone there", () => {
+  // The engine's own recap for this case (engine/tests/merge_oracle.rs, merge_counts_machines_with_and_without_a_tools_records):
+  // Claude Code sessions on two machines from 2 Mar, and a third machine with its prompts but no sessions.
+  const r = JSON.parse(readFileSync(join(import.meta.dir, "three-machines-records-gone.json"), "utf8"));
+  const cov = derive(r).coverage;
+  expect(cov.lost).toEqual([{ id: "claude-code", from: "2026-03-02", late: false, withRecords: 2, withoutRecords: 1 }]);
+  const note = coverNote(cov.label, cov.lost, cov.multiMachine);
+  expect(note).toBe("Agent work since 2 Mar, Claude Code's since 2 Mar, its records gone on one machine.");
+  expect(contradictions([note!], r)).toEqual([]);
+  // Its records start on time where they exist, so nothing says records before 2 Mar are gone.
+  expect(recordsGoneLine(cov.lost)).toBeNull();
 });
