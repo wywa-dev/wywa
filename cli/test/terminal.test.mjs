@@ -345,7 +345,7 @@ test("0.2.1 OpenH264 and smarter-mode prompts own the screen with no status redr
   `);
   const linuxVendor = join(home, "vendor", `linux-${process.arch}`);
   mkdirSync(linuxVendor, { recursive: true });
-  cpSync(join(home, "vendor", `${process.platform}-${process.arch}`), linuxVendor, { recursive: true });
+  if (process.platform !== "linux") cpSync(join(home, "vendor", `${process.platform}-${process.arch}`), linuxVendor, { recursive: true });
   cpSync(join(cli, "OPENH264-LICENSE.txt"), join(home, "OPENH264-LICENSE.txt"));
   const linuxPreload = join(home, "linux-preload.mjs");
   writeFileSync(linuxPreload, `Object.defineProperty(process, "platform", { value: "linux" });\n`);
