@@ -706,6 +706,9 @@ sys.exit(os.waitstatus_to_exitcode(st))
   if (process.platform !== "linux") cpSync(join(homePrompt, "vendor", `${process.platform}-${process.arch}`), linuxVendor, { recursive: true });
   const linuxPreload = join(homePrompt, "linux.mjs");
   writeFileSync(linuxPreload, 'Object.defineProperty(process, "platform", { value: "linux" });\n');
+  // CI=true (as on GitHub's runners) skips every question, so this run must not inherit it.
+  const sshPromptEnv = { ...process.env, HOME: homePrompt, TMPDIR: homePrompt, XDG_CONFIG_HOME: join(homePrompt, ".config"), XDG_CACHE_HOME: join(homePrompt, ".cache"), WYWO_LINK_ENDPOINT: "off", WYWO_TAILSCALE_BIN: "off", SSH_CONNECTION: "192.0.2.1 50000 192.0.2.2 22", TERM: "xterm-256color" };
+  delete sshPromptEnv.CI;
   const sshPrompt = spawnSync("python3", [
     join(cli, "scripts/measure/pty-term.py"), "--mode", "none", "--cols", "80",
     "--transcript", join(homePrompt, "pty.txt"), "--timeout", "10",
@@ -715,7 +718,7 @@ sys.exit(os.waitstatus_to_exitcode(st))
     "--recap", recap, "--out-dir", join(homePrompt, "out"), "--agent", "off",
   ], {
     encoding: "utf8",
-    env: { ...process.env, HOME: homePrompt, TMPDIR: homePrompt, XDG_CONFIG_HOME: join(homePrompt, ".config"), XDG_CACHE_HOME: join(homePrompt, ".cache"), WYWO_LINK_ENDPOINT: "off", WYWO_TAILSCALE_BIN: "off", SSH_CONNECTION: "192.0.2.1 50000 192.0.2.2 22", TERM: "xterm-256color" },
+    env: sshPromptEnv,
     timeout: 15_000,
   });
   assert.equal(sshPrompt.status, 0, sshPrompt.stderr + sshPrompt.stdout);

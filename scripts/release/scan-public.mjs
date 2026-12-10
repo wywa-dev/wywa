@@ -109,7 +109,8 @@ export function gitIdentities(repo) {
   const people = out
     .split("\n")
     .map((l) => l.split("\t").map((s) => s.trim()))
-    .filter(([name, email]) => name && email && !/noreply\.github\.com$/i.test(email));
+    // The public repo's own author (export-public.sh's default) names the product, not a person.
+    .filter(([name, email]) => name && email && !/noreply\.github\.com$|^noreply@whileyouwereaway\.dev$/i.test(email));
   return [...new Set(people.flat().filter((s) => s.length >= 3))];
 }
 
