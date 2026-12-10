@@ -29,7 +29,7 @@ export type Records = "full" | "partial" | "gone";
 export const FLICKERS = "Each red flicker is one of them.";
 /** What the flickers are, said where the frame's line about them is not beside it: interruptions, never corrections. */
 export const FLICKERS_SAID = "Each red flicker is a time you stopped an agent mid-turn.";
-export const NEEDS_SMARTER = "Corrections need the smarter mode.";
+export const NEEDS_SMARTER = "Corrections need agent notes.";
 
 export function trustCopy(interruptions: number, corrections: SampledCorrections | null | undefined, records: Records, multiMachine = false): TrustCopy {
   const c = corrections ?? null;

@@ -1,4 +1,4 @@
-import { AXIS, FIG, FRAMES, coverNote, hoursOf, recordsGoneLine, sparseBoost, type Beat, type Buf, type Context, type Env, type Light, type Shape } from "../beats";
+import { AXIS, FIG, FRAMES, coverNamesTool, coverNote, hoursOf, recordsGoneLine, sparseBoost, type Beat, type Buf, type Context, type Env, type Light, type Shape } from "../beats";
 import * as F from "../format";
 import { C_DIM, C_INK, COOL_A, COOL_B, DUST, LOOK, ROLE, mix } from "../palette";
 import * as T from "../type";
@@ -73,8 +73,8 @@ export function sky({ d }: Context, shape: Shape): PlannedBeat[] {
   const sent = since < year ? `${what} from ${since} to ${year}.` : `${what} this year.`;
   const calendar = yearDial(d, year);
   const footNote = partial ? coverNote(d.coverage.label, d.coverage.lost, d.coverage.multiMachine) : null;
-  /** With partial records and no tool to name, the note says older work is gone; with none partial, what was lost. */
-  const footExtra = partial ? (recordsGoneLine(d.coverage.lost) ? null : "Older agent work is no longer on disk.") : lost;
+  /** With partial records and no tool named in footNote, say older work is gone; never print both. */
+  const footExtra = partial ? (coverNamesTool(d.coverage.lost) ? null : "Older agent work is no longer on disk.") : lost;
   const field = starfield(d, calendar, cx, cy, width, height, scale, hasCover, footNote ? Col.noteDot(shape, footNote, footExtra) : null);
   const plan: PlannedBeat[] = [];
 

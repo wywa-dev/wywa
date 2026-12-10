@@ -20,8 +20,8 @@ function rangesShown({ voices, corrections } = {}) {
   return voices || corrections ? `${voices ? "voices" : "corrections"} range written` : null;
 }
 
-export function smarterMode(options, home, onChange, interrupt) {
-  const caller = options.factsOut || options.insights || process.env.CLAUDECODE || process.env.CODEX_THREAD_ID || process.env.T3CODE_THREAD_ID;
+export function smarterMode(options, home, onChange, interrupt, { hasPi = false } = {}) {
+  const caller = options.factsOut || options.insights || options.json || process.env.CLAUDECODE || process.env.CODEX_THREAD_ID || process.env.T3CODE_THREAD_ID;
   const isClaude = Boolean(process.env.CLAUDECODE);
   const isCodex = Boolean(process.env.CODEX_THREAD_ID);
   const callerAgent = isClaude === isCodex ? undefined : isClaude ? "claude" : "codex";
@@ -42,6 +42,7 @@ export function smarterMode(options, home, onChange, interrupt) {
   let activeRun;
   let settled = false;
   let abandoned = false;
+  let askedFirst = false;
   // What the terminal's summary line says of this run: who was asked, whether anything was handed to them yet, which
   // parts (notes, ranges) were asked for and which are still to come, why no sampled range shows when none does, and
   // whether the mode already said it was turned off.
@@ -65,7 +66,7 @@ export function smarterMode(options, home, onChange, interrupt) {
   function warnSettings() {
     if (warned) return;
     warned = true;
-    process.stderr.write("wywa: could not read or save the smarter mode choice in settings.json.\n");
+    process.stderr.write("wywa: could not read or save the agent notes choice in settings.json.\n");
   }
 
   function save(key, value) {
@@ -75,8 +76,9 @@ export function smarterMode(options, home, onChange, interrupt) {
 
   function choose(value) {
     if (!value || abandoned) return;
-    pref = value;
-    save("agent", value);
+    const { timedOut, ...clean } = value;
+    pref = clean;
+    if (!timedOut) save("agent", clean);
     if (data) {
       loadCache();
       onChange();
@@ -94,16 +96,29 @@ export function smarterMode(options, home, onChange, interrupt) {
   const offerGate = options.hosts?.length
     ? new Promise((resolve) => { resolveOfferGate = resolve; })
     : Promise.resolve();
+  let resolveOfferReady;
+  const offerReady = new Promise((resolve) => { resolveOfferReady = resolve; });
   const discover = !caller && pref?.agent !== "off" && (interactive || enabled()) ? availableAgents(checking.signal) : Promise.resolve({});
   const offerDone = discover.then(async (signedIn) => {
-    if (abandoned) return;
+    if (abandoned) {
+      resolveOfferReady();
+      return;
+    }
     agents = signedIn;
     if (!pref && interactive && Object.keys(agents).length) {
       await offerGate;
-      if (abandoned || offer.signal.aborted || pref) return;
-      await askAgent(Object.keys(agents)[0], agents, scanned, interrupt, offer.signal, piRoute, choose);
+      if (abandoned || offer.signal.aborted || pref) {
+        resolveOfferReady();
+        return;
+      }
+      askedFirst = true;
+      const asking = askAgent(Object.keys(agents)[0], agents, scanned, interrupt, offer.signal, piRoute, choose, { hasPi });
+      resolveOfferReady();
+      await asking;
+    } else {
+      resolveOfferReady();
     }
-  }).catch(() => {});
+  }).catch(() => { resolveOfferReady(); });
   const initial = offerDone.then(async () => {
     if (abandoned || !enabled()) return;
     if (await scanned) await start();
@@ -279,8 +294,9 @@ export function smarterMode(options, home, onChange, interrupt) {
      */
     summary(quitting = false) {
       if (caller || !pref || abandoned) return null;
-      if (!enabled()) return toldOff ? null : { final: true, text: "off" };
-      const who = `on with ${(asked.length ? asked : [pref.agent]).join(" and ")}`;
+      if (!enabled()) return toldOff || askedFirst ? null : { final: true, text: "off" };
+      const displayName = (id) => ({ claude: "Claude Code", codex: "Codex" }[id] ?? id);
+      const who = `on with ${(asked.length ? asked : [pref.agent]).map(displayName).join(" and ")}`;
       const line = (text) => ({ final: settled, text: `${who}: ${text}` });
       if (!settled) return line(quitting ? quitLine() : "writing the notes and ranges");
       if (!asked.length && !sent) return line("sent nothing, so the story uses the local numbers");
@@ -298,8 +314,11 @@ export function smarterMode(options, home, onChange, interrupt) {
       if (saved.insights) return { state: "ready", data: saved.insights };
       return { state: enabled() && !settled ? "pending" : "none" };
     },
-    /** True while smarter mode is on for this run: chosen now or saved, and not dropped. */
+    /** True while agent notes are on for this run: chosen now or saved, and not dropped. */
     isOn: () => !abandoned && Boolean(enabled()),
+    offerReady,
+    offerDone,
+    askedFirstQuestion: () => askedFirst,
     allowOffer() { resolveOfferGate?.(); },
     skipOffer() {
       resolveOfferGate?.();
@@ -322,12 +341,12 @@ export function smarterMode(options, home, onChange, interrupt) {
       offer.abort();
       const name = await pickAgent(agents, enabled() ? pref.agent : null, interrupt, checking.signal);
       if (!name || abandoned) return;
-      const choice = name === "off" ? { agent: "off", agents: [], tier: 0 } : await askAgent(name, agents, scanned, interrupt, checking.signal, piRoute);
+      const choice = name === "off" ? { agent: "off", agents: [], tier: 0 } : await askAgent(name, agents, scanned, interrupt, checking.signal, piRoute, null, { hasPi, isChange: true });
       if (!choice) return;
       toldOff = !AGENTS.includes(choice.agent);
       choose(choice);
       if (enabled()) start();
-      else say("  Smarter mode is off.");
+      else if (name === "off") say("  Agent notes are off.");
     },
     async done() {
       await initial;

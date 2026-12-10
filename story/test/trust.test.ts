@@ -35,7 +35,7 @@ test("with the range and no interruptions, the range is the headline and no flic
 });
 test("without the range, Trust shows no correction number and its note says corrections need the smarter mode", () => {
   const c = trustCopy(1, null, "full");
-  expect([c.label, c.support, c.honesty, c.more]).toEqual(["time you stopped an agent mid-turn.", "Each red flicker is one of them.", "Corrections need the smarter mode.", []]);
+  expect([c.label, c.support, c.honesty, c.more]).toEqual(["time you stopped an agent mid-turn.", "Each red flicker is one of them.", "Corrections need agent notes.", []]);
   expect(JSON.stringify(c)).not.toMatch(/\d+ corrections?/i);
 });
 test("a light year never had to stop an agent and says nothing about corrections", () => {

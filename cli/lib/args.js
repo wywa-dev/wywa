@@ -4,62 +4,177 @@ import { isCalendarDate } from "./date.js";
 import { validateExportSalt, validateTimezone } from "./hosts.js";
 import { DEFAULT_SERVE_TIMEOUT_S } from "./serve.js";
 
-export const HELP = `while you were away: what your coding agents ran while you were AFK
+export const HELP = `while you were away: a short story of what your coding agents did this year
 
-Usage: npx wywa [options]
+  npx wywa                    read this machine, play the story, make files
+  npx wywa --host devbox      add a machine you can reach over SSH
+  npx wywa --json             for scripts and agents: no questions, JSON out
 
-  --from YYYY-MM-DD     start of the period (default: 1 January of the end date's year)
-  --to YYYY-MM-DD       end of the period (default: today)
-  --tz IANA             time zone for day boundaries (default: this machine's time zone)
-  --claude-dir DIR      also read this Claude Code home (repeatable)
-  --codex-dir DIR       also read this Codex home (repeatable)
-  --pi-dir DIR          also read this Pi home (repeatable)
-  --session-dir DIR     use this Pi session directory
-  --only-dirs           read only the homes given above
-  --host DEST           also read this remote machine over SSH (repeatable; never connects to unnamed hosts)
-  --list-hosts          list Tailscale peers as --host suggestions without connecting to them
-  --export FILE|-       write a private session export (like recap.json) for merging across your own machines
-  --export-salt HEX32   shared 32-hex salt when manually exporting and importing files across machines
-  --import FILE         merge a session export file into this scan (repeatable; needs matching --export-salt)
-  --serve[=MODE]        serve the story with a fresh token URL: loopback (default) or tailnet
-  --serve-timeout SECS  seconds to keep serving with no terminal (default ${DEFAULT_SERVE_TIMEOUT_S})
-  --here                play it in this terminal instead of a browser tab
-  --link                make a share link: lists what would upload and asks first
-  --yes                 with --link, upload without asking (works without a terminal too)
-  --delete LINK-OR-ID CODE
-                        delete a share link using its delete code
-  --no-open             write the story without opening a browser or starting a server
-  --out-dir DIR         where the files go (default ~/Downloads/while-you-were-away-<year>)
-  --recap FILE          play this recap instead of reading your history
-  --agent MODE          use your signed-in claude or codex for notes, or turn it off
-  --facts-out           write the facts and JSON schema for the calling agent
-  --insights FILE       add grounded notes from a calling agent
-  --pi-route MODE       where smarter mode sends Pi sessions: direct (default), family or off
-  --numbers             also print the numbers when output is not a terminal
-  --no-download         Linux: skip downloads and use a verified cached copy if available
-  --yes-download        Linux: download Cisco's OpenH264 without asking (works without a terminal too)
-  --openh264 off        Linux: disable Cisco's OpenH264 so wywa makes no clips
-  --openh264 on         Linux: use it again, asking before any download
-  --openh264 status     Linux: whether it is on, and what is downloaded
-  --openh264 remove     Linux: turn it off and delete the downloaded copy
-  --verbose             also print the renderer's own reasons
-  -h, --help            this text
-  -v, --version         the version
+It reads the history Claude Code, Codex, Pi, Oh My Pi, T3 Code, Cursor,
+Gemini CLI, OpenCode and Antigravity keep on this machine, read-only.
+Nothing leaves it unless you share, pass --link or turn on agent notes.
 
-It reads the history Claude Code, Codex, Pi and T3 Code keep on this machine.
-When no browser can open (over SSH, Linux without a display, containers or Codespaces),
-wywa serves the story locally on loopback with a fresh token URL and prints the SSH tunnel command.
-Use --serve=tailnet (or press t in the terminal) to bind to your Tailscale address instead.
-No recap data leaves it by default. Opening a post uploads only the wide card, the post numbers, the year and the constellation.
-A full share link is made only after a keypress in a terminal or an explicit --link --yes (uploading the same files and numbers). Smarter mode asks before sending anything.
+Choose what to read
+  --from DATE --to DATE      period (default: this year so far), YYYY-MM-DD
+  --tz ZONE                  time zone for days, like Europe/London
+  --claude-dir FOLDER        also read history kept elsewhere; also
+  --codex-dir, --pi-dir        repeatable
+  --host NAME                also read a machine over SSH (repeatable)
+  --list-hosts               suggest names for --host; connects to nothing
 
-On Linux the clips are encoded by Cisco's OpenH264, which wywa downloads once from
-Cisco after you say yes, and keeps in ~/.cache/wywo/openh264. npx wywa --openh264 off
-turns it off, and --openh264 on turns it back on; the setting is kept in
-~/.config/wywo/settings.json. Its licence is in wywa's README and beside the library.
+Where it goes
+  --out-dir FOLDER           default ~/Downloads/while-you-were-away-<year>
+  --no-open                  make the files; don't open or share the story
+  --here                     play in this terminal, if it can draw images
+  --serve tailnet            share with your Tailscale devices (over SSH)
+
+Sharing (always asks first)
+  --link                     upload the clip and cards and make a link
+  --delete LINK CODE         delete a link you made
+
+Agent notes (off unless you say yes)
+  --agent claude|codex|off   who writes them, or turn them off
+
+Scripts and agents
+  --json                     one JSON result on stdout; never asks
+  --numbers                  include your numbers in the output
+  --no-color, NO_COLOR       plain text
+
+More options: npx wywa --help all
+Privacy, Linux video and every flag: https://github.com/wywa-dev/wywa`;
+
+export const HELP_ALL = `while you were away: a short story of what your coding agents did this year
+
+  npx wywa                    read this machine, play the story, make files
+  npx wywa --host devbox      add a machine you can reach over SSH
+  npx wywa --json             for scripts and agents: no questions, JSON out
+
+It reads the history Claude Code, Codex, Pi, Oh My Pi, T3 Code, Cursor,
+Gemini CLI, OpenCode and Antigravity keep on this machine, read-only.
+Nothing leaves it unless you share, pass --link or turn on agent notes.
+
+Choose what to read
+  --from YYYY-MM-DD          start of the period (default: 1 Jan of end year)
+  --to YYYY-MM-DD            end of the period (default: today)
+  --tz IANA                  time zone for day boundaries (default: local)
+  --claude-dir DIR           also read this Claude Code folder (repeatable)
+  --codex-dir DIR            also read this Codex folder (repeatable)
+  --pi-dir DIR               also read this Pi folder (repeatable)
+  --session-dir DIR          use this Pi session folder
+  --only-dirs                read only the folders given above
+  --host DEST                also read a machine over SSH (repeatable; never
+                               connects to unnamed hosts)
+  --list-hosts               suggest Tailscale peers for --host; no SSH
+  --export FILE|-            write a private session export for merging
+  --export-salt HEX32        shared 32-hex salt for manual --export/--import
+  --import FILE              merge a session export into this scan (repeatable)
+  --recap FILE               play this saved data file instead of scanning
+
+Where it goes
+  --out-dir DIR              where files go (default
+                               ~/Downloads/while-you-were-away-<year>)
+  --no-open                  write files without opening a browser or serving
+  --open                     open the browser even with --json
+  --here                     play in this terminal instead of a browser tab
+  --serve[=MODE]             serve with a one-time link: loopback or tailnet
+  --serve-timeout SECS       seconds to keep serving without a TTY (default ${DEFAULT_SERVE_TIMEOUT_S})
+
+Sharing (always asks first)
+  --link                     make a share link: lists what uploads, asks first
+  --yes                      with --link, upload without asking
+  --delete LINK-OR-ID CODE   delete a share link using its delete code
+
+Agent notes (off unless you say yes)
+  --agent MODE               use signed-in claude or codex, or turn off
+  --pi-route MODE            where agent notes send Pi sessions: direct,
+                               family or off
+  --facts-out                write facts and JSON schema for a calling agent
+  --insights FILE            attach grounded notes from a calling agent
+
+Linux video (Cisco OpenH264)
+  --no-download              skip downloads; use a verified cached copy if any
+  --yes-download             download Cisco's OpenH264 without asking
+  --openh264 on              use it again, asking before any download
+  --openh264 off             disable Cisco's OpenH264 so wywa makes no clips
+  --openh264 status          show whether it is on and what is downloaded
+  --openh264 remove          turn it off and delete the downloaded copy
+
+Scripts and agents
+  --json                     one JSON result (wywa.result/2) on stdout
+  --numbers                  include your numbers in non-TTY / JSON output
+  --no-color, NO_COLOR       plain text (no ANSI colour)
+  WYWA_NO_PROGRESS=1         silence progress lines on stderr
+  --verbose                  show raw SSH errors and renderer reasons
+  -h, --help [all]           short help, or all options
+  -v, --version              print the version
+
+Exit codes
+  0   story made (skipped machines and a missing clip are warnings)
+  1   failed: no story
+  2   bad flags or arguments
+  3   no coding-agent history in the period
+  4   another wywa run holds the output folder
+  130 / 143 / 129  stopped by Ctrl-C / SIGTERM / SIGHUP
+
+When no browser can open (over SSH, Linux without a display, containers or
+Codespaces), wywa serves the story on this machine with a one-time link and
+prints the SSH port-forward command, or serves directly on your Tailscale
+network when the SSH client is confirmed on the same one.
+
+On Linux the clips are encoded by Cisco's OpenH264, which wywa downloads once
+from Cisco after you say yes, and keeps in ~/.cache/wywo/openh264.
+npx wywa --openh264 off turns it off, and --openh264 on turns it back on;
+the setting is kept in ~/.config/wywo/settings.json. Its licence is in wywa's
+README and beside the library.
 OpenH264 Video Codec provided by Cisco Systems, Inc.`;
 
 export class UsageError extends Error {}
+
+const KNOWN_FLAGS = [
+  "--from", "--to", "--tz",
+  "--claude-dir", "--codex-dir", "--pi-dir", "--session-dir", "--only-dirs",
+  "--host", "--list-hosts", "--export", "--export-salt", "--import",
+  "--serve", "--serve-timeout", "--here",
+  "--link", "--yes", "--delete",
+  "--no-open", "--open", "--json", "--out-dir", "--recap",
+  "--agent", "--pi-route", "--facts-out", "--insights", "--numbers",
+  "--no-download", "--yes-download", "--openh264",
+  "--no-color", "--verbose", "--help", "--version",
+];
+
+function editDistance(a, b) {
+  const m = a.length;
+  const n = b.length;
+  const dp = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
+  for (let i = 0; i <= m; i++) dp[i][0] = i;
+  for (let j = 0; j <= n; j++) dp[0][j] = j;
+  for (let i = 1; i <= m; i++) {
+    for (let j = 1; j <= n; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      let best = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        best = Math.min(best, dp[i - 2][j - 2] + 1);
+      }
+      dp[i][j] = best;
+    }
+  }
+  return dp[m][n];
+}
+
+export function suggestFlag(unknown) {
+  if (!unknown || !unknown.startsWith("-")) return null;
+  const candidate = unknown.split("=")[0];
+  let best = null;
+  let bestDist = 3;
+  for (const flag of KNOWN_FLAGS) {
+    const d = editDistance(candidate, flag);
+    if (d < bestDist) {
+      bestDist = d;
+      best = flag;
+    }
+  }
+  return best;
+}
 
 function today() {
   const d = new Date();
@@ -68,7 +183,8 @@ function today() {
 
 function date(value, flag) {
   if (isCalendarDate(value)) return value;
-  throw new UsageError(`${flag} needs a real date in YYYY-MM-DD format.`);
+  const clean = String(value).replace(/[\r\n]+/g, " ");
+  throw new UsageError(`${clean} isn't a date. Use YYYY-MM-DD, like ${flag} 2026-01-01.`);
 }
 
 const SSH_USER_RE = /^[A-Za-z0-9._][A-Za-z0-9._-]*$/;
@@ -87,7 +203,7 @@ function isBareIpv6(host) {
 }
 
 function validateHost(dest) {
-  const usage = "--host needs a valid SSH destination (user@host, IPv4, IPv6, or ssh://user@[IPv6]:port)";
+  const usage = "--host needs a valid SSH destination (you@host, IPv4, IPv6, or ssh://you@[IPv6]:port)";
   if (!dest || dest.length > 255 || dest.startsWith("-")) {
     throw new UsageError(usage);
   }
@@ -167,10 +283,10 @@ const OPENH264_ACTIONS = ["on", "off", "status", "remove"];
 export function parseArgs(argv) {
   const o = {
     claude: [], codex: [], pi: [], hosts: [], imports: [],
-    onlyDirs: false, here: false, link: false, yes: false, open: true,
+    onlyDirs: false, here: false, link: false, yes: false, open: true, explicitOpen: false,
     serve: null, serveTimeout: DEFAULT_SERVE_TIMEOUT_S,
     listHosts: false, exportPath: null, exactWindow: false, tz: null, exportSalt: null, fromMs: null, toMs: null,
-    numbers: false, noDownload: false, yesDownload: false, verbose: false,
+    numbers: false, noDownload: false, yesDownload: false, verbose: false, noColor: false, json: false,
   };
   const value = (i, flag) => {
     const v = argv[i + 1];
@@ -263,11 +379,15 @@ export function parseArgs(argv) {
       case "--delete": {
         const link = argv[++i];
         const code = argv[++i];
-        if (!link || !code) throw new UsageError("--delete needs a link or ID and its delete code");
+        if (!link || !code) {
+          throw new UsageError("--delete needs the link and its delete code:\n      npx wywa --delete https://<host>/<id> <code>");
+        }
         o.deleteLink = { link, code };
         break;
       }
-      case "--no-open": o.open = false; break;
+      case "--no-open": o.open = false; o.explicitOpen = false; break;
+      case "--open": o.open = true; o.explicitOpen = true; break;
+      case "--json": o.json = true; break;
       case "--out-dir": o.outDir = resolve(value(i++, a)); break;
       case "--recap": o.recap = resolve(value(i++, a)); break;
       case "--agent":
@@ -287,20 +407,35 @@ export function parseArgs(argv) {
         o.openh264 = value(i++, a);
         if (!OPENH264_ACTIONS.includes(o.openh264)) throw new UsageError(`--openh264 wants on, off, status or remove, not ${o.openh264}`);
         break;
+      case "--no-color": o.noColor = true; break;
       case "--verbose": o.verbose = true; break;
-      case "-h": case "--help": o.help = true; break;
+      case "-h": case "--help":
+        if (argv[i + 1] === "all") {
+          o.help = "all";
+          i++;
+        } else {
+          o.help = true;
+        }
+        break;
       case "-v": case "--version": o.version = true; break;
-      default: throw new UsageError(`unknown option ${a.replace(/[\r\n]+/g, " ")}\nRun npx wywa --help to see the options.`);
+      default: {
+        const clean = a.replace(/[\r\n]+/g, " ");
+        const suggestion = suggestFlag(clean);
+        const hint = suggestion ? ` Did you mean ${suggestion}?` : "";
+        throw new UsageError(`${clean} isn't an option.${hint}\n      npx wywa --help lists the options.`);
+      }
     }
   }
+  o.customPeriod = Boolean(o.from || o.to);
   o.to ??= today();
   o.from ??= `${o.to.slice(0, 4)}-01-01`;
+  if (o.json && !o.explicitOpen) o.open = false;
   if (o.from > o.to) throw new UsageError("--from is after --to");
   if ((o.fromMs !== null) !== (o.toMs !== null)) throw new UsageError("--from-ms and --to-ms must be given together");
   if (o.fromMs !== null && o.fromMs > o.toMs) throw new UsageError("--from-ms is after --to-ms");
   if (o.onlyDirs && !o.claude.length && !o.codex.length && !o.pi.length && !o.sessionDir) throw new UsageError("--only-dirs needs --claude-dir, --codex-dir, --pi-dir or --session-dir");
   if (o.noDownload && o.yesDownload) throw new UsageError("--no-download and --yes-download contradict each other");
-  if (o.yes && !o.link) throw new UsageError("--yes can only be used with --link");
+  if (o.yes && !o.link) throw new UsageError("--yes only works with --link, as in npx wywa --link --yes.");
   if (o.recap && (o.hosts.length || o.imports.length)) throw new UsageError("--host and --import cannot be used with --recap");
   if (o.exactWindow && (!o.exportPath || o.fromMs === null || o.toMs === null)) {
     throw new UsageError("--exact-window can only be used with --export, --from-ms and --to-ms");

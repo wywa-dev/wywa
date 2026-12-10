@@ -4,7 +4,7 @@
 // whose name has a space. wywa runs through npx --offline with stdin empty and stdout a pipe, as when an agent
 // runs it, and finds the homes itself twice: where each client keeps them by default (the profile folder on
 // Windows, with no HOME set, as in PowerShell and cmd), then through CLAUDE_CONFIG_DIR, CODEX_HOME and T3CODE_HOME. Each run
-// must exit 0, print only paths of files that exist, write the recap, the story, the three cards and, with
+// must exit 0, emit one valid wywa.result/2 JSON document naming every written file, write the recap, the story, the three cards and, with
 // --clip, both clips, and read what the engine reads when it is given the same folders by hand. Then story.html
 // plays in headless Chrome with no page error and no request off the disk, and every frame sampled across 5 s
 // of it is lit; and the reading page, rewritten under Chrome as the command rewrites it, hands over to the story
@@ -81,7 +81,7 @@ mkdirSync(nobody, { recursive: true });
 
 /** This environment with the home moved to `profile` and every agent-home variable gone, then `extra`. */
 function envFor(profile, extra = {}) {
-  const drop = new Set(["HOME", "USERPROFILE", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "T3CODE_HOME", "PI_CODING_AGENT_DIR", "PI_CODING_AGENT_SESSION_DIR", "WYWO_LINK_ENDPOINT"]);
+  const drop = new Set(["HOME", "USERPROFILE", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "T3CODE_HOME", "PI_CODING_AGENT_DIR", "PI_CODING_AGENT_SESSION_DIR", "WYWO_LINK_ENDPOINT", "SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"]);
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !drop.has(k.toUpperCase())));
   env[win ? "USERPROFILE" : "HOME"] = profile;
   return { ...env, WYWO_LINK_ENDPOINT: "off", WYWO_LINK_TEST: "1", npm_config_cache: npmCache, npm_config_update_notifier: "false", npm_config_audit: "false", npm_config_fund: "false", ...extra };
@@ -122,14 +122,16 @@ check("the engine, given the synthetic homes by hand", ref.status === 0 && expec
 
 /** One run of the command, checked. Returns its output folder. */
 function run(name, args, env, outDir) {
-  const r = wywo([...args, "--out-dir", outDir], env);
+  const r = wywo([...args, "--json", "--out-dir", outDir], env);
   check(`${name}: exit 0 with stdin empty and stdout a pipe`, r.code === 0, `exit ${r.code} in ${r.secs} s${r.code === 0 ? "" : `\n${r.err.trim()}`}`);
-  const lines = r.out.split(/\r?\n/).filter(Boolean);
-  const strays = lines.filter((l) => !isAbsolute(l) || !existsSync(l));
-  check(`${name}: stdout holds only paths of files that exist`, lines.length > 0 && !strays.length, `${lines.length} lines${strays.length ? `; not files: ${strays.join(" | ")}` : ""}`);
+  let doc = null;
+  let parseErr = "";
+  try { doc = JSON.parse(r.out); } catch (e) { parseErr = e.message; }
+  check(`${name}: stdout is one valid wywa.result/2 JSON document`, Boolean(doc) && doc.schema === "wywa.result/2" && doc.ok === true && doc.numbers === null, parseErr || (doc ? `schema=${doc.schema} ok=${doc.ok}` : "empty"));
   const errLines = r.err.split(/\r?\n/).filter(Boolean);
-  const stray = flag("--clip") ? errLines : errLines.filter((l) => !l.startsWith("wywa: no clip:"));
-  check(`${name}: nothing on stderr${flag("--clip") ? "" : " but why there is no clip"}`, !stray.length, stray.join(" | "));
+  const progressRe = /^(reading history…|read [\d,]+ sessions? in |making clip and cards…)/;
+  const stray = errLines.filter((l) => !progressRe.test(l) && (flag("--clip") || !l.startsWith("wywa: no clip:")));
+  check(`${name}: stderr holds only progress${flag("--clip") ? "" : " and why there is no clip"}`, !stray.length, stray.join(" | "));
 
   const recapFile = join(outDir, "recap.json");
   const recap = existsSync(recapFile) ? readJson(recapFile) : null;
@@ -138,8 +140,15 @@ function run(name, args, env, outDir) {
   const clips = flag("--clip") ? media.clips.map(({ path }) => path) : [];
   const want = ["recap.json", "story.html", ...[media.wide, media.story, media.feed, ...clips].map((path) => basename(path))];
   const missing = want.filter((f) => !existsSync(join(outDir, f)) || statSync(join(outDir, f)).size === 0);
-  const printed = want.filter((f) => f !== "recap.json").every((f) => !existsSync(join(outDir, f)) || lines.includes(join(outDir, f)));
-  check(`${name}: wrote ${want.join(", ")}, and printed each but the recap`, !missing.length && printed, missing.length ? `missing ${missing.join(", ")}` : "");
+  const reported = new Set([
+    doc?.story?.path,
+    ...(doc?.files?.cards ?? []).map((c) => c.path),
+    ...(doc?.files?.clips ?? []).map((c) => c.path),
+  ].filter(Boolean));
+  const allAbsolute = [...reported].every((p) => isAbsolute(p) && existsSync(p));
+  const reportedAll = want.filter((f) => f !== "recap.json").every((f) => !existsSync(join(outDir, f)) || reported.has(join(outDir, f)));
+  const recapListed = doc?.files?.recap?.path === recapFile && doc?.files?.recap?.private === true;
+  check(`${name}: wrote ${want.join(", ")}, and reported each in JSON`, !missing.length && allAbsolute && reportedAll && recapListed, missing.length ? `missing ${missing.join(", ")}` : "");
 
   const got = recap && read(recap);
   check(`${name}: found and read what the engine reads given the homes by hand`, Boolean(got) && isDeepStrictEqual(got, expected), got ? said(got) : "no recap");

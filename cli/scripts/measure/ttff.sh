@@ -68,7 +68,7 @@ for i in $(seq "$runs"); do
   start=$(now)
   if [ "$mode" = tty ]; then
     (
-      for _ in $(seq 900); do grep -q "npx wywa" "$log" 2>/dev/null && grep -q "Clip" "$log" && break; sleep 0.2; done
+      for _ in $(seq 900); do grep -q "Press a key\." "$log" 2>/dev/null && break; sleep 0.2; done
       printf q
     ) | script -q -t 0 "$log" $cmd ${WYWO_ARGS:-} --out-dir "$out" >/dev/null 2>&1 &
   else

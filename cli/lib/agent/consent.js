@@ -2,54 +2,114 @@ import { rmSync } from "node:fs";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { keys, say, withForegroundInput, withPrompt } from "../term.js";
+import { askKey, key, muted, plain, say, sayBannerOnce, withForegroundInput, withPrompt, wrapLines } from "../term.js";
 import { runHere, which } from "../proc.js";
 import { buildFactsPack, scopedDossier } from "./facts-pack.js";
 import { notesRequest, patternsRequest } from "./notes.js";
 import { authorshipRequests } from "./voices.js";
 
-const PROMISE = "With the smarter mode on, your own claude or codex reads a summary of your numbers and a sample of your messages. Each message and session dossier goes only to the service your agent is set up to use now, and never to a proxy or a service you haven't set up. Where wywa can't verify that service, it sends your agent no messages and no dossier.";
+const PROMISE = "With agent notes on, your own Claude Code or Codex reads a summary of your numbers and a sample of your messages. Each message and session dossier goes only to the service your agent is set up to use now, and never to a proxy or a service you haven't set up. Where wywa can't verify that service, it sends your agent no messages and no dossier.";
 
-const PI_LINE = {
-  direct: "Pi sessions stay on this machine: no Pi record shows which service received them. --pi-route family sends each to the agent whose models it used.",
-  family: "Pi sessions go to the agent whose models every call in them named (--pi-route family).",
-  off: "Pi sessions stay on this machine (--pi-route off).",
-};
+const AGENT_DISPLAY = { claude: "Claude Code", codex: "Codex" };
+const display = (name) => AGENT_DISPLAY[name] ?? name;
+const DEFAULT_PROMPT_TIMEOUT_MS = 60_000;
+
+export function promptTimeoutMs(env = process.env) {
+  const raw = env.WYWA_PROMPT_TIMEOUT_MS;
+  if (raw === undefined || raw === "") return DEFAULT_PROMPT_TIMEOUT_MS;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? n : DEFAULT_PROMPT_TIMEOUT_MS;
+}
 
 export function pickAgent(agents, active, interrupt, signal) {
   const names = Object.keys(agents);
   if (names.length === 1) return Promise.resolve(names[0]);
-  return withPrompt(() => {
+  return withPrompt(async () => {
     if (signal?.aborted) return;
-    say(`  ${active ? `Smarter mode is on with ${active}.` : "Smarter mode is off."} Choose 1 for claude, 2 for codex, or n to turn it off.`);
-    return key(["1", "2", "n"], interrupt, signal).then((answer) => ({ 1: "claude", 2: "codex", n: "off" })[answer]);
+    say("");
+    say(`  ${plain(active ? `Agent notes are on with ${display(active)}.` : "Agent notes are off.")}`);
+    say("");
+    say(`    ${key("1")}  ${muted("Claude Code")}`);
+    say(`    ${key("2")}  ${muted("Codex")}`);
+    say(`    ${key("n")}  ${muted("turn agent notes off")}`);
+    say("");
+    const { key: answer } = await askKey({
+      prompt: `  ${plain("Choose 1, 2 or n. Enter keeps your current setting.")}  `,
+      choices: ["1", "2", "n"],
+      defaultChoice: null,
+      interrupt,
+      signal,
+      escapeValue: null,
+    });
+    return { 1: "claude", 2: "codex", n: "off" }[answer];
   });
 }
 
 /**
- * The one question. Every answer is a key away: on, on with the names of the projects each agent already worked in,
+ * The first-run agent-notes question. Every answer is a single key away: on, on with project names,
  * off, or a look at exactly what would be sent, after which the same question stands.
  */
-export function askAgent(agent, agents, scanned, interrupt, signal, piRoute = "direct", onChoice = null) {
+export function askAgent(agent, agents, scanned, interrupt, signal, piRoute = "direct", onChoice = null, { hasPi = false, isChange = false } = {}) {
   if (signal?.aborted) return Promise.resolve();
   return withPrompt(async () => {
     if (signal?.aborted) return;
-    say(`  ${PROMISE}`);
-    say(`  ${PI_LINE[piRoute] ?? PI_LINE.direct}`);
-    say("  This uses your CLI's plan or API quota. The clip, cards and ready post use the local numbers.");
     const names = Object.keys(agents);
-    say(`  Use your own ${names.join(" and ")} (${names.length === 1 ? "signed in" : "both signed in"} on this machine), with ${agent} writing the notes?`);
+    const lead = names.length === 1
+      ? `${display(names[0])} is signed in here. It can write`
+      : `${names.map(display).join(" and ")} are signed in here. Either can write`;
+    if (!isChange) {
+      sayBannerOnce();
+      say(`  ${plain("One question before your story (asked once):")}`);
+      say("");
+    }
+    const width = Math.min(74, Math.max(40, (process.stdout.columns || 80) - 4));
+    const body = `${lead} a short line for each scene of your story. It reads a summary of your numbers and a sample of your messages, sends them only to the service it already uses (if wywa can't confirm that service, it sends nothing), and uses your plan's quota. Your clip, cards and post never use its words.`;
+    for (const line of wrapLines(body, width)) say(`  ${muted(line)}`);
+    if (hasPi) {
+      const piNote = piRoute === "family"
+        ? "Pi sessions go to the agent whose models they used (--pi-route family)."
+        : "Pi sessions stay on this machine.";
+      for (const line of wrapLines(piNote, width)) say(`  ${muted(line)}`);
+    }
+    say("");
+    say(`    ${key("y")}  ${muted(`yes, ${display(agent)} writes the notes`)}`);
+    say(`    ${key("p")}  ${muted("yes, and it may name your projects")}`);
+    say(`    ${key("n")}  ${muted("no thanks")}`);
+    say(`    ${key("v")}  ${muted("show me exactly what would be sent")}`);
+    say("");
     const on = (tier) => ({ agent, agents: names, tier });
     const done = (choice) => {
       onChoice?.(choice);
       return choice;
     };
+    const timeout = isChange ? 0 : promptTimeoutMs();
     for (;;) {
-      say("  Press y to turn it on, p to turn it on with project names too, n to leave it off, or v to view exactly what is sent. [y/p/N/v]");
-      const answer = await key(["y", "p", "n", "v"], interrupt, signal);
-      if (answer === "y") return done(on(0));
-      if (answer === "p") return done(on(1));
-      if (answer === "n") return done({ agent: "off", agents: [], tier: 0 });
+      const { key: answer, timedOut } = await askKey({
+        prompt: `  ${plain("Choose y, p, n or v. Enter means no.")}  `,
+        choices: ["y", "p", "n", "v"],
+        defaultChoice: "n",
+        timeoutMs: timeout,
+        interrupt,
+        signal,
+        escapeValue: undefined,
+      });
+      if (answer === "y") {
+        say(`  ${muted(`Agent notes: on with ${display(agent)}.${isChange ? "" : " Press a on the next screen to change it."}`)}`);
+        return done(on(0));
+      }
+      if (answer === "p") {
+        say(`  ${muted(`Agent notes: on with ${display(agent)}.${isChange ? "" : " Press a on the next screen to change it."}`)}`);
+        return done(on(1));
+      }
+      if (answer === "n") {
+        if (timedOut) {
+          const timeoutSecs = Math.max(1, Math.round(timeout / 1000));
+          say(`  ${muted(`No answer after ${timeoutSecs} s; continuing with agent notes off.`)}`);
+          return done({ agent: "off", agents: [], tier: 0, timedOut: true });
+        }
+        say(`  ${muted(`Agent notes: off.${isChange ? "" : " Press a on the next screen to change it."}`)}`);
+        return done({ agent: "off", agents: [], tier: 0 });
+      }
       if (answer !== "v") return;
 
       const data = await scanned;
@@ -64,7 +124,7 @@ export function askAgent(agent, agents, scanned, interrupt, signal, piRoute = "d
       for (const request of authorshipRequests(sample, agents)) requests.push([`Message sample for ${request.agent}`, request, request.agent]);
       try { await preview(requests, signal); }
       catch {
-        say("  Could not open the smarter mode preview.");
+        say(`  ${muted("Could not open the agent notes preview.")}`);
         return;
       }
       if (signal?.aborted) return;
@@ -94,27 +154,4 @@ async function preview(requests, signal) {
     process.removeListener("exit", cleanup);
     cleanup();
   }
-}
-
-function key(allowed, interrupt, signal) {
-  if (signal?.aborted) return Promise.resolve();
-  return new Promise((resolve) => {
-    const end = (value) => {
-      stop();
-      signal?.removeEventListener("abort", abort);
-      resolve(value);
-    };
-    const abort = () => end(undefined);
-    const stop = keys((input) => {
-      const ch = input[0]?.toLowerCase();
-      if (input.includes("\x03")) {
-        end(undefined);
-        for (const key of input) if (key === "\x03") void interrupt();
-      } else if (allowed.includes(ch)) end(ch);
-      else if (ch === "\r" || ch === "\n") end("n");
-      else if (ch === "\x1b") end(undefined);
-      else return false;
-    });
-    signal?.addEventListener("abort", abort, { once: true });
-  });
 }

@@ -4,7 +4,7 @@ import { basename, dirname, join } from "node:path";
 import { HEARTBEAT_MS, localHost, localOwner, lockOwnerScope, pidGone } from "./output-owner.js";
 import { ownedPrefix } from "./output-temps.js";
 import { removeTemporary, retrySharing } from "./sharing.js";
-import { dim, formatLocalTime, say, tty } from "./term.js";
+import { dim, formatLocalTime, say, tilde, tty } from "./term.js";
 
 const MAX_AGE = 6 * 60 * 60_000;
 const recordName = "owner.json";
@@ -119,33 +119,35 @@ const sameLock = (a, b) => a && b && a.pid === b.pid && a.startedAt === b.starte
     && a.firmware === b.firmware && a.bootTime === b.bootTime));
 
 function locked(path, owner) {
+  const err = (msg) => Object.assign(new Error(msg), { exitCode: 4, code: "output_locked" });
+  const dirLabel = tilde(dirname(path));
   if (!owner) {
-    return new Error(`the output folder is locked by ${path} (pid unknown, started unknown). It is safe to delete the lock if no wywa is running for this folder.`);
+    return err(`the output folder is locked by ${path} (pid unknown, started unknown). It is safe to delete the lock if no wywa is running for this folder.`);
   }
   if (owner.host === localHost) {
     const alive = !pidGone(owner.pid);
     if (alive) {
       const started = formatLocalTime(owner.startedAt);
       if (owner.servingUntil) {
-        return new Error(
-          `the output folder is locked by a running wywa (pid ${owner.pid}, started ${started}, serving until ${formatLocalTime(owner.servingUntil)}; ${path}). Wait for it to stop, stop it with \`kill ${owner.pid}\`, or pass --out-dir DIR.`,
+        return err(
+          `another wywa run (pid ${owner.pid}, started ${started}, serving until ${formatLocalTime(owner.servingUntil)}) is using ${dirLabel} (${path}). Wait for it to stop, stop it with \`kill ${owner.pid}\`, or choose another folder with --out-dir.`,
         );
       }
       if (owner.servingMode) {
-        return new Error(
-          `the output folder is locked by a running wywa (pid ${owner.pid}, started ${started}, serving the story; ${path}). Press q in that terminal, stop it with \`kill ${owner.pid}\`, or pass --out-dir DIR.`,
+        return err(
+          `another wywa run (pid ${owner.pid}, started ${started}, serving the story) is using ${dirLabel} (${path}). Press q in that terminal, stop it with \`kill ${owner.pid}\`, or choose another folder with --out-dir.`,
         );
       }
-      return new Error(
-        `the output folder is locked by a running wywa (pid ${owner.pid}, started ${started}; ${path}). Wait for it to finish, stop it with \`kill ${owner.pid}\`, or pass --out-dir DIR.`,
+      return err(
+        `another wywa run (pid ${owner.pid}, started ${started}) is writing to ${dirLabel} (${path}). Wait for it to finish, stop it with \`kill ${owner.pid}\`, or choose another folder with --out-dir.`,
       );
     }
-    return new Error(
+    return err(
       `the output folder is locked by ${path} (pid ${owner.pid}, started ${new Date(owner.startedAt).toISOString()}; pid is not running). It is safe to delete the lock if no wywa is running for this folder.`,
     );
   }
   const start = new Date(owner.startedAt).toISOString();
-  return new Error(`the output folder is locked by ${path} (pid ${owner.pid}, started ${start}). It is safe to delete the lock if no wywa is running for this folder.`);
+  return err(`the output folder is locked by ${path} (pid ${owner.pid}, started ${start}). It is safe to delete the lock if no wywa is running for this folder.`);
 }
 
 const retiredPrefix = (lock) => `${lock}.retired-`;

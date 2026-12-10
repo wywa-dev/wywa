@@ -53,13 +53,39 @@ export function findHomes(o, home, env = process.env) {
 
 export const homeCount = (h) => h.claude.length + h.codex.length + h.pi.length + (h.t3 ? 1 : 0);
 
+function cursorDb(home, env, platform = process.platform) {
+  if (platform === "win32") {
+    const appData = (env.APPDATA ?? "").trim() || join(home, "AppData", "Roaming");
+    return join(appData, "Cursor", "User", "globalStorage", "state.vscdb");
+  }
+  if (platform === "darwin") {
+    return join(home, "Library", "Application Support", "Cursor", "User", "globalStorage", "state.vscdb");
+  }
+  return join(home, ".config", "Cursor", "User", "globalStorage", "state.vscdb");
+}
+
+function opencodeDb(home, env) {
+  const xdg = (env.XDG_DATA_HOME ?? "").trim();
+  return xdg
+    ? join(xdg, "opencode", "opencode.db")
+    : join(home, ".local", "share", "opencode", "opencode.db");
+}
+
 export function searchedPaths(o, found, home, env = process.env) {
   const pi = findPi(o, home, env).searched;
   if (o.onlyDirs) return [...new Set([...found.claude, ...found.codex, ...pi])];
   const t3 = t3Home(env.T3CODE_HOME, home);
+  const omp = env.PI_CODING_AGENT_DIR ? null : join(home, ".omp", "agent");
   return [...new Set([
     ...found.claude, env.CLAUDE_CONFIG_DIR, join(home, ".claude"), join(home, ".claude-*"),
     ...found.codex, env.CODEX_HOME, join(home, ".codex"), join(home, ".codex-*"),
-    ...pi, t3 && join(t3, "userdata", "statev2.sqlite"), join(home, ".t3", "userdata", "statev2.sqlite"),
+    ...pi, omp,
+    t3 && join(t3, "userdata", "statev2.sqlite"), join(home, ".t3", "userdata", "statev2.sqlite"),
+    cursorDb(home, env),
+    join(home, ".gemini", "tmp"),
+    opencodeDb(home, env),
+    join(home, ".gemini", "antigravity*"),
+    t3 && join(t3, "userdata", "providers", "antigravity"),
+    join(home, ".t3", "userdata", "providers", "antigravity"),
   ].filter(Boolean))];
 }

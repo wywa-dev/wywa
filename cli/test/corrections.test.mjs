@@ -343,7 +343,7 @@ test("unattended notes are written before the deadline even with four slow voice
   const { slot, summary } = run(rows("claude", { plain: 600 }), { holdSamplesFrom: ["claude"] }, null, { dossiers: writerDossier });
   assert.equal(slot.data?.tagline?.text, "You set the tempo.", "the writer's notes survived the deadline");
   assert.equal(slot.data.patterns[0]?.title, "Long hand-offs");
-  assert.equal(summary, "on with claude: notes written, ranges timed out");
+  assert.equal(summary, "on with Claude Code: notes written, ranges timed out");
 });
 
 test("the deadline keeps the completed agent's ranges and leaves the sample open for retry", posix, (t) => {
@@ -352,7 +352,7 @@ test("the deadline keeps the completed agent's ranges and leaves the sample open
   const { slot, summary } = run(sample, { holdSamplesFrom: ["codex"] }, null, { dossiers: writerDossier });
   assert.deepEqual(slot.data.voices, { method: "agent-sample", agents: ["claude"], sampleSize: 150, uncertain: 0, lowPct: 0, highPct: 3 });
   assert.deepEqual(slot.data.corrections, { method: "agent-sample", agents: ["claude"], sampleSize: 150, uncertain: 0, lowPct: 0, highPct: 3 });
-  assert.equal(summary, "on with claude and codex: notes written, ranges written, sampling timed out");
+  assert.equal(summary, "on with Claude Code and Codex: notes written, ranges written, sampling timed out");
   assert.equal(run(sample).slot.data.voices.sampleSize, 600, "the next run finishes the incomplete sample");
 });
 
@@ -363,7 +363,7 @@ test("interactive notes appear while voice batches are still running, then the f
   assert.equal(beforeRelease.data?.tagline?.text, "You set the tempo.");
   assert.equal(slot.data.voices.sampleSize, 600);
   assert.equal(slot.data.corrections.sampleSize, 600);
-  assert.equal(summary, "on with claude: notes and ranges written");
+  assert.equal(summary, "on with Claude Code: notes and ranges written");
 });
 
 test("a complete run replaces a partial one's ranges, even with none to show, and is then not asked again", posix, (t) => {
@@ -372,7 +372,7 @@ test("a complete run replaces a partial one's ranges, even with none to show, an
   assert.deepEqual(partial.slot.data.voices.agents, ["claude"]);
   assert.deepEqual(partial.slot.data.corrections.agents, ["claude"]);
   const complete = run(both, { FAKE_MODE: "wide" });
-  assert.equal(complete.summary, "on with claude and codex: notes written, ranges too wide to show");
+  assert.equal(complete.summary, "on with Claude Code and Codex: notes written, ranges too wide to show");
   assert.equal(complete.sampleCalls, 2, "a partial result is asked again");
   assert.equal(complete.slot.data.voices, null, "the partial voices range is cleared");
   assert.ok(!("corrections" in complete.slot.data), "the partial corrections range is cleared");
@@ -385,7 +385,7 @@ test("an empty sample is not cached as done, and a signed-out agent is asked onl
   const run = smarterRuns(t);
   const empty = run([]);
   assert.equal(empty.sampleCalls, 0);
-  assert.equal(empty.summary, "on with claude and codex: notes written, ranges not sampled");
+  assert.equal(empty.summary, "on with Claude Code and Codex: notes written, ranges not sampled");
   assert.equal(empty.slot.data.voices, null);
   const signedOut = run(both, { FAKE_CODEX: "out" });
   assert.equal(signedOut.sampleCalls, 1, "an empty sample left the sample to be asked");
@@ -406,34 +406,34 @@ test("the summary line says what the story shows: partial ranges and saved patte
   const oneAgent = pair(both, { FAKE_CODEX: "fail", FAKE_NOTES: "fail" });
   assert.deepEqual(oneAgent.slot.data.voices.agents, ["claude"]);
   assert.deepEqual(oneAgent.slot.data.corrections.agents, ["claude"]);
-  assert.equal(oneAgent.summary, "on with claude and codex: notes failed, ranges written");
-  assert.equal(pair(both).summary, "on with claude and codex: notes and ranges written");
+  assert.equal(oneAgent.summary, "on with Claude Code and Codex: notes failed, ranges written");
+  assert.equal(pair(both).summary, "on with Claude Code and Codex: notes and ranges written");
 
   const solo = smarterRuns(t, ["claude"]);
   const claude = rows("claude", { fix: 15, plain: 135 });
   const voicesOnly = solo(claude, { FAKE_MODE: "bad-verdicts", FAKE_NOTES: "fail" });
   assert.deepEqual(voicesOnly.slot.data.voices.agents, ["claude"]);
   assert.ok(!("corrections" in voicesOnly.slot.data));
-  assert.equal(voicesOnly.summary, "on with claude: notes failed, voices range written");
+  assert.equal(voicesOnly.summary, "on with Claude Code: notes failed, voices range written");
 
   const patterns = smarterRuns(t, ["claude"]);
   const pattern = { kind: "scope", title: "Small asks", body: "Each ask is one change.", personal: false, route: "claude" };
   const read = patterns(claude, { FAKE_SAMPLE: "fail", FAKE_NOTES: "fail" }, { patterned: ["claude"], insights: { patterns: [pattern] } });
   assert.deepEqual(read.slot.data.patterns, [pattern]);
-  assert.equal(read.summary, "on with claude: notes failed, ranges failed, patterns written");
-  assert.equal(smarterRuns(t, ["claude"])(claude, { FAKE_SAMPLE: "fail", FAKE_NOTES: "fail" }).summary, "on with claude: failed, so the story uses the local numbers");
+  assert.equal(read.summary, "on with Claude Code: notes failed, ranges failed, patterns written");
+  assert.equal(smarterRuns(t, ["claude"])(claude, { FAKE_SAMPLE: "fail", FAKE_NOTES: "fail" }).summary, "on with Claude Code: failed, so the story uses the local numbers");
 });
 
 test("an agent whose service wywa cannot verify is sent nothing, and the summary says so", posix, (t) => {
   const { summary, stderr } = smarterRuns(t, ["claude"])(rows("claude", { plain: 150 }), {}, null, { env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:8317" } });
   assert.match(stderr, /wywa sent claude no messages and no dossier/);
-  assert.equal(summary, "on with claude: sent nothing, so the story uses the local numbers");
+  assert.equal(summary, "on with Claude Code: sent nothing, so the story uses the local numbers");
 });
 
 test("notes that fail before the deadline leave the line saying both failed and timed out", posix, (t) => {
   const run = smarterRuns(t, ["claude"]);
   const { summary } = run(rows("claude", { plain: 600 }), { holdSamplesFrom: ["claude"], FAKE_NOTES: "fail" });
-  assert.equal(summary, "on with claude: notes failed, ranges timed out");
+  assert.equal(summary, "on with Claude Code: notes failed, ranges timed out");
 });
 
 test("quitting early says what was sent and what the story keeps", posix, (t) => {
@@ -442,45 +442,45 @@ test("quitting early says what was sent and what the story keeps", posix, (t) =>
 
   const unsent = smarterRuns(t, ["claude"])(claude, {}, null, { holdEvidence: true, interactive: true });
   assert.equal(unsent.callsAtQuit, 0);
-  assert.equal(unsent.quitting, `on with claude: quit before anything was sent, ${local}`);
+  assert.equal(unsent.quitting, `on with Claude Code: quit before anything was sent, ${local}`);
 
   const cached = smarterRuns(t, ["claude"])(claude, {}, { notes: true, insights: { tagline: { text: "You set the tempo.", personal: false } } },
     { holdEvidence: true, interactive: true });
   assert.equal(cached.callsAtQuit, 0);
-  assert.equal(cached.quitting, "on with claude: notes written, quit before anything else was sent");
+  assert.equal(cached.quitting, "on with Claude Code: notes written, quit before anything else was sent");
 
   const asked = smarterRuns(t, ["claude"])(claude, { holdNotes: true, heldCalls: 1 }, null, { dossiers: writerDossier, interactive: true });
   assert.equal(asked.beforeRelease.state, "pending");
-  assert.equal(asked.quitting, `on with claude: quit before an answer came back, ${local}`);
+  assert.equal(asked.quitting, `on with Claude Code: quit before an answer came back, ${local}`);
 
   const notes = smarterRuns(t, ["claude"])(claude, { holdSamplesFrom: ["claude"] }, null, { dossiers: writerDossier, interactive: true });
   assert.equal(notes.beforeRelease.data?.tagline?.text, "You set the tempo.");
-  assert.equal(notes.quitting, "on with claude: notes written, quit before the ranges came back");
+  assert.equal(notes.quitting, "on with Claude Code: notes written, quit before the ranges came back");
 
   const failed = smarterRuns(t, ["claude"])(claude, { holdSamplesFrom: ["claude"], FAKE_NOTES: "fail" }, null, { dossiers: writerDossier, interactive: true });
-  assert.equal(failed.quitting, "on with claude: notes failed, patterns written, quit before the ranges came back");
+  assert.equal(failed.quitting, "on with Claude Code: notes failed, patterns written, quit before the ranges came back");
 
   const notesOut = { holdNotes: true, heldCalls: 1 };
   const ranges = smarterRuns(t, ["claude"])(rows("claude", { fix: 15, plain: 135 }), notesOut, null, { interactive: true, waitReady: true });
-  assert.equal(ranges.quitting, "on with claude: ranges written, quit before the notes came back");
+  assert.equal(ranges.quitting, "on with Claude Code: ranges written, quit before the notes came back");
   const wide = smarterRuns(t, ["claude"])(claude, { ...notesOut, FAKE_MODE: "wide" }, null, { interactive: true, waitReady: true });
-  assert.equal(wide.quitting, "on with claude: ranges too wide to show, quit before the notes came back");
+  assert.equal(wide.quitting, "on with Claude Code: ranges too wide to show, quit before the notes came back");
 
   const tagline = { text: "You set the tempo.", personal: false };
   const sampling = smarterRuns(t, ["claude"])(claude, { holdSamplesFrom: ["claude"] }, { notes: true, insights: { tagline } }, { interactive: true });
   assert.ok(sampling.callsAtQuit > 0, "only the sample was asked");
-  assert.equal(sampling.quitting, "on with claude: notes written, quit before the ranges came back");
+  assert.equal(sampling.quitting, "on with Claude Code: notes written, quit before the ranges came back");
 
   const voices = { method: "agent-sample", agents: ["claude"], sampleSize: 150, uncertain: 0, lowPct: 0, highPct: 3 };
   const partial = smarterRuns(t, ["claude"])(claude, { holdSamplesFrom: ["claude"] }, { notes: true, insights: { tagline, voices } }, { interactive: true });
-  assert.equal(partial.quitting, "on with claude: notes written, voices range written, quit before the rest of the sample came back");
+  assert.equal(partial.quitting, "on with Claude Code: notes written, voices range written, quit before the rest of the sample came back");
 });
 
 test("a writer allowed to read no history writes the notes, and no range is said to have failed", posix, (t) => {
   // Settings edited by hand to a writer with no agent allowed to read history: the notes are asked for, the sample never.
   const done = smarterRuns(t, [])(rows("claude", { plain: 150 }));
   assert.equal(done.sampleCalls, 0);
-  assert.equal(done.summary, "on with claude: notes written");
+  assert.equal(done.summary, "on with Claude Code: notes written");
   const quit = smarterRuns(t, [])(rows("claude", { plain: 150 }), { holdNotes: true, heldCalls: 1 }, null, { interactive: true });
-  assert.equal(quit.quitting, "on with claude: quit before an answer came back, so the story uses the local numbers");
+  assert.equal(quit.quitting, "on with Claude Code: quit before an answer came back, so the story uses the local numbers");
 });

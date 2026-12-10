@@ -248,6 +248,10 @@ export function recordsGoneLine(lost: CoverLost[]): string | null {
   return out || null;
 }
 
+export function coverNamesTool(lost: CoverLost[]): boolean {
+  return lost.some((x) => Object.hasOwn(SOURCE_NAMES, x.id) && (!x.from || F.validDate(x.from)));
+}
+
 /**
  * The sky's one note: the start of agent work and, after it, each tool whose records start later, or are gone, as one
  * sentence: "Agent work since 8 Oct, Claude Code's since 23 Oct." Only sources the story can name, and only real

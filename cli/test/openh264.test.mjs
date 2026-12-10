@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { parseArgs, UsageError, HELP } from "../lib/args.js";
+import { parseArgs, UsageError, HELP, HELP_ALL } from "../lib/args.js";
 import { bunzip2 } from "../lib/bunzip2.js";
 import { cacheDir, cached, CISCO_NOTICE, online, openh264For, question } from "../lib/openh264.js";
 import { download } from "../lib/openh264-fetch.js";
@@ -100,13 +100,32 @@ test("offline means no address beyond loopback and link-local", () => {
   assert.equal(online({ ...lo, wlan0: [{ address: "2001:db8::5", internal: false }] }), true);
 });
 
-test("the question names what, how big, from where and why, says it is the only download and what no means, and carries Cisco's text", () => {
+test("the question fits 80 columns, names what, how big, from where and what no/o mean, and carries Cisco's text", () => {
   const want = { file: "libopenh264-2.7.0-linux64.8.so", sha256: "0".repeat(64), url: "https://ciscobinary.openh264.org/libopenh264-2.7.0-linux64.8.so.bz2", bytes: 628_667 };
-  const text = question(want, "/home/p/.cache/wywo/openh264", "x64").join("\n");
-  for (const want of ["Cisco's OpenH264 2.7.0 for Linux x64", "about 0.6 MB", "Cisco's own server, ciscobinary.openh264.org", "can't ship one", "patent", "only thing wywa ever downloads", "the story and the cards, just no clip", CISCO_NOTICE]) {
-    assert.ok(text.includes(want), want);
+  const lines = question(want, "/home/p/.cache/wywo/openh264");
+  const text = lines.join("\n").replace(/\s+/g, " ");
+  for (const needle of ["OpenH264", "0.6 MB", "ciscobinary.openh264.org", "story and the cards, just no clip", "never ask again", "npx wywa --openh264 on", CISCO_NOTICE]) {
+    assert.ok(text.includes(needle), needle);
   }
-  assert.ok(HELP.includes(CISCO_NOTICE));
+  for (const line of lines) {
+    assert.ok(line.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").length <= 80, `line wider than 80: ${line}`);
+  }
+  const longLines = question(want, "/tmp/a-very-long-isolated-xdg-cache-directory-path/cache/wywo/openh264");
+  for (const line of longLines) {
+    assert.ok(line.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").length <= 80, `long-path line wider than 80: ${line}`);
+  }
+  const secondText = question(want, "/home/p/.cache/wywo/openh264", { second: true }).join("\n");
+  assert.ok(secondText.includes("One more, for the video clip (Linux only, asked once):"));
+  const consentedLines = question(want, "/home/p/.cache/wywo/openh264", { consented: true });
+  const consentedText = consentedLines.join("\n");
+  assert.ok(consentedText.includes(CISCO_NOTICE));
+  assert.ok(consentedText.includes("Downloading it now (you passed --yes-download)."));
+  assert.ok(!consentedText.includes("download it"));
+  assert.ok(!consentedText.includes("never ask again"));
+  for (const line of consentedLines) {
+    assert.ok(line.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").length <= 80, `consented line wider than 80: ${line}`);
+  }
+  assert.ok(HELP_ALL.includes(CISCO_NOTICE));
 });
 
 test("--no-download and --yes-download parse, and refuse each other", () => {

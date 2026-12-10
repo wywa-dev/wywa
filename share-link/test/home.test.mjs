@@ -60,7 +60,7 @@ test("the home page sets its words for every reader and hides the sky from them,
     for (const line of HERO.lede) assert.ok(html.includes(`<span>${esc(line)}</span>`), line);
     assert.ok(HERO.lede[1].includes("a short story") && !/minute/.test(HERO.lede.join(" ")), "the lede promises no length: the story's own play screen says how long it runs");
     assert.ok(styles[0].includes(".sky [hidden]{display:none}"), "a sky that gives up hides its canvas and name, which display:block would otherwise keep");
-    assert.ok(HERO.lede[0].includes("Claude Code, Codex, T3 Code and Pi"), "the source list includes Pi");
+    assert.ok(HERO.lede[0].includes("Claude Code, Codex, Pi, Oh My Pi, T3 Code, Cursor, Gemini CLI, OpenCode and Antigravity"), "the source list names all nine engine readers");
     for (const line of [DEEP.h2, ...DEEP.lines, DEEP.close]) assert.ok(html.includes(esc(line)), line);
     const codes = [...html.matchAll(/<code>([^<]*)<\/code>/g)].map((m) => m[1]);
     assert.deepEqual(codes, ["npx wywa", "npx wywa"]);
@@ -81,16 +81,16 @@ test("the home page's promise keeps the SPEC's privacy promises, and the README 
     assert.ok(readFileSync(join(REPO, path), "utf8").split(/\r?\n/).includes(`> ${SMARTER_MODE_PROMISE}`), `${path} quotes SMARTER_MODE_PROMISE word for word`);
   }
   assert.ok(readFileSync(join(REPO, "cli/lib/agent/consent.js"), "utf8").includes(`const PROMISE = ${JSON.stringify(SMARTER_MODE_PROMISE)};`), "cli/lib/agent/consent.js quotes it word for word");
-  assert.match(spec, /The README, the terminal and the home page quote this text word for word\./);
+  assert.match(spec, /The README and the home page quote this text word for word/);
   assert.equal(DEEP.lines[3], SMARTER_MODE_PROMISE, "the home page's smarter-mode line is the promise, word for word");
   assert.equal(plain(DEEP.h2), "We don't want your prompts.");
   const text = DEEP.lines.join(" ");
   assert.match(text, /only files already on your machine/, "it reads only this machine");
-  assert.equal(DEEP.lines[1], "Opening a post uploads only the wide card, the post numbers, the year and the constellation.");
+  assert.equal(DEEP.lines[1], "Posting with a preview card asks first and uploads only the wide card, the 3 numbers in your post, the year and the constellation.");
   assert.ok(spec.includes(DEEP.lines[1]), "the SPEC states what posting uploads");
   assert.ok(readFileSync(join(REPO, "README.md"), "utf8").includes(DEEP.lines[1]), "the README states what posting uploads");
   assert.match(text, /full share link and it uploads only what you approve/, "a link uploads only what the person approves");
-  assert.match(text, /your own claude or codex/, "the smarter mode asks only their own agent");
+  assert.match(text, /your own Claude Code or Codex/, "agent notes ask only their own agent");
 });
 
 test("the fonts load from /a/ under content-hashed names, preloaded, as woff2 cached for a year", () =>

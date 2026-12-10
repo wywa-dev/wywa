@@ -236,7 +236,7 @@ try {
               s.auditTextAt(settled);
               for (const x of s.audit.draws) {
                 const size = x.y1 - x.y0;
-                const honest = /agent work since|time alone since|interruptions since|^An estimate|^Counted from|^Corrections need the smarter mode|^Corrections: an estimate|^Corrections estimated|sessions shown\.$|records before .* are gone|no longer on disk|still cover/i.test(x.s);
+                const honest = /agent work since|time alone since|interruptions since|^An estimate|^Counted from|^Corrections need agent notes|^Corrections: an estimate|^Corrections estimated|sessions shown\.$|records before .* are gone|no longer on disk|still cover/i.test(x.s);
                 const axis = (/^\d{2}:\d{2}$/.test(x.s) && size < 60) || /^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|[JFMASOND]|you|your agents|midnight to 6 a\.m\.)$/.test(x.s);
                 if (honest && (size < 29.5 || x.a < 0.75)) issues.push(`${b.id}@${settled}: faint honesty line ${show(x.s)} ${Math.round(size)} px, alpha ${x.a.toFixed(2)}`);
                 if (axis && (size < 25.5 || x.a < 0.6)) issues.push(`${b.id}@${settled}: faint axis label ${show(x.s)} ${Math.round(size)} px, alpha ${x.a.toFixed(2)}`);

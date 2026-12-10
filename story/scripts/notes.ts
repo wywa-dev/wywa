@@ -65,7 +65,7 @@ const has = (d: Record<string, string[]>, beat: string, text: string) => !!d[bea
 const RANGE = "14–22% of your messages corrected an agent, about 1 in 6.";
 const SHORT_ESTIMATE = "Corrections estimated from 280 of your messages.";
 const ESTIMATE = "Each message in that sample was read by the agent that received it: claude.";
-const NEEDS_SMARTER = "Corrections need the smarter mode.";
+const NEEDS_SMARTER = "Corrections need agent notes.";
 /** Every line Trust says that speaks of corrections. */
 const correctionLines = (d: Record<string, string[]>) => (d.trust ?? []).filter((s) => /correct/i.test(s));
 const starts = (d: Record<string, string[]>, beat: string, text: string) => !!d[beat]?.some((s) => s.startsWith(text));

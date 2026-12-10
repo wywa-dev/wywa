@@ -165,11 +165,11 @@ test("output lock reclaim decisions", async (t) => {
         ` : "";
         const result = runLock(lock, probe + inject, `
           import assert from "node:assert/strict";
-          await assert.rejects(lockOutput(lock), /output folder is locked/);
+          await assert.rejects(lockOutput(lock), (e) => e.exitCode === 4 && e.code === "output_locked");
         `, probe === failedProbe ? "wywo" : "");
         childTimedOut = result.error?.code === "ETIMEDOUT";
         assert.equal(result.error, undefined, `${name}: ${result.error?.message}`);
-        if (!accepted) assert.match(result.stderr, /output folder is locked/);
+        if (!accepted) assert.match(result.stderr, /(?:output folder is locked|another wywa run)/);
         assert.equal(result.status, accepted ? 0 : 1, result.stderr);
         assert.equal(existsSync(lock), !accepted);
         if (!accepted && pid !== "self") assert.equal(readFileSync(owner, "utf8"), data);

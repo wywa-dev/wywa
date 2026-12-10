@@ -16,7 +16,7 @@ test("\"The rest ran alone.\" is false wherever the person was there for part of
   expect(contradictions(["of those hours, without you.", "Every red flicker is you stepping in.", "The rest ran alone."], recap(600, 300))).toEqual([
     'alone: "The rest ran alone." says all; "the recap: 300 of 600 agent minutes alone" says part',
   ]);
-  expect(contradictions(["of those hours, without you.", "Every red flicker is you stepping in.", "Corrections need the smarter mode."], { ...recap(600, 300), trust: { interruptions: { count: 3 } } })).toEqual([]);
+  expect(contradictions(["of those hours, without you.", "Every red flicker is you stepping in.", "Corrections need agent notes."], { ...recap(600, 300), trust: { interruptions: { count: 3 } } })).toEqual([]);
 });
 
 test("nothing overnight cannot stand beside a latest night in the small hours; nothing overnight without you can", () => {
@@ -167,7 +167,7 @@ test("a line that claims or implies the person never stepped in fails, whatever 
 
 test("Trust's flickers and count are interruptions, and it names no rule-found correction count", () => {
   const trust = (corrections: number, interruptions: number) => ({ ...recap(600, 300), trust: { corrections: { count: corrections }, interruptions: { count: interruptions } } });
-  const off = ["Every red flicker is you stepping in.", "times you stopped an agent mid-turn.", "Corrections need the smarter mode."];
+  const off = ["Every red flicker is you stepping in.", "times you stopped an agent mid-turn.", "Corrections need agent notes."];
   expect(contradictions(off, trust(40, 12))).toEqual([]);
   expect(contradictions(off, trust(40, 0))).toEqual([
     'interrupted: "Every red flicker is you stepping in.", "times you stopped an agent mid-turn." say some; "the recap: 0 interruptions" says none',

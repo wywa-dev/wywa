@@ -3,7 +3,7 @@ import type { Recap } from "../../schema/recap";
 import sample from "../../fixtures/recap.sample.json";
 import { Sound } from "./audio";
 import { CHIP, FRAMES, type Shape } from "./beats";
-import { composeUrls, POST_UPLOAD_PROMISE } from "../../share-link/shared/post.mjs";
+import { composeUrls } from "../../share-link/shared/post.mjs";
 import { CARD_SHAPES, CARD_SPECS, type CardShape } from "./card";
 import { FOOT, HINT_MS, HINT_FADE_MS, HINT_REDUCED_FADE_MS, WORDS_TOP } from "./column";
 import { Fullscreen } from "./fullscreen";
@@ -54,6 +54,7 @@ interface Share {
   terminalRun?: string;
   terminalUntil?: number;
   postPort?: number;
+  previewConsent?: boolean | null;
 }
 
 const q = new URLSearchParams(location.search);
@@ -1058,6 +1059,9 @@ window.addEventListener("keydown", (e) => {
 
 const pageKeys = readSlot<{ challenge: string; postToken: string }>("wywo-keys");
 let share = readSlot<Share>("wywo-share");
+let pagePreviewConsent: boolean | null = null;
+const effectivePreviewConsent = (): boolean | null =>
+  typeof share?.previewConsent === "boolean" ? share.previewConsent : pagePreviewConsent;
 const terminalRemaining = () => (share?.terminalUntil ?? 0) - Date.now();
 const terminalActive = () => share?.interactive === true && terminalRemaining() > 0;
 const year = () => (story ? Number((window.story?.recap.period.to ?? "").slice(0, 4)) || new Date().getFullYear() : new Date().getFullYear());
@@ -1070,16 +1074,12 @@ function showShare() {
   folderEl.textContent = share?.dir ? (what ? `${what} in ${share.dir}${missing ? `. ${missing}` : ""}` : missing) : "";
   folderEl.title = folderEl.textContent;
   const fullLink = share?.linksEnabled && clip && cards;
-  const uploading = Boolean(handoffUrl("x"));
-  linkNote.hidden = !fullLink && !uploading;
+  linkNote.hidden = !fullLink;
   linkNote.replaceChildren();
   for (const id of ["post-x", "post-bsky"]) {
-    if (uploading) $(id).setAttribute("aria-describedby", "link-note");
-    else $(id).removeAttribute("aria-describedby");
+    $(id).removeAttribute("aria-describedby");
   }
-  if (uploading) linkNote.append(POST_UPLOAD_PROMISE);
   if (fullLink) {
-    if (uploading) linkNote.append(" ");
     if (terminalActive()) linkNote.append("For a full share link, press ", linkKey, " in your terminal.");
     else if (share?.interactive) linkNote.append("If wywa is still open in your terminal, press ", linkKey, " there for a full share link. Otherwise run ", linkCommand, ".");
     else linkNote.append("For a full share link, run ", linkCommand, ".");
@@ -1369,11 +1369,12 @@ cmdBtn.addEventListener("click", async () => {
 
 type PostTarget = "x" | "bluesky";
 
-function handoffUrl(to: PostTarget) {
+function handoffUrl(to: PostTarget, preview?: boolean) {
   const port = share?.postPort;
   if (location.protocol !== "file:" || window.parent !== window || !terminalActive() || share?.cards === "none" ||
       port === undefined || !Number.isInteger(port) || port < 1 || port > 65535 || !pageKeys) return null;
-  return `http://127.0.0.1:${port}/post?token=${pageKeys.postToken}&to=${to}`;
+  const qs = preview === undefined ? "" : `&preview=${preview ? "1" : "0"}`;
+  return `http://127.0.0.1:${port}/post?token=${pageKeys.postToken}&to=${to}${qs}`;
 }
 
 function openPost(url: string) {
@@ -1410,9 +1411,8 @@ async function composeLocally(to: PostTarget) {
   feedback.data = copied ? "Card copied. Press ⌘V / Ctrl+V in the post to add it." : "Use Copy card to save the card for your post.";
 }
 
-function compose(to: PostTarget) {
-  if (!story) return;
-  const url = handoffUrl(to);
+function openThroughHandoff(to: PostTarget, preview: boolean) {
+  const url = handoffUrl(to, preview);
   if (!url || !openPost(url)) return void composeLocally(to);
   const local = document.createElement("button");
   local.type = "button";
@@ -1420,6 +1420,31 @@ function compose(to: PostTarget) {
   local.addEventListener("click", () => void composeLocally(to));
   const [site, key] = to === "x" ? ["X", "x"] : ["Bluesky", "b"];
   setStatus(`If ${site} didn't open, press ${key} in the terminal. `, local);
+}
+
+function compose(to: PostTarget) {
+  if (!story) return;
+  if (!handoffUrl(to)) return void composeLocally(to);
+  const consent = effectivePreviewConsent();
+  if (consent === false) return void composeLocally(to);
+  if (consent === true) return void openThroughHandoff(to, true);
+  const yes = document.createElement("button");
+  yes.type = "button";
+  yes.textContent = "Yes, with preview";
+  yes.addEventListener("click", () => {
+    pagePreviewConsent = true;
+    showShare();
+    openThroughHandoff(to, true);
+  });
+  const no = document.createElement("button");
+  no.type = "button";
+  no.textContent = "No, I'll attach it myself";
+  no.addEventListener("click", () => {
+    pagePreviewConsent = false;
+    showShare();
+    void composeLocally(to);
+  });
+  setStatus("Post with a preview card? This uploads the wide card and the 3 numbers in your post. ", yes, " ", no);
 }
 $<HTMLButtonElement>("post-x").addEventListener("click", () => compose("x"));
 $<HTMLButtonElement>("post-bsky").addEventListener("click", () => compose("bluesky"));

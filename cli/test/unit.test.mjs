@@ -8,6 +8,7 @@ import { parseArgs, UsageError } from "../lib/args.js";
 import { facts, postText } from "../lib/facts.js";
 import { findHomes, searchedPaths } from "../lib/homes.js";
 import { fillPage } from "../lib/page.js";
+import { formatKeyMenu, formatLiveLine, isColorEnabled, labelLines, setNoColor, stripAnsi, wrapLines } from "../lib/term.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixtures = join(here, "..", "..", "fixtures");
@@ -167,9 +168,17 @@ test("the empty-history search list follows Pi's session directory overrides", (
       const o = parseArgs(args);
       return searchedPaths(o, findHomes(o, home, vars), home, vars);
     };
-    assert.ok(paths([]).includes(join(home, ".pi/agent")));
+    const defaultPaths = paths([]);
+    assert.ok(defaultPaths.includes(join(home, ".pi/agent")));
+    assert.ok(defaultPaths.includes(join(home, ".omp/agent")));
+    assert.ok(defaultPaths.includes(join(home, ".gemini/tmp")));
+    assert.ok(defaultPaths.includes(join(home, ".local/share/opencode/opencode.db")));
+    assert.ok(defaultPaths.includes(join(home, ".gemini/antigravity*")));
+    assert.ok(defaultPaths.includes(join(home, ".t3/userdata/providers/antigravity")));
+    assert.ok(defaultPaths.some((p) => p.endsWith(join("Cursor", "User", "globalStorage", "state.vscdb"))));
     const namedEnv = { PI_CODING_AGENT_DIR: named };
     assert.ok(paths([], namedEnv).includes(join(home, "configured")));
+    assert.ok(!paths([], namedEnv).includes(join(home, ".omp/agent")));
     const env = { ...namedEnv, PI_CODING_AGENT_SESSION_DIR: "~/env-overrides" };
     assert.ok(paths([], env).includes(join(home, "env-overrides")));
     const selected = paths(["--session-dir", "~/flag"], env);
@@ -271,4 +280,47 @@ test("flags: bad dates, an empty --only-dirs and unknown options are refused", (
   assert.deepEqual(parseArgs(["--here", "--no-open"]).here, true);
   assert.equal(parseArgs(["--from", "2024-02-29", "--to", "2024-02-29"]).from, "2024-02-29");
   assert.equal(parseArgs(["--to", "2020-02-29"]).from, "2020-01-01");
+  assert.equal(parseArgs(["--no-color"]).noColor, true);
+});
+
+test("output layer: labelLines aligns to 9-char column, formatKeyMenu drops columns without renaming keys, and setNoColor disables color", () => {
+  setNoColor(true);
+  try {
+    assert.equal(isColorEnabled({ CLICOLOR_FORCE: "1" }), false);
+    const labeled = labelLines("Files", ["~/out/", "story.html, 3 cards", "", "recap.json is private"]);
+    assert.deepEqual(labeled, [
+      "  Files    ~/out/",
+      "           story.html, 3 cards",
+      "",
+      "           recap.json is private",
+    ]);
+    const items = [
+      { k: "x", label: "post on X" },
+      { k: "b", label: "post on Bluesky" },
+      { k: "l", label: "make a link" },
+      { k: "c", label: "copy the card" },
+      { k: "f", label: "open the folder" },
+      { k: "a", label: "agent notes" },
+      { k: "q", label: "quit" },
+    ];
+    const wide = formatKeyMenu(items, { cols: 80 });
+    assert.equal(wide.length, 3, "80 cols uses 3 columns (7 items -> 3 rows)");
+    for (const line of wide) assert.ok(stripAnsi(line).length <= 80, line);
+    const medium = formatKeyMenu(items, { cols: 60 });
+    assert.equal(medium.length, 4, "60 cols drops to 2 columns (7 items -> 4 rows)");
+    for (const line of medium) assert.ok(stripAnsi(line).length <= 60, line);
+    const narrow = formatKeyMenu(items, { cols: 35 });
+    assert.equal(narrow.length, 7, "35 cols drops to 1 column (7 items -> 7 rows)");
+    for (const item of items) {
+      assert.ok(narrow.some((l) => l.includes(`${item.k}  ${item.label}`)), `keeps ${item.k} ${item.label}`);
+    }
+    const clipped = formatLiveLine("Making your clip and cards · 12 s · keys work already, q quits", { cols: 35 });
+    assert.ok(stripAnsi(clipped).length < 35);
+    const wrapped = wrapLines("While I was AFK, my agents worked 120 hours without me, 5 at once at their peak.\n\nWhat did yours run?", 40);
+    assert.equal(wrapped[2], "peak.");
+    assert.equal(wrapped[3], "");
+    for (const l of wrapped) assert.ok(l.length <= 40, l);
+  } finally {
+    setNoColor(false);
+  }
 });

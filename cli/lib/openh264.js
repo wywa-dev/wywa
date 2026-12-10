@@ -2,8 +2,9 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { networkInterfaces } from "node:os";
 import { isAbsolute, join } from "node:path";
+import { promptTimeoutMs } from "./agent/consent.js";
 import { readSettings, saveSetting, settingsFile } from "./settings.js";
-import { ask, bold, dim, mb, say, star, tilde, warm, withPrompt } from "./term.js";
+import { accent, askKey, bannerShown, dim, key, mb, muted, plain, say, sayBannerOnce, tilde, warm, withPrompt, wrapLines } from "./term.js";
 
 /** The text Cisco's licence requires wherever the person controls the use of its binary. */
 export const CISCO_NOTICE = "OpenH264 Video Codec provided by Cisco Systems, Inc.";
@@ -63,20 +64,39 @@ export function online(interfaces = networkInterfaces()) {
     .some((a) => a && !a.internal && !/^(fe80:|169\.254\.)/i.test(a.address));
 }
 
-/** What the person reads before saying yes or no. */
-export function question(want, dir, arch = process.arch) {
+/** What the person reads before saying yes, no, or never ask again. Fits 80 columns. */
+export function question(want, dir, { second = false, skipBanner = false, consented = false } = {}) {
   const host = new URL(want.url).host;
+  const body = `Linux has no video encoder wywa is allowed to ship. Cisco gives one away: OpenH264, ${mb(want.bytes)} from ${host}, checked before use and kept in ${tilde(dir)}. Without it you still get the story and the cards, just no clip.`;
+  if (consented) {
+    return [
+      ...(skipBanner ? [] : [`  ${accent("while you were away")}`, ""]),
+      ...wrapLines(body, 76).map((l) => `  ${muted(l)}`),
+      "",
+      `  ${muted("Downloading it now (you passed --yes-download).")}`,
+      "",
+      `  ${muted(CISCO_NOTICE)}`,
+    ];
+  }
+  const header = second
+    ? [
+        `  ${plain("One more, for the video clip (Linux only, asked once):")}`,
+        "",
+      ]
+    : [
+        ...(skipBanner ? [] : [`  ${accent("while you were away")}`, ""]),
+        `  ${plain("One question before your story (Linux only, asked once):")}`,
+        "",
+      ];
   return [
-    `  ${bold(star("The clip needs an H.264 encoder, and wywa can't ship one."))} ${dim("H.264 is patented, and Cisco")}`,
-    `  ${dim("pays the patent fees only for copies people download from Cisco themselves.")}`,
+    ...header,
+    ...wrapLines(body, 76).map((l) => `  ${muted(l)}`),
     "",
-    `  ${dim("So wywa can download")} Cisco's OpenH264 2.7.0 for Linux ${arch} ${dim(`(about ${mb(want.bytes)}) once, from`)}`,
-    `  ${dim(`Cisco's own server, ${host}. It is checked against its SHA-256 and kept`)}`,
-    `  ${dim(`in ${tilde(dir)}. It is the only thing wywa ever downloads. If you say no,`)}`,
-    `  ${dim("you still get the story and the cards, just no clip.")}`,
-    `  ${dim(`You can turn it off any time with ${SWITCH.off}, and back on with --openh264 on.`)}`,
+    `    ${key("y")}  ${muted("download it")}`,
+    `    ${key("n")}  ${muted("not this time")}`,
+    `    ${key("o")}  ${muted(`never ask again (${SWITCH.on} brings it back)`)}`,
     "",
-    `  ${CISCO_NOTICE}`,
+    `  ${muted(CISCO_NOTICE)}`,
   ];
 }
 
@@ -92,11 +112,21 @@ function fixCommand(o, tty) {
  * nothing and asks nothing. Never downloads without `--yes-download` when stdout is not a terminal, offline, after a
  * no, or with `--no-download`. The download module is loaded only after consent.
  */
-export async function openh264For({ o, renderer, tty, interactive, env, home, pkgRoot }) {
-  const none = (why) => ({ path: null, why });
+export async function openh264For({ o, renderer, tty, interactive, env, home, pkgRoot, second = false, interrupt = null, signal = null, onReady = null }) {
+  let readyCalled = false;
+  const markReady = () => {
+    if (!readyCalled) {
+      readyCalled = true;
+      onReady?.();
+    }
+  };
+  const none = (why) => {
+    markReady();
+    return { path: null, why };
+  };
   const fixCmd = fixCommand(o, tty);
   const setting = openh264Setting(env, home);
-  if (!setting.on) return none(offWhy(setting));
+  if (!setting.on) return none(offWhy(setting), "openh264_off");
   let want;
   try {
     want = await renderer.openh264();
@@ -105,46 +135,79 @@ export async function openh264For({ o, renderer, tty, interactive, env, home, pk
   }
   const dir = cacheDir(env, home);
   const have = cached(want, dir);
-  if (have.state === "ok") return { path: have.path };
-  if (have.state === "mismatch") return none(`The OpenH264 library in ${tilde(dir)} was not Cisco's (its SHA-256 did not match), so it was deleted. Run ${fixCmd} to download it again.`);
-  if (o.noDownload) return none(`--no-download left out Cisco's OpenH264, which the clip needs on Linux. Run ${fixCmd} to download it.`);
-  if (!o.yesDownload && !tty) return none(`On Linux the clip needs Cisco's OpenH264, which wywa downloads only with your consent. Run ${fixCmd} to download it without asking, or run npx wywa in a terminal.`);
-  if (!online()) return none(`The clip needs Cisco's OpenH264, and this machine is offline. Run ${fixCmd} once this machine is online.`);
-  if (!o.yesDownload && !interactive) return none(`The clip needs Cisco's OpenH264, and wywa cannot ask about it because stdin is not a terminal. Run ${fixCmd} to download it without asking.`);
+  if (have.state === "ok") {
+    markReady();
+    return { path: have.path };
+  }
+  if (have.state === "mismatch") return none(`The OpenH264 library in ${tilde(dir)} was not Cisco's (its SHA-256 did not match), so it was deleted. Run ${fixCmd} to download it again.`, "openh264_mismatch");
+  if (o.noDownload) return none(`--no-download left out Cisco's OpenH264, which the clip needs on Linux. Run ${fixCmd} to download it.`, "openh264_no_download");
+  if (!o.yesDownload && !tty) return none(`On Linux the clip needs Cisco's OpenH264, which wywa downloads only with your consent. Run ${fixCmd} to download it without asking, or run npx wywa in a terminal.`, "openh264_non_tty");
+  if (!online()) return none(`The clip needs Cisco's OpenH264, and this machine is offline. Run ${fixCmd} once this machine is online.`, "openh264_offline");
+  if (!o.yesDownload && !interactive) return none(`The clip needs Cisco's OpenH264, and wywa cannot ask about it because stdin is not a terminal. Run ${fixCmd} to download it without asking.`, "openh264_non_interactive");
+  if (signal?.aborted) return none(null, "aborted");
   const host = new URL(want.url).host;
   if (!o.yesDownload) {
-    const approved = await withPrompt(async () => {
+    const promptPromise = withPrompt(async () => {
+      if (signal?.aborted) return { choice: "aborted", timedOut: false };
+      const isSecond = typeof second === "function" ? second() : Boolean(second);
+      const hadBanner = bannerShown();
+      if (!isSecond && !hadBanner) sayBannerOnce();
+      else say("");
+      for (const l of question(want, dir, { second: isSecond, skipBanner: true })) say(l);
       say("");
-      for (const l of question(want, dir)) say(l);
-      const answer = await ask(`\n  Download it? ${dim("[y/N]")} `);
-      if (!/^y(es)?$/i.test(answer)) {
-        say(`  ${dim("Nothing downloaded.")}`);
-        return false;
+      const timeoutMs = promptTimeoutMs(env);
+      const { key: answer, timedOut, aborted, interrupted } = await askKey({
+        prompt: `  ${plain("Choose y, n or o. Enter means no.")}  `,
+        choices: ["y", "n", "o"],
+        defaultChoice: "n",
+        timeoutMs,
+        interrupt,
+        signal,
+        escapeValue: "n",
+      });
+      if (aborted || interrupted) return { choice: "aborted", timedOut: false };
+      if (answer === "o") {
+        try { saveSetting(setting.file, "openh264", "off"); } catch {}
+        say(`  ${muted(`OpenH264 turned off. Run ${SWITCH.on} to bring it back.`)}`);
+        return { choice: "off", timedOut: false };
       }
-      return true;
+      if (answer !== "y") {
+        const timeoutSecs = Math.max(1, Math.round(timeoutMs / 1000));
+        say(`  ${muted(timedOut ? `No answer after ${timeoutSecs} s; nothing downloaded.` : "Nothing downloaded.")}`);
+        return { choice: "no", timedOut };
+      }
+      return { choice: "yes", timedOut: false };
     });
-    if (!approved) {
-      return none(`You said no to Cisco's OpenH264, which the clip needs on Linux. Run ${fixCmd} next time; ${SWITCH.off} stops the question.`);
+    markReady();
+    const { choice } = await promptPromise;
+    if (choice === "aborted") return none(null, "aborted");
+    if (choice === "off") return none(offWhy({ on: false, file: setting.file }), "openh264_off");
+    if (choice !== "yes") {
+      return none(`You said no to Cisco's OpenH264, which the clip needs on Linux. Run ${fixCmd} next time; ${SWITCH.off} stops the question.`, "openh264_declined");
     }
   } else if (tty) {
-    say("");
-    for (const l of question(want, dir)) say(l);
+    markReady();
+    const isSecond = typeof second === "function" ? second() : Boolean(second);
+    if (!isSecond && !bannerShown()) sayBannerOnce();
+    else say("");
+    for (const l of question(want, dir, { second: isSecond, skipBanner: true, consented: true })) say(l);
   } else {
+    markReady();
     process.stderr.write(`wywa: Downloading Cisco's OpenH264 2.7.0 for Linux ${process.arch} (about ${mb(want.bytes)}) from ${host}, checked against its SHA-256, into ${tilde(dir)}.\n`);
     process.stderr.write(`wywa: ${CISCO_NOTICE}\n`);
   }
-  if (tty) say(`  ${dim(`Downloading from ${host}…`)}`);
+  if (tty) say(`  ${muted(`Downloading from ${host}…`)}`);
   const { download } = await import("./openh264-fetch.js");
   const got = await download(want, dir, join(pkgRoot, "OPENH264-LICENSE.txt"));
   if (got.path) {
-    if (tty) say(`  ${warm("✦")} ${dim(`Cisco's OpenH264 2.7.0 is in ${tilde(dir)}, checked against its SHA-256. Its licence is beside it.`)}`);
+    if (tty) say(`  ${muted(`Cisco's OpenH264 2.7.0 is in ${tilde(dir)}, checked against its SHA-256. Its licence is beside it.`)}`);
     else process.stderr.write(`wywa: Cisco's OpenH264 2.7.0 is in ${tilde(dir)}, checked against its SHA-256.\n`);
     return { path: got.path };
   }
   const failMsg = got.mismatch ? "The download did not match Cisco's SHA-256, so it was thrown away." : `Could not download it: ${got.error}.`;
-  if (tty) say(`  ${dim(failMsg)}`);
+  if (tty) say(`  ${muted(failMsg)}`);
   else process.stderr.write(`wywa: ${failMsg}\n`);
-  return none(`Cisco's OpenH264 ${got.mismatch ? "did not arrive intact" : "could not be downloaded"}, so there is no clip. Run ${fixCmd} to try again.`);
+  return none(`Cisco's OpenH264 ${got.mismatch ? "did not arrive intact" : "could not be downloaded"}, so there is no clip. Run ${fixCmd} to try again.`, "openh264_download_failed");
 }
 
 /**
@@ -154,7 +217,7 @@ export async function openh264For({ o, renderer, tty, interactive, env, home, pk
 export async function openh264Switch(action, { env, home, platform = process.platform, renderer }) {
   if (platform !== "linux") {
     const os = { darwin: "macOS", win32: "Windows" }[platform] ?? platform;
-    return [`Cisco's OpenH264 is used only on Linux. On ${os} wywa makes the clip with the system's own H.264 encoder, so there is nothing to turn on or off.`];
+    return [`Not needed on ${os}: the clip uses the system's own video encoder.`];
   }
   const file = settingsFile(env, home);
   const dir = cacheDir(env, home);

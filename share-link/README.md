@@ -1,6 +1,6 @@
 # share-link
 
-The home page of `whileyouwereaway.dev` and the links for "while you were away". When the person asks for a link, `wywa` uploads the three cards, the clip, the clip's first frame as a JPEG still and a small SAFE JSON of the numbers on them, and gets back a public page that unfurls in X, Bluesky and LinkedIn, plus a delete token shown once. Opening a post uploads only the wide card, the post numbers, the year and the constellation. If a full share link already exists, posting uses it. Automated checks use the local stand-in.
+The home page of `whileyouwereaway.dev` and the links for "while you were away". When the person asks for a link, `wywa` uploads the three cards, the clip, the clip's first frame as a JPEG still and a small SAFE JSON of the numbers on them, and gets back a public page that unfurls in X, Bluesky and LinkedIn, plus a delete token shown once. Posting with a preview card asks first and uploads only the wide card, the 3 numbers in your post, the year and the constellation. If a full share link already exists, posting uses it. Automated checks use the local stand-in.
 
 ## Run it
 

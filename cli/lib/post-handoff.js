@@ -15,6 +15,7 @@ export async function startPostHandoff(token, compose) {
     }
     const query = new URLSearchParams(req.url.split("?", 2)[1]);
     const to = query.get("to");
+    const preview = query.get("preview");
     if (query.get("token") !== token || (to !== "x" && to !== "bluesky")) {
       res.writeHead(404).end();
       return;
@@ -27,7 +28,7 @@ export async function startPostHandoff(token, compose) {
       return;
     }
     try {
-      res.writeHead(302, { location: await compose(to) }).end();
+      res.writeHead(302, { location: await compose(to, { preview }) }).end();
     } catch {
       res.writeHead(503).end();
     }

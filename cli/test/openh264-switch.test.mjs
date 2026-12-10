@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { HELP, parseArgs, UsageError } from "../lib/args.js";
+import { HELP, HELP_ALL, parseArgs, UsageError } from "../lib/args.js";
 import { cacheDir, CISCO_NOTICE, openh264For, openh264Setting, openh264Switch, question } from "../lib/openh264.js";
 import { readSettings, saveSetting, settingsFile } from "../lib/settings.js";
 
@@ -107,7 +107,7 @@ test("on macOS and Windows the switch says in one line that it does nothing ther
   for (const [platform, name] of [["darwin", "macOS"], ["win32", "Windows"]]) {
     const lines = await sw("off", platform);
     assert.equal(lines.length, 1);
-    assert.match(lines[0], new RegExp(`only on Linux\\. On ${name} wywa makes the clip with the system's own H\\.264 encoder`));
+    assert.equal(lines[0], `Not needed on ${name}: the clip uses the system's own video encoder.`);
   }
   assert.equal(existsSync(file), false);
 });
@@ -133,7 +133,8 @@ test("--openh264 takes on, off, status or remove; --verbose parses; help and the
   assert.throws(() => parseArgs(["--openh264", "/tmp/libopenh264.so"]), (e) => e instanceof UsageError && /on, off, status or remove/.test(e.message));
   assert.throws(() => parseArgs(["--openh264"]), UsageError);
   assert.equal(parseArgs(["--verbose"]).verbose, true);
-  for (const a of ["on", "off", "status", "remove"]) assert.ok(HELP.includes(`--openh264 ${a}`), a);
+  for (const a of ["on", "off", "status", "remove"]) assert.ok(HELP_ALL.includes(`--openh264 ${a}`), a);
   const asked = question({ ...WANT, url: "https://ciscobinary.openh264.org/x.so.bz2", bytes: 600_000 }, "/c").join("\n");
-  assert.ok(asked.includes("You can turn it off any time with npx wywa --openh264 off"));
+  assert.ok(asked.includes("never ask again (npx wywa --openh264 on brings it back)"));
+  assert.ok(asked.includes(CISCO_NOTICE));
 });

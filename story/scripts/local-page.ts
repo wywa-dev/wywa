@@ -666,13 +666,14 @@ async function composeCopiesSelectedCard() {
 async function composeThroughHandoff() {
   const context = await browser.newContext({ viewport: { width: 568, height: 320 } });
   const composeUrl = "https://compose.invalid/intent/compose?text=synthetic";
-  const posts: string[] = [];
-  const server = await startPostHandoff(pageKeys.postToken, async (target: string) => {
-    posts.push(target);
+  const posts: Array<{ target: string; preview: string | null }> = [];
+  const server = await startPostHandoff(pageKeys.postToken, async (target: string, opts?: { preview?: string | null }) => {
+    posts.push({ target, preview: opts?.preview ?? null });
     return composeUrl;
   });
   try {
     await context.route("https://bsky.app/**", (route) => route.fulfill({ body: "synthetic compose window" }));
+    await context.route("https://x.com/**", (route) => route.fulfill({ body: "synthetic compose window" }));
     const page = await context.newPage();
     writePage(template, {
       recap, share: { ...share, interactive: true, terminalUntil: Date.now() + 60_000, postPort: server.port },
@@ -680,8 +681,14 @@ async function composeThroughHandoff() {
     await page.goto(`${pathToFileURL(file).href}?paused=1&nosound=1&t=999999`);
     await page.locator('[data-card-shape="feed"]').click();
     const button = page.locator("#post-bsky");
-    assert.match(await button.getAttribute("aria-describedby") ?? "", /\blink-note\b/);
-    assert.match(await page.locator("#link-note").innerText(), /^Opening a post uploads only the wide card, the post numbers, the year and the constellation\./);
+    assert.equal(await button.getAttribute("aria-describedby"), null);
+    assert.doesNotMatch(await page.locator("#link-note").innerText(), /Opening a post uploads/);
+    // First click asks inline before any handoff upload happens.
+    await button.click();
+    assert.deepEqual(posts, []);
+    const status = page.locator("#share-status");
+    assert.match(await status.innerText(), /Post with a preview card\? This uploads the wide card and the 3 numbers in your post\./);
+    const yesBtn = status.getByRole("button", { name: "Yes, with preview" });
     const [popup] = await Promise.all([
       context.waitForEvent("page"),
       context.waitForEvent("response", {
@@ -689,10 +696,9 @@ async function composeThroughHandoff() {
           response.status() === 302 && response.headers().location === composeUrl,
         timeout: 5000,
       }),
-      button.click(),
+      yesBtn.click(),
     ]);
-    assert.deepEqual(posts, ["bluesky"]);
-    const status = page.locator("#share-status");
+    assert.deepEqual(posts, [{ target: "bluesky", preview: "1" }]);
     assert.match(await status.innerText(), /^If Bluesky didn't open, press b in the terminal\./);
     const fallback = status.getByRole("button", { name: "Copy card and open post" });
     assert.equal(await fallback.evaluate((button) => {
@@ -703,7 +709,23 @@ async function composeThroughHandoff() {
     const [retry] = await Promise.all([context.waitForEvent("page"), fallback.click()]);
     await retry.waitForURL("https://bsky.app/intent/compose?text=*");
     assert.match(new URL(retry.url()).searchParams.get("text") ?? "", /npx wywa$/);
-    assert.deepEqual(posts, ["bluesky"]);
+    await retry.close();
+    assert.deepEqual(posts, [{ target: "bluesky", preview: "1" }]);
+
+    // Terminal answered n (previewConsent: false): opens post locally without asking or calling handoff.
+    const pageDeclined = await context.newPage();
+    writePage(template, {
+      recap, share: { ...share, interactive: true, terminalUntil: Date.now() + 60_000, postPort: server.port, previewConsent: false },
+    }, file);
+    await pageDeclined.goto(`${pathToFileURL(file).href}?paused=1&nosound=1&t=999999`);
+    const [declinedPopup] = await Promise.all([
+      context.waitForEvent("page"),
+      pageDeclined.locator("#post-x").click(),
+    ]);
+    await declinedPopup.waitForURL("https://x.com/intent/post?text=*");
+    await declinedPopup.close();
+    await pageDeclined.close();
+    assert.deepEqual(posts, [{ target: "bluesky", preview: "1" }]);
   } finally {
     server.close();
     await context.close();
@@ -1300,8 +1322,9 @@ async function mobileClosedEndLayout() {
     assert.equal(withCopyStatus.open, false, `${tag}: preview still closed after copy fallback`);
     assertAllHittable(withCopyStatus, "closed-copy-fallback", true, false);
 
-    // Trigger blocked-popup fallback on Post on Bluesky while closed and verify "Open the post" link is visible & hittable without scrolling.
+    // Trigger blocked-popup fallback on Post on Bluesky while closed (first click asks consent inline once) and verify "Open the post" link is visible & hittable without scrolling.
     await page.click("#post-bsky");
+    await page.locator("#share-status").getByRole("button", { name: "Yes, with preview" }).click();
     await page.waitForFunction(() => !!document.querySelector("#share-status a"), null, { timeout: 5000 });
     const withPopupStatus = await measure();
     assert.equal(withPopupStatus.open, false, `${tag}: preview still closed after blocked popup`);

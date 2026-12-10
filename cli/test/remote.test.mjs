@@ -27,7 +27,7 @@ import {
 import { canOpenBrowser } from "../lib/page.js";
 import { assertSafeBind, generateToken, startStoryServer, tokensMatch } from "../lib/serve.js";
 import { findSshdAncestor, isSshdComm, parseLinuxProcStat } from "../lib/ssh-session.js";
-import { detectTailscale, isCodespacesOrRemote, isTailnetIp, parseSshConnection, sshFromTailnet, sshTunnelCommand } from "../lib/tailscale.js";
+import { confirmedTailnetPeer, detectTailscale, isCodespacesOrRemote, isTailnetIp, parseSshConnection, sshFromTailnet, sshTunnelCommand } from "../lib/tailscale.js";
 
 const run = promisify(execFile);
 const repo = fileURLToPath(new URL("../../", import.meta.url));
@@ -251,6 +251,20 @@ test("tailscale helpers classify tailnet IPs, parse SSH_CONNECTION, build tunnel
   assert.equal(sshFromTailnet({ SSH_CONNECTION: `${clientIp} 52345 ${serverIp} 22` }), true);
   assert.equal(sshFromTailnet({ SSH_CONNECTION: "192.0.2.5 52345 192.0.2.9 22" }), false);
 
+  const mockDevbox = tailnetHost("devbox");
+  const mockLaptop = tailnetHost("laptop");
+  const mockTs = {
+    ip: serverIp,
+    selfIps: [serverIp],
+    dnsName: mockDevbox,
+    hostName: "devbox",
+    peers: [{ hostName: "laptop", dnsName: mockLaptop, ips: [clientIp], os: "macOS", online: true }],
+  };
+  assert.equal(confirmedTailnetPeer(mockTs, { SSH_CONNECTION: `${clientIp} 52345 ${serverIp} 22` })?.selfName, mockDevbox);
+  assert.equal(confirmedTailnetPeer(mockTs, { SSH_CONNECTION: `${tailnetIp(80, 1, 99)} 52345 ${serverIp} 22` }), null, "unknown tailnet IP is not confirmed");
+  assert.equal(confirmedTailnetPeer(mockTs, { SSH_CONNECTION: "192.0.2.5 52345 192.0.2.9 22" }), null, "LAN IP is not confirmed");
+  assert.equal(sshTunnelCommand({ port: 4321, env: { SSH_CONNECTION: "192.0.2.1 50000 192.0.2.2 22" }, host: "<this-machine>" }), "ssh -N -L 4321:127.0.0.1:4321 <this-machine>");
+
   assert.equal(
     sshTunnelCommand({ port: 4321, env: { SSH_CONNECTION: "192.0.2.1 50000 192.0.2.2 22", USER: "alice" }, host: "devbox" }),
     "ssh -N -L 4321:127.0.0.1:4321 alice@devbox",
@@ -258,6 +272,15 @@ test("tailscale helpers classify tailnet IPs, parse SSH_CONNECTION, build tunnel
   assert.equal(
     sshTunnelCommand({ port: 4321, env: { SSH_CONNECTION: "192.0.2.1 50000 192.0.2.2 2222", USER: "alice" }, host: "devbox" }),
     "ssh -N -p 2222 -L 4321:127.0.0.1:4321 alice@devbox",
+  );
+  assert.equal(
+    sshTunnelCommand({ port: 4321, env: { SSH_CONNECTION: `${clientIp} 50000 ${serverIp} 2222` }, host: mockDevbox, includeUser: false, targetIp: serverIp }),
+    `ssh -N -p 2222 -L 4321:${serverIp}:4321 ${mockDevbox}`,
+  );
+  const v6Target = ["2001", "db8", "", "1"].join(":");
+  assert.equal(
+    sshTunnelCommand({ port: 4321, env: { SSH_CONNECTION: "192.0.2.1 50000 192.0.2.2 22", USER: "alice" }, host: "devbox", targetIp: v6Target }),
+    `ssh -N -L 4321:[${v6Target}]:4321 alice@devbox`,
   );
 
   assert.equal(isCodespacesOrRemote({ CODESPACES: "true" }), true);
@@ -326,13 +349,13 @@ test("Codespaces serves on loopback with a plain localhost URL and no SSH tunnel
   const result = JSON.parse(r.stdout);
   assert.equal(result.exit, 0);
   const output = readFileSync(transcript, "utf8");
-  assert.match(output, /story\.html\s+\(served locally\)/);
-  assert.match(output, /Open\s+http:\/\/127\.0\.0\.1:\d+\/\?t=t[A-Za-z0-9_-]+/);
-  assert.doesNotMatch(output, /Tunnel\s+ssh -N -L/);
-  assert.match(output, /Story server stopped\./);
+  assert.match(output, /Your story is ready\. Open in your browser:/);
+  assert.match(output, /http:\/\/127\.0\.0\.1:\d+\/\?t=t[A-Za-z0-9_-]+/);
+  assert.doesNotMatch(output, /ssh -N -L/);
+  assert.match(output, /Stopped sharing the story\./);
 });
 
-test("over SSH from a tailnet IP it binds loopback first and offers one-key t Tailscale opt-in", posixOnly, async (t) => {
+test("over SSH from an unconfirmed tailnet IP it shows three ways to watch with t Tailscale first", posixOnly, async (t) => {
   if (spawnSync("python3", ["-c", "import pty"]).status !== 0) return t.skip("python3 pty module unavailable");
   const { root, home, env } = sandbox(t);
   const entry = installCli(root);
@@ -349,7 +372,7 @@ test("over SSH from a tailnet IP it binds loopback first and offers one-key t Ta
   });
   const out = join(home, "out");
   const transcript = join(root, "tailnet-offer.txt");
-  const args = ["--mode", "none", "--quit-after", "What did yours run", "--transcript", transcript];
+  const args = ["--mode", "none", "--quit-after", "Press a key.", "--transcript", transcript];
   const r = await run("python3", [join(cli, "scripts", "measure", "pty-term.py"), ...args, "--", process.execPath, entry, "--no-download", "--out-dir", out], {
     env: { ...env, SSH_CONNECTION: `${tailnetIp(100, 5, 2)} 50000 ${serverIp} 22`, WYWO_TAILSCALE_BIN: tsBin, NO_COLOR: "1" },
     timeout: 15_000,
@@ -357,28 +380,33 @@ test("over SSH from a tailnet IP it binds loopback first and offers one-key t Ta
   const result = JSON.parse(r.stdout);
   assert.equal(result.exit, 0);
   const output = readFileSync(transcript, "utf8");
-  assert.match(output, /story\.html\s+\(served locally\)/);
-  assert.match(output, /Open\s+http:\/\/127\.0\.0\.1:\d+\/\?t=t[A-Za-z0-9_-]+/);
-  assert.ok(output.includes(`SSH came from your tailnet. Press t to serve directly on ${devboxDns}`), output);
-  assert.match(output, /t tailnet/);
+  assert.match(output, /Three ways to watch it from your laptop:/);
+  assert.match(output, /Tailscale\s+press t to share it with your Tailscale devices only/);
+  assert.match(output, /ssh -N -L \d+:127\.0\.0\.1:\d+ [^\s@]+@[^\s]+/);
+  assert.match(output, /http:\/\/127\.0\.0\.1:\d+\/\?t=t[A-Za-z0-9_-]+/);
+  assert.match(output, /t  Tailscale/);
+  assert.doesNotMatch(output, /c  copy the card|f  open the folder/);
   assert.doesNotMatch(readFileSync(tsLog, "utf8"), /\b(serve|funnel)\b/);
 });
 
-test("without a terminal in a headless environment it prints a machine-readable block, and --serve serves live until timeout", posixOnly, async (t) => {
+test("without a terminal in a headless environment it prints the relay format, and --serve serves live until timeout", posixOnly, async (t) => {
   const { root, home, env } = sandbox(t);
   const entry = installCli(root);
 
-  // 1. Headless without --serve: machine-readable block and immediate exit
+  // 1. Headless without --serve: relay format and immediate exit
   const out1 = join(home, "headless");
   const r1 = await run(process.execPath, [entry, "--no-download", "--out-dir", out1], {
     env: { ...env, SSH_CONNECTION: "192.0.2.1 50000 192.0.2.2 22" },
     timeout: 15_000,
   });
-  assert.match(r1.stdout, /^wywa-output-v1\n/);
-  assert.match(r1.stdout, /story_self_contained: true\n/);
-  assert.match(r1.stdout, /story: .*story\.html\n/);
-  assert.match(r1.stdout, /card_wide: .*-wide\.png\n/);
-  assert.doesNotMatch(r1.stdout, /^url:/m);
+  assert.match(r1.stdout, /^while you were away: done in /);
+  assert.doesNotMatch(r1.stdout, /^wywa-output-v1/m);
+  assert.match(r1.stdout, /^Story   .*story\.html\n/m);
+  assert.match(r1.stdout, /not opened: this machine has no browser/);
+  assert.match(r1.stdout, /^Files   /m);
+  assert.match(r1.stdout, /3 cards \(PNG\)/);
+  assert.match(r1.stdout, /For the person you are helping:/);
+  assert.doesNotMatch(r1.stdout, /http:\/\/127\.0\.0\.1:/);
 
   // 2. Headless with --serve --serve-timeout 3: serves live, enforces token, stops on timeout
   const out2 = join(home, "served");
@@ -400,7 +428,7 @@ test("without a terminal in a headless environment it prints a machine-readable 
     child.stdout.on("data", async (chunk) => {
       stdout += chunk.toString("utf8");
       if (!checkedLive) {
-        const m = stdout.match(/^url: (http:\/\/127\.0\.0\.1:\d+\/\?t=\S+)$/m);
+        const m = stdout.match(/^\s+(http:\/\/127\.0\.0\.1:\d+\/\?t=\S+)$/m);
         if (m) {
           checkedLive = true;
           urlFound = m[1];
@@ -434,10 +462,9 @@ test("without a terminal in a headless environment it prints a machine-readable 
   });
 
   assert.ok(checkedLive && urlFound, "server must print live token URL and answer valid requests");
-  assert.match(stdout, /^bind: 127\.0\.0\.1$/m);
-  assert.match(stdout, /^tunnel: ssh -N -L \d+:127\.0\.0\.1:\d+ \S+@\S+$/m);
-  assert.match(stdout, /^serve_timeout_s: 3$/m);
-  assert.match(stdout, /^serve_status: stopped$/m);
+  assert.match(stdout, /served locally \(stops in 3 s, at \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z\)/);
+  assert.match(stdout, /ssh -N -L \d+:127\.0\.0\.1:\d+ [^\s@]+@[^\s]+/);
+  assert.match(stdout, /^Stopped sharing the story\.$/m);
 
   // 3. --serve=tailnet fails cleanly when Tailscale is unavailable (never binds 0.0.0.0)
   await assert.rejects(
@@ -449,7 +476,7 @@ test("without a terminal in a headless environment it prints a machine-readable 
   );
 });
 
-test("--list-hosts prints Tailscale peers with USER@ when no SSH config exists and does not invoke SSH", posixOnly, async (t) => {
+test("--list-hosts prints Tailscale computers with you@, skips iOS/Android, and does not invoke SSH", posixOnly, async (t) => {
   const { root, env } = sandbox(t);
   const entry = installCli(root);
   const sshLog = join(root, "ssh.log");
@@ -461,15 +488,18 @@ test("--list-hosts prints Tailscale peers with USER@ when no SSH config exists a
     peers: {
       a: { HostName: "macbook", DNSName: `${macbookDns}.`, TailscaleIPs: [tailnetIp(90, 1, 3)], OS: "macOS", Online: true },
       b: { HostName: "devbox", DNSName: `${devboxDns}.`, TailscaleIPs: [tailnetIp(90, 1, 4)], OS: "linux", Online: true },
+      c: { HostName: "phone", DNSName: `${tailnetHost("phone")}.`, TailscaleIPs: [tailnetIp(90, 1, 5)], OS: "iOS", Online: true },
+      d: { HostName: "pixel", DNSName: `${tailnetHost("pixel")}.`, TailscaleIPs: [tailnetIp(90, 1, 6)], OS: "android", Online: true },
     },
   });
   const r = await run(process.execPath, [entry, "--list-hosts"], {
     env: { ...env, WYWO_TAILSCALE_BIN: tsBin, WYWO_SSH_CMD: fakeSsh },
     timeout: 10_000,
   });
-  assert.ok(r.stdout.includes(`--host USER@${macbookDns}`), r.stdout);
-  assert.ok(r.stdout.includes(`--host USER@${devboxDns}`), r.stdout);
-  assert.match(r.stdout, /Replace USER with the account name on that machine\./);
+  assert.ok(r.stdout.includes(`--host you@${macbookDns}`), r.stdout);
+  assert.ok(r.stdout.includes(`--host you@${devboxDns}`), r.stdout);
+  assert.doesNotMatch(r.stdout, /phone|pixel|iOS|android/i, "iOS and Android peers must be filtered out");
+  assert.match(r.stdout, /Replace you with your account name on that machine\./);
   assert.equal(existsSync(sshLog), false, "--list-hosts must not invoke SSH when no SSH config exists");
 });
 
@@ -644,13 +674,12 @@ esac
     timeout: 20_000,
   });
 
-  assert.match(mixed.stderr, /host dead-box skipped: unreachable/);
-  assert.match(mixed.stderr, /host nonode-box skipped: Node\.js is not installed/);
-  assert.match(mixed.stderr, /host wrongver-box skipped: export schema version 99 is not supported/);
-  assert.match(mixed.stderr, /host slow-box skipped: timed out/);
-  assert.match(mixed.stdout, /^wywa-output-v1\n/);
-  assert.match(mixed.stdout, /^machines: 2$/m);
-  assert.match(mixed.stdout, /^hosts_skipped: 4$/m);
+  assert.match(mixed.stderr, /dead-box skipped: could not reach this machine over SSH/);
+  assert.match(mixed.stderr, /nonode-box skipped: Node\.js 18\+ isn't installed/);
+  assert.match(mixed.stderr, /wrongver-box skipped: it runs a different wywa version/);
+  assert.match(mixed.stderr, /slow-box skipped: no answer in 1 s/);
+  assert.match(mixed.stdout, /^while you were away: done in /);
+  assert.match(mixed.stdout, /^Hosts   2 machines read, 4 skipped$/m);
 
   const mixedRecap = JSON.parse(readFileSync(join(mixedOut, "recap.json"), "utf8"));
   assert.deepEqual(mixedRecap.totals, oracle.totals);
@@ -675,18 +704,18 @@ test("hosts.js remote command quotes dates/tz/salt safely and failure classifier
   assert.throws(() => parseArgs(["--tz", "UTC;id"]), UsageError);
   assert.throws(() => parseArgs(["--export-salt", "short"]), UsageError);
 
-  assert.match(classifyHostFailure({ timedOut: true, timeoutMs: 30_000 }), /timed out after 30 s/);
-  assert.match(classifyHostFailure({ code: 127, err: "wywa-remote:no-node" }), /Node\.js is not installed/);
-  assert.match(classifyHostFailure({ code: 2, err: "wywa: unknown option --export" }), /does not support --export/);
+  assert.match(classifyHostFailure({ timedOut: true, timeoutMs: 30_000 }), /no answer in 30 s/);
+  assert.match(classifyHostFailure({ code: 127, err: "wywa-remote:no-node" }), /Node\.js 18\+ isn't installed/);
+  assert.match(classifyHostFailure({ code: 2, err: "wywa: unknown option --export" }), /older wywa/);
   assert.match(
     classifyHostFailure({ code: 2, err: "wywa: unknown option --exact-window\nRun npx wywa --help to see the options.\n" }),
-    /does not support --exact-window/,
+    /older wywa/,
   );
   assert.match(
     classifyHostFailure({ code: 2, err: "wywa: unknown option --future-flag\nRun npx wywa --help to see the options.\n" }),
     /unknown option --future-flag/,
   );
-  assert.match(classifyHostFailure({ code: 255, err: "ssh: connect to host x port 22: Connection refused" }), /unreachable/);
+  assert.match(classifyHostFailure({ code: 255, err: "ssh: connect to host x port 22: Connection refused" }), /could not reach this machine over SSH/);
 
   // Should-fix 3: strip ANSI escapes & control characters and cap length
   const noisy = `\x1b[31m\x1b]0;pwned\x07boom\x00\x07 ${"x".repeat(400)}`;
@@ -754,15 +783,17 @@ test("--link --yes uploads the exact same full link payload without a terminal, 
   );
   assert.equal(requests.length, 0, "--link without --yes must not upload anything");
 
-  // 2. With --link --yes in non-TTY, uploads exact same 5-slot full link payload and prints list, numbers, delete command, and URL
+  // 2. With --link --yes in non-TTY, uploads exact same 5-slot full link payload and puts the link inside the relay summary without leaking numbers
   const outYes = join(root, "yes");
   const r = await run(process.execPath, [
     entry, "--recap", recap, "--out-dir", outYes, "--agent", "off", "--no-open", "--no-download", "--link", "--yes",
   ], { env: vars, timeout: 15_000 });
 
-  assert.match(r.stdout, /A full share link uploads these files:/);
-  assert.match(r.stdout, /the clip's first frame/);
-  assert.match(r.stdout, /No history, project names or recap\./);
+  assert.match(r.stdout, /^while you were away: done in /, r.stdout);
+  assert.doesNotMatch(r.stdout, /"prompts":|"agentMinutes":|"aloneMinutes":|A full share link uploads these files:/, r.stdout);
+  assert.match(r.stdout, /^Link    http:\/\/127\.0\.0\.1:\d+\/[\w-]+$/m, r.stdout);
+  assert.match(r.stdout, /A share link was published \(uploading the clip, its first frame,/, r.stdout);
+  assert.doesNotMatch(r.stdout, /To post or make a share link/, r.stdout);
   assert.equal(r.stdout.includes("SECRET_PROJECT_NEVER_UPLOADED"), false);
 
   const [created] = requests;
@@ -965,9 +996,9 @@ if (cmd === "probe") {
     const ptyArgs = [
       "--mode", "none",
       "--send-on", "What did yours run", "",
-      "--send-on", "p play here", "p",
+      "--send-on", "p  play here", "p",
       "--send-on", "a=q,t=d", "",
-      "--send-on", "p play here", "q",
+      "--send-on", "Back. Press a key.", "q",
       "--transcript", p16Transcript,
     ];
     const p16Res = await run("python3", [join(cli, "scripts", "measure", "pty-term.py"), ...ptyArgs, "--", process.execPath, p16Entry, "--no-download", "--out-dir", p16Out], {
@@ -1121,8 +1152,8 @@ esac
     });
     const recap = JSON.parse(readFileSync(join(outDir, "recap.json"), "utf8"));
     assert.equal(recap.totals.sessions, 2, "#2 & #6: good-box 18:00 PST session must be included while bad hosts are skipped");
-    assert.match(res.stderr, /host stale-box skipped:/i, "#6: stale-box must be reported as skipped");
-    assert.match(res.stderr, /host badmodel-box skipped:/i, "#6: badmodel-box must be caught by per-host validation and skipped");
+    assert.match(res.stderr, /wywa: stale-box skipped:/i, "#6: stale-box must be reported as skipped");
+    assert.match(res.stderr, /wywa: badmodel-box skipped:/i, "#6: badmodel-box must be caught by per-host validation and skipped");
   });
 
   await t.test("#8 CLI forwards engine warning: lines on exit 0 and propagates exit code 2 on salt mismatch", async () => {
@@ -1351,10 +1382,13 @@ test("council2 CLI repros: 127.0.0.1 URL prevents [::1] squatting, --tz in HELP,
   });
 
   await t.test("#13 HELP documents --tz", async () => {
-    const { HELP } = await import("../lib/args.js");
-    assert.match(HELP, /--tz\s+IANA/, "HELP must list --tz IANA");
+    const { HELP, HELP_ALL } = await import("../lib/args.js");
+    assert.match(HELP, /--tz\s+ZONE/, "HELP must list --tz ZONE");
+    assert.match(HELP_ALL, /--tz\s+IANA/, "HELP_ALL must list --tz IANA");
     assert.doesNotMatch(HELP, /--exact-window/, "HELP must not expose internal --exact-window flag");
+    assert.doesNotMatch(HELP_ALL, /--exact-window/, "HELP_ALL must not expose internal --exact-window flag");
     assert.doesNotMatch(HELP, /WYWO_HOST_PACKAGE/, "HELP must not expose test-only WYWO_HOST_PACKAGE");
+    assert.doesNotMatch(HELP_ALL, /WYWO_HOST_PACKAGE/, "HELP_ALL must not expose test-only WYWO_HOST_PACKAGE");
     assert.throws(
       () => parseArgs(["--export", "-", "--exact-window"]),
       UsageError,
@@ -1464,9 +1498,10 @@ test("0.2.1 SSH failure classifier and CLI non-TTY skip output emit targeted hin
   });
   assert.equal(auth.kind, "auth-denied");
   assert.equal(auth.retryable, true);
+  assert.equal(auth.reason, "SSH didn't accept your key");
   assert.match(auth.hint, /SSH tried user alice/);
-  assert.match(auth.hint, /pass --host user@devbox if your username there differs/);
-  assert.match(auth.hint, /if `ssh devbox` asks for a passphrase, load the key with ssh-add/);
+  assert.match(auth.hint, /npx wywa --host you@devbox/);
+  assert.match(auth.hint, /run ssh-add first/);
 
   const authWithUser = diagnoseHostFailure({
     code: 255,
@@ -1475,8 +1510,8 @@ test("0.2.1 SSH failure classifier and CLI non-TTY skip output emit targeted hin
     sshUser: "bob",
   });
   assert.match(authWithUser.hint, /SSH tried user bob/);
-  assert.match(authWithUser.hint, /pass --host user@devbox if your username there differs/);
-  assert.match(authWithUser.hint, /if `ssh bob@devbox` asks for a passphrase/);
+  assert.match(authWithUser.hint, /npx wywa --host you@devbox/);
+  assert.match(authWithUser.hint, /Try ssh bob@devbox once/);
 
   const authSshUri = diagnoseHostFailure({
     code: 255,
@@ -1485,7 +1520,7 @@ test("0.2.1 SSH failure classifier and CLI non-TTY skip output emit targeted hin
     sshUser: "bob",
   });
   assert.equal(authSshUri.kind, "auth-denied");
-  assert.match(authSshUri.hint, /pass --host ssh:\/\/user@\[2001:db8::1\]:2222 if your username there differs/);
+  assert.match(authSshUri.hint, /npx wywa --host ssh:\/\/you@\[2001:db8::1\]:2222/);
 
   const badOpt = diagnoseHostFailure({
     code: 255,
@@ -1494,7 +1529,7 @@ test("0.2.1 SSH failure classifier and CLI non-TTY skip output emit targeted hin
   });
   assert.equal(badOpt.kind, "ssh-config");
   assert.equal(badOpt.retryable, false);
-  assert.match(badOpt.reason, /Bad configuration option: remotecommand/i);
+  assert.match(badOpt.rawReason, /Bad configuration option: remotecommand/i);
   assert.match(badOpt.hint, /OpenSSH 7\.6/i);
 
   const unknownKey = diagnoseHostFailure({
@@ -1504,7 +1539,8 @@ test("0.2.1 SSH failure classifier and CLI non-TTY skip output emit targeted hin
   });
   assert.equal(unknownKey.kind, "host-key-unknown");
   assert.equal(unknownKey.retryable, true);
-  assert.equal(unknownKey.hint, "run `ssh devbox` once to trust it");
+  assert.equal(unknownKey.reason, "SSH hasn't met this machine yet");
+  assert.equal(unknownKey.hint, "Run ssh devbox once and accept it.");
 
   const changedKey = diagnoseHostFailure({
     code: 255,
@@ -1513,8 +1549,9 @@ test("0.2.1 SSH failure classifier and CLI non-TTY skip output emit targeted hin
   });
   assert.equal(changedKey.kind, "host-key-changed");
   assert.equal(changedKey.retryable, false);
-  assert.match(changedKey.hint, /changed/i);
-  assert.doesNotMatch(changedKey.hint, /StrictHostKeyChecking|run `ssh/i);
+  assert.equal(changedKey.reason, "this machine's SSH key changed");
+  assert.match(changedKey.hint, /Check the machine before trusting it/i);
+  assert.doesNotMatch(changedKey.hint, /StrictHostKeyChecking|Run ssh/i);
 
   const unresolved = diagnoseHostFailure({
     code: 255,
@@ -1523,13 +1560,15 @@ test("0.2.1 SSH failure classifier and CLI non-TTY skip output emit targeted hin
   });
   assert.equal(unresolved.kind, "unresolved");
   assert.equal(unresolved.retryable, false);
-  assert.equal(unresolved.hint, "check the name; wywa --list-hosts shows your tailnet machines");
+  assert.equal(unresolved.reason, "no machine answers to that name");
+  assert.match(unresolved.hint, /Check it with ssh ghostbox.*npx wywa --list-hosts/);
 
   for (const err of ["wywa-remote:no-node", "sh: 1: npx: not found"]) {
     const noNode = diagnoseHostFailure({ code: 127, err, host: "oldbox" });
     assert.equal(noNode.kind, "no-node");
     assert.equal(noNode.retryable, false);
-    assert.equal(noNode.hint, "install Node 18+ on that machine");
+    assert.equal(noNode.reason, "Node.js 18+ isn't installed there");
+    assert.equal(noNode.hint, "Install Node.js 18+ on that machine.");
   }
 
   // End-to-end non-TTY CLI test: hints printed on stderr, auth/host-key NOT retried without a TTY
@@ -1591,13 +1630,17 @@ esac
     timeout: 15_000,
   });
 
-  assert.match(res.stderr, /wywa: host auth-box skipped:/);
-  assert.match(res.stderr, /wywa: hint \(auth-box\): SSH tried user localalice; pass --host user@auth-box if your username there differs; if `ssh auth-box` asks for a passphrase, load the key with ssh-add/);
-  assert.match(res.stderr, /wywa: hint \(unknown-key-box\): run `ssh unknown-key-box` once to trust it/);
-  assert.match(res.stderr, /wywa: hint \(changed-key-box\): .*changed/i);
-  assert.doesNotMatch(res.stderr, /hint \(changed-key-box\):.*run `ssh/i);
-  assert.match(res.stderr, /wywa: hint \(missing-dns-box\): check the name; wywa --list-hosts shows your tailnet machines/);
-  assert.match(res.stderr, /wywa: hint \(no-npx-box\): install Node 18\+ on that machine/);
+  assert.match(res.stderr, /wywa: auth-box skipped: SSH didn't accept your key/);
+  assert.match(res.stderr, /SSH tried user localalice\. Try ssh auth-box once\. If it asks for a passphrase, run ssh-add first, or use npx wywa --host you@auth-box\./);
+  assert.doesNotMatch(res.stderr, /\bhint:/i, "0.3.0 removes the hint: prefix");
+  assert.match(res.stderr, /wywa: unknown-key-box skipped: SSH hasn't met this machine yet/);
+  assert.match(res.stderr, /Run ssh unknown-key-box once and accept it\./);
+  assert.match(res.stderr, /wywa: changed-key-box skipped: this machine's SSH key changed/);
+  assert.match(res.stderr, /Check the machine before trusting it/);
+  assert.match(res.stderr, /wywa: missing-dns-box skipped: no machine answers to that name/);
+  assert.match(res.stderr, /Check it with ssh missing-dns-box.*npx wywa --list-hosts/);
+  assert.match(res.stderr, /wywa: no-npx-box skipped: Node\.js 18\+ isn't installed there/);
+  assert.match(res.stderr, /Install Node\.js 18\+ on that machine\./);
 
   const calls = readFileSync(sshLog, "utf8").trim().split("\n");
   const runCalls = calls.filter((l) => l.startsWith("RUN "));
@@ -1677,17 +1720,17 @@ esac
     env: { ...env, WYWO_TAILSCALE_BIN: tsBin, WYWO_SSH_CMD: fakeSsh },
     timeout: 10_000,
   });
-  assert.match(r.stdout, /--host workbox\s+\(online, linux; ssh config\)/);
-  assert.match(r.stdout, /--host gpu-node\s+\(online, linux; ssh config\)/);
-  assert.match(r.stdout, /--host build-alias\s+\(online, macOS; ssh config\)/);
-  assert.ok(r.stdout.includes(`--host USER@${peerDDns}`), r.stdout);
-  assert.match(r.stdout, /Replace USER with the account name on that machine\./);
+  assert.match(r.stdout, /online\s+build-alias\s+macOS\s+npx wywa --host build-alias/);
+  assert.match(r.stdout, /workbox\s+Linux\s+npx wywa --host workbox/);
+  assert.match(r.stdout, /gpu-node\s+Linux\s+npx wywa --host gpu-node/);
+  assert.match(r.stdout, /offline\s+otherbox\s+Linux/);
+  assert.match(r.stdout, /Names from ~\/\.ssh\/config are used where one matches\./);
 
   const calls = readFileSync(sshLog, "utf8").trim().split("\n");
   assert.ok(calls.every((line) => line.startsWith("-G -- ")), `every --list-hosts ssh call must be read-only -G: ${JSON.stringify(calls)}`);
   assert.ok(!calls.some((line) => line.includes("*") || line.includes("excluded-host")), `must skip wildcards and negated hosts: ${JSON.stringify(calls)}`);
 
-  // When all peers match SSH config aliases, no USER@ or footer line is printed
+  // When all peers match SSH config aliases, no you@ or footer line is printed
   const tsAllMatched = makeMockTailscale(join(root, "ts-all"), {
     peers: {
       a: { HostName: "devbox", DNSName: `${peerADns}.`, TailscaleIPs: [tailnetIp(90, 2, 9)], OS: "linux", Online: true },
@@ -1697,9 +1740,9 @@ esac
     env: { ...env, WYWO_TAILSCALE_BIN: tsAllMatched, WYWO_SSH_CMD: fakeSsh },
     timeout: 10_000,
   });
-  assert.match(rAll.stdout, /--host workbox\s+\(online, linux; ssh config\)/);
-  assert.doesNotMatch(rAll.stdout, /USER@/);
-  assert.doesNotMatch(rAll.stdout, /Replace USER/);
+  assert.match(rAll.stdout, /online\s+workbox\s+Linux\s+npx wywa --host workbox/);
+  assert.doesNotMatch(rAll.stdout, /you@/);
+  assert.doesNotMatch(rAll.stdout, /Replace you/);
 
   // Budget timeout falls back cleanly without hanging
   const slowSsh = join(root, "slow-ssh-g");
@@ -1850,14 +1893,18 @@ esac
   assert.equal(logLines.filter((l) => l.includes("host=batch-box") && l.startsWith("START")).length, 1);
 
   const output = readFileSync(transcript, "utf8");
-  assert.match(output, /\+ 3 remote; 3 remote hosts skipped/, output);
-  assert.match(output, /Host\s+dead-box\s+skipped: unreachable/, output);
-  assert.match(output, /Host\s+changed-box\s+skipped: host key verification failed \(remote host identification has changed\)/, output);
-  assert.match(output, /Host\s+bad-auth-box\s+skipped: Permission denied/, output);
-  assert.match(output, /hint: SSH tried user localalice; pass --host user@bad-auth-box/, output);
-  assert.match(output, /hint:.*changed/i, output);
-  assert.doesNotMatch(output, /Host\s+pass-box\s+skipped:/, output);
-  assert.doesNotMatch(output, /Host\s+trust-box\s+skipped:/, output);
+  assert.match(output, /batch-box\s+read \(/, output);
+  assert.match(output, /pass-box\s+read \(/, output);
+  assert.match(output, /trust-box\s+read \(/, output);
+  assert.match(output, /SSH needs you to answer a question \(one host at a time\):/, output);
+  assert.match(output, /dead-box\s+skipped: could not reach this machine over SSH/, output);
+  assert.match(output, /changed-box\s+skipped: this machine's SSH key changed/, output);
+  assert.match(output, /bad-auth-box\s+skipped: SSH didn't accept your key/, output);
+  assert.match(output, /SSH tried user localalice\. Try ssh bad-auth-box once\.[\s\S]*npx wywa --host you@bad-auth-box/, output);
+  assert.match(output, /Check the machine before trusting it/, output);
+  assert.doesNotMatch(output, /\bhint:/i, output);
+  assert.doesNotMatch(output, /pass-box\s+skipped:/, output);
+  assert.doesNotMatch(output, /trust-box\s+skipped:/, output);
   assert.equal(output.includes("\x1b]52;"), false, "interactive retry stderr must strip OSC 52 escapes");
   assert.equal(output.includes("\x1b[2J"), false, "interactive retry stderr must strip CSI screen clear escapes");
 });
@@ -1914,7 +1961,7 @@ sleep 30
   assert.equal(stats.canonicalInput, true, "canonical mode must be restored after Ctrl-C");
 
   const output = readFileSync(transcript, "utf8");
-  assert.match(output, /Stopped\. Run npx wywa again/, output);
+  assert.match(output, /Stopped before the scan finished\. Nothing was written or sent\./, output);
   const logLines = readFileSync(sshLog, "utf8").trim().split("\n");
   assert.equal(logLines.includes("batch=no host=second-box"), false, `must not prompt second host after Ctrl-C: ${JSON.stringify(logLines)}`);
   const leftovers = readdirSync(isolatedTmp).filter((name) => name.startsWith("wywo-hosts-"));
@@ -2047,7 +2094,7 @@ echo '{"schema":1,"saltCheck":"0123456789abcdef","sessions":[],"history":[]}'
   assert.ok(wallMs < localMs + hostMs - 100, `expected overlapped wall time (${wallMs}ms) well below sum (${localMs + hostMs}ms): ${m[0]}`);
 });
 
-test("0.2.1 no-TTY wywa-output-v1 keeps existing keys and order and adds actionable stops_at, tailnet, and how_to_view lines", posixOnly, async (t) => {
+test("0.3.0 no-TTY relay format replaces wywa-output-v1 with actionable Tailscale, tunnel, and stops_at details", posixOnly, async (t) => {
   const { root, home, env } = sandbox(t);
   const entry = installCli(root);
   const devboxDns = tailnetHost("devbox");
@@ -2063,28 +2110,20 @@ test("0.2.1 no-TTY wywa-output-v1 keeps existing keys and order and adds actiona
     env: { ...env, SSH_CONNECTION: "192.0.2.1 50000 192.0.2.2 22", WYWO_TAILSCALE_BIN: tsBin },
     timeout: 15_000,
   });
-  assert.match(h1.stdout, /^wywa-output-v1\n/);
-  assert.doesNotMatch(h1.stdout, /^tailnet:/m, "tailnet: is emitted only when serving on tailnet");
-  assert.match(h1.stdout, /^how_to_view: .*--serve=tailnet/m, h1.stdout);
-  assert.match(h1.stdout, /^how_to_view: .*(?:or the name you SSH here with|using the name you SSH here with)/m, h1.stdout);
+  assert.match(h1.stdout, /^while you were away: done in /);
+  assert.doesNotMatch(h1.stdout, /^wywa-output-v1/m);
+  assert.match(h1.stdout, /--serve=tailnet/, h1.stdout);
+  assert.match(h1.stdout, /scp [^\s@]+@[^\s:]+:h1\/story\.html \./, h1.stdout);
 
   // 2. Loopback --serve over SSH with Tailscale running
   const h2 = await run(process.execPath, [entry, "--no-download", "--serve", "--serve-timeout", "1", "--out-dir", join(home, "h2")], {
     env: { ...env, SSH_CONNECTION: "192.0.2.1 50000 192.0.2.2 22", WYWO_TAILSCALE_BIN: tsBin },
     timeout: 15_000,
   });
-  const lines2 = h2.stdout.trim().split("\n");
-  const idx = (prefix) => lines2.findIndex((l) => l.startsWith(prefix));
-  assert.ok(idx("story: ") < idx("url: ") && idx("url: ") < idx("bind: ") && idx("bind: ") < idx("tunnel: ") && idx("tunnel: ") < idx("serve_timeout_s: "), h2.stdout);
-  assert.ok(idx("serve_timeout_s: ") < idx("stops_at: "), h2.stdout);
-  assert.match(h2.stdout, /^stops_at: \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/m, h2.stdout);
-  assert.doesNotMatch(h2.stdout, /^tailnet:/m, "tailnet: is emitted only when serving on tailnet");
-  assert.match(h2.stdout, /^how_to_view: .*--serve-timeout SECS.*--serve=tailnet/m, h2.stdout);
-  assert.match(h2.stdout, /^how_to_view: .*or the name you SSH here with.*http:\/\/127\.0\.0\.1:\d+\/\?t=/m, h2.stdout);
-  assert.match(h2.stdout, /^serve_status: stopped$/m, h2.stdout);
-
-  // 3. --serve=tailnet prints live tailnet URL on tailnet: (using loopback IP test is not tailnet, so test bind failure vs live if available)
-  // Bind to 127.0.0.1 is always available, whereas mock tailnet IP isn't assigned to an OS interface, so verify loopback + headless above cleanly.
+  assert.match(h2.stdout, /served locally \(stops in 1 s, at \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z\)/, h2.stdout);
+  assert.match(h2.stdout, /ssh -N -L \d+:127\.0\.0\.1:\d+ [^\s@]+@[^\s]+/, h2.stdout);
+  assert.match(h2.stdout, /http:\/\/127\.0\.0\.1:\d+\/\?t=/, h2.stdout);
+  assert.match(h2.stdout, /^Stopped sharing the story\.$/m, h2.stdout);
 });
 
 test("0.2.1 no-TTY --serve stops and releases lock when stdout pipe closes, parent disappears, or SIGHUP arrives, and live lock message reports serving details", posixOnly, async (t) => {
@@ -2105,7 +2144,7 @@ test("0.2.1 no-TTY --serve stops and releases lock when stdout pipe closes, pare
     const timer = setTimeout(() => reject(new Error(`timed out waiting for url; stdout=${stdout}`)), 10_000);
     child.stdout.on("data", (d) => {
       stdout += d.toString("utf8");
-      const m = stdout.match(/^url: (http:\/\/127\.0\.0\.1:\d+\/\?t=\S+)$/m);
+      const m = stdout.match(/^\s+(http:\/\/127\.0\.0\.1:\d+\/\?t=\S+)$/m);
       if (m) {
         url = m[1];
         clearTimeout(timer);
@@ -2123,7 +2162,7 @@ test("0.2.1 no-TTY --serve stops and releases lock when stdout pipe closes, pare
   await assert.rejects(
     run(process.execPath, [entry, "--no-download", "--no-open", "--out-dir", outPipe], { env, timeout: 10_000 }),
     (err) => {
-      assert.equal(err.code, 1);
+      assert.equal(err.code, 4);
       assert.match(err.stderr, new RegExp(`pid ${child.pid}\\b`), err.stderr);
       assert.match(err.stderr, /started \d{4}-\d{2}-\d{2}/, err.stderr);
       assert.match(err.stderr, /serving until \d{4}-\d{2}-\d{2}/, err.stderr);
@@ -2170,7 +2209,7 @@ test("0.2.1 no-TTY --serve stops and releases lock when stdout pipe closes, pare
   const tLocalStart = Date.now();
   while (Date.now() - tLocalStart < 10_000) {
     const text = existsSync(logFileLocal) ? readFileSync(logFileLocal, "utf8") : "";
-    const m = text.match(/^url: (http:\/\/127\.0\.0\.1:\d+\/\?t=\S+)$/m);
+    const m = text.match(/^\s+(http:\/\/127\.0\.0\.1:\d+\/\?t=\S+)$/m);
     if (m) {
       localUrl = m[1];
       break;
@@ -2219,7 +2258,7 @@ test("0.2.1 no-TTY --serve stops and releases lock when stdout pipe closes, pare
   await assert.rejects(
     run(process.execPath, [entry, "--no-download", "--no-open", "--out-dir", deadOut], { env, timeout: 10_000 }),
     (err) => {
-      assert.equal(err.code, 1);
+      assert.equal(err.code, 4);
       assert.match(err.stderr, /pid is not running/i, err.stderr);
       assert.match(err.stderr, /safe to delete/i, err.stderr);
       return true;
@@ -2305,7 +2344,8 @@ if (cmd === "openh264") {
   });
   assert.match(yesRes.stderr, /OpenH264 Video Codec provided by Cisco Systems, Inc\./, yesRes.stderr);
   assert.match(yesRes.stderr, /127\.0\.0\.1/, yesRes.stderr);
-  assert.match(yesRes.stdout, /\.mp4/m, yesRes.stdout);
+  assert.match(yesRes.stdout, /2 clips \(MP4\)/, yesRes.stdout);
+  assert.ok(existsSync(join(outYes, "while-you-were-away-2026.mp4")));
 });
 
 test("0.2.1 --host overlaps local scan with host fetches via --imports-stdin, skips validate-export, handles all-failing hosts without rescan, and uses --exact-window", posixOnly, async (t) => {
@@ -2439,7 +2479,7 @@ esac
   });
   const failCalls = readFileSync(engineLog, "utf8").trim().split("\n");
   assert.equal(failCalls.filter((c) => c.startsWith("scan ")).length, 1, "all-hosts-failing must not re-scan");
-  assert.match(failRes.stderr, /host bad-host skipped: unreachable/);
+  assert.match(failRes.stderr, /wywa: bad-host skipped: could not reach this machine over SSH/);
   const localOnlyRecap = JSON.parse(readFileSync(join(outAllFail, "recap.json"), "utf8"));
   assert.equal(localOnlyRecap.totals.sessions, 1);
   assert.equal(localOnlyRecap.engine.machines, undefined);
@@ -2501,7 +2541,7 @@ exit 2
     timeout: 15_000,
   });
   assert.equal(n1Res.status, 2, n1Res.stderr);
-  assert.match(n1Res.stderr, /host bad-host skipped: unreachable/, `N1: must print host skip line even when local scan fails: ${n1Res.stderr}`);
+  assert.match(n1Res.stderr, /wywa: bad-host skipped: no machine answers to that name/, `N1: must print host skip line even when local scan fails: ${n1Res.stderr}`);
   assert.match(n1Res.stderr, /simulated local scan failure/, n1Res.stderr);
 });
 
@@ -2723,6 +2763,23 @@ HOME="${homeB}" USERPROFILE="${homeB}" XDG_CONFIG_HOME="${homeB}/.config" exec "
   assert.equal(statsCtrlC.exit, 130, readFileSync(trCtrlC, "utf8"));
   assert.equal(statsCtrlC.canonicalInput, true);
   assert.deepEqual(readdirSync(isolatedTmp).filter((n) => n.startsWith("wywo-hosts-")), []);
+});
+
+test("0.3.0 empty WYWO_HOST_PACKAGE is treated as unset instead of exiting 2", async () => {
+  const { validateHostPackage } = await import("../lib/hosts.js");
+  assert.equal(validateHostPackage(undefined), null);
+  assert.equal(validateHostPackage(""), null);
+  assert.equal(validateHostPackage("   "), null);
+  assert.equal(validateHostPackage("wywa@0.3.0"), "wywa@0.3.0");
+  assert.throws(() => validateHostPackage("bad'pkg"));
+  const cmd = remoteExportCommand({
+    version: "0.2.1",
+    from: "2026-01-01",
+    to: "2026-12-31",
+    salt: "0123456789abcdef0123456789abcdef",
+    hostPackage: "",
+  });
+  assert.match(cmd, /wywa@0\.2\.1/);
 });
 
 const linuxWithPython = process.platform !== "linux" ? { skip: "Linux only" } : spawnSync("python3", ["-c", "pass"]).status !== 0 ? { skip: "needs python3" } : {};

@@ -218,4 +218,14 @@ test("a tool whose records are gone on one merged machine only is still named, a
   expect(contradictions([note!], r)).toEqual([]);
   // Its records start on time where they exist, so nothing says records before 2 Mar are gone.
   expect(recordsGoneLine(cov.lost)).toBeNull();
+  // And sky's foot note already names the tool, so it must NOT also print "Older agent work is no longer on disk."
+  const sky = planStory(contextOf(r), "wide").filter((b) => b.scene === "sky");
+  audit.on = true;
+  audit.draws.length = 0;
+  audit.wraps.length = 0;
+  for (const b of sky) b.beat.text({ ctx: blankContext(), hide: false, rm: false }, b.ms - 400, 1);
+  const said = saidIn(audit.draws.filter((x) => x.a > 0.05), audit.wraps);
+  audit.on = false;
+  expect(said).toContain(note);
+  expect(said).not.toContain("Older agent work is no longer on disk.");
 });

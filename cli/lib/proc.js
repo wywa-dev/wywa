@@ -103,15 +103,32 @@ export function run(cmd, args, { background = false, stdout = "ignore", input, c
 }
 
 /** Runs a command on this terminal, as the clip player does, keeping its stderr aside. Resolves with its exit code and stderr. */
-export function runHere(cmd, args) {
+export function runHere(cmd, args, { timeoutMs = 0 } = {}) {
   return new Promise((resolve) => {
     if (interrupted) return resolve({ code: -1, err: "" });
     const child = spawn(cmd, args, { stdio: ["inherit", "inherit", "pipe"] });
     children.set(child, { onTerminal: true });
     let err = "";
+    let settled = false;
+    let killTimer = null;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      clearTimeout(killTimer);
+      children.delete(child);
+      resolve(result);
+    };
+    const timer = timeoutMs > 0
+      ? setTimeout(() => {
+          try { child.kill("SIGTERM"); } catch {}
+          killTimer = setTimeout(() => { try { child.kill("SIGKILL"); } catch {} }, 200);
+          finish({ code: -1, err: "timed out", timedOut: true });
+        }, timeoutMs)
+      : null;
     child.stderr.on("data", (d) => (err = (err + d).slice(-2000)));
-    child.on("error", (e) => (children.delete(child), resolve({ code: -1, err: e.message })));
-    child.on("close", (code, signal) => (children.delete(child), resolve({ code: code ?? (signal ? 128 + osConstants.signals[signal] : -1), err })));
+    child.on("error", (e) => finish({ code: -1, err: e.message }));
+    child.on("close", (code, signal) => finish({ code: code ?? (signal ? 128 + osConstants.signals[signal] : -1), err }));
   });
 }
 

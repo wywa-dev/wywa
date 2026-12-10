@@ -340,12 +340,13 @@ const CACHE_FINDER_JS = [
   'process.exit(1);',
 ].join("");
 
-/** The hidden test-only remote package spec, trimmed, or null when unset; throws on a value the remote command cannot carry. */
+/** The hidden test-only remote package spec, trimmed, or null when unset or empty; throws on a value the remote command cannot carry. */
 export function validateHostPackage(raw) {
   if (typeof raw !== "string") return null;
   const trimmed = raw.trim();
+  if (!trimmed) return null;
   // `'` and `\` would need escapes inside the single-quoted remote command, which fish reads differently from sh.
-  if (!trimmed || trimmed.length > 512 || /[\x00-\x1f\x7f!'\\]/.test(trimmed)) {
+  if (trimmed.length > 512 || /[\x00-\x1f\x7f!'\\]/.test(trimmed)) {
     throw new Error("WYWO_HOST_PACKAGE must be a single-line package spec or path without control characters, !, ' or \\");
   }
   return trimmed;
@@ -446,16 +447,23 @@ function normalizeSshHost(raw) {
   return sanitizeRemoteText(raw).trim().toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
 }
 
-/** Classifies a host export failure into a structured kind, reason, retryability and fix hint. */
+/** Classifies a host export failure into a structured kind, plain reason, optional raw reason, retryability and next-step hint. */
 export function diagnoseHostFailure({ code, err, timedOut, parseError, timeoutMs, host = "host", sshUser = null }) {
+  const cleanHost = sanitizeHostReason(host || "host").slice(0, 80) || "host";
   if (timedOut) {
-    return { kind: "timeout", retryable: false, reason: `timed out after ${Math.round(timeoutMs / 1000)} s`, hint: null };
+    const secs = Math.round(timeoutMs / 1000);
+    return {
+      kind: "timeout",
+      retryable: false,
+      reason: `no answer in ${secs} s`,
+      rawReason: `timed out after ${secs} s`,
+      hint: sanitizeHostHint(`Check it's awake: ssh ${cleanHost}`),
+    };
   }
   if (parseError) {
-    return { kind: "parse", retryable: false, reason: cleanSingleLine(parseError), hint: null };
+    return { kind: "parse", retryable: false, reason: cleanSingleLine(parseError), rawReason: null, hint: null };
   }
   const text = sanitizeRemoteText(err).trim();
-  const cleanHost = sanitizeHostReason(host || "host").slice(0, 80) || "host";
   if (
     /wywa-remote:no-node|(?:node|npx):\s*(?:command\s+)?not found/i.test(text)
     || (code === 127 && (!text || /\b(?:node|npx)\b|not found/i.test(text)))
@@ -463,23 +471,26 @@ export function diagnoseHostFailure({ code, err, timedOut, parseError, timeoutMs
     return {
       kind: "no-node",
       retryable: false,
-      reason: "Node.js is not installed on this host",
-      hint: "install Node 18+ on that machine",
+      reason: "Node.js 18+ isn't installed there",
+      rawReason: text ? cleanSingleLine(text) : null,
+      hint: "Install Node.js 18+ on that machine.",
     };
   }
-  if (/unknown option (?::\s*)?--export\b/i.test(text)) {
+  if (/(?:unknown option (?::\s*)?--export\b|--export isn't an option)/i.test(text)) {
     return {
       kind: "no-export",
       retryable: false,
-      reason: "wywa on this host does not support --export (wrong version)",
+      reason: "it runs an older wywa",
+      rawReason: "wywa on this host does not support --export",
       hint: null,
     };
   }
-  if (/unknown option (?::\s*)?--exact-window\b/i.test(text)) {
+  if (/(?:unknown option (?::\s*)?--exact-window\b|--exact-window isn't an option)/i.test(text)) {
     return {
       kind: "no-export",
       retryable: false,
-      reason: "wywa on this host does not support --exact-window (older version)",
+      reason: "it runs an older wywa",
+      rawReason: "wywa on this host does not support --exact-window",
       hint: null,
     };
   }
@@ -488,7 +499,8 @@ export function diagnoseHostFailure({ code, err, timedOut, parseError, timeoutMs
     return {
       kind: "schema",
       retryable: false,
-      reason: line ? cleanSingleLine(line.replace(/^wywa:\s*/i, "")) : "incompatible export schema version",
+      reason: "it runs a different wywa version",
+      rawReason: line ? cleanSingleLine(line.replace(/^wywa:\s*/i, "")) : "incompatible export schema version",
       hint: null,
     };
   }
@@ -496,8 +508,9 @@ export function diagnoseHostFailure({ code, err, timedOut, parseError, timeoutMs
     return {
       kind: "host-key-changed",
       retryable: false,
-      reason: "host key verification failed (remote host identification has changed)",
-      hint: "the remote host key has changed; verify the machine before updating ~/.ssh/known_hosts",
+      reason: "this machine's SSH key changed",
+      rawReason: "remote host identification has changed",
+      hint: "Check the machine before trusting it or updating ~/.ssh/known_hosts.",
     };
   }
   if (code === 255) {
@@ -508,18 +521,20 @@ export function diagnoseHostFailure({ code, err, timedOut, parseError, timeoutMs
       return {
         kind: "ssh-config",
         retryable: false,
-        reason: detail,
+        reason: "local SSH rejected an option",
+        rawReason: detail,
         hint: /remotecommand/i.test(text)
-          ? "your local ssh client may be older than OpenSSH 7.6 (required for RemoteCommand=none)"
-          : "check your local ssh client version and ~/.ssh/config options",
+          ? "Your local ssh client may be older than OpenSSH 7.6 (required for RemoteCommand=none)."
+          : "Check your local ssh client version and ~/.ssh/config options.",
       };
     }
     if (/host key verification failed/i.test(text)) {
       return {
         kind: "host-key-unknown",
         retryable: true,
-        reason: "host key verification failed",
-        hint: sanitizeHostHint(`run \`ssh ${cleanHost}\` once to trust it`),
+        reason: "SSH hasn't met this machine yet",
+        rawReason: "host key verification failed",
+        hint: sanitizeHostHint(`Run ssh ${cleanHost} once and accept it.`),
       };
     }
     if (/permission denied|authentication failed/i.test(text)) {
@@ -527,15 +542,16 @@ export function diagnoseHostFailure({ code, err, timedOut, parseError, timeoutMs
       const core = authLine.match(/(permission denied.*|authentication failed.*)/i)?.[1] ?? authLine;
       const detail = cleanSingleLine(core.replace(/^ssh:\s*/i, ""));
       const bare = hostWithoutUser(cleanHost);
-      const userDest = /^ssh:\/\//i.test(cleanHost) ? `ssh://user@${bare}` : `user@${bare}`;
+      const userDest = /^ssh:\/\//i.test(cleanHost) ? `ssh://you@${bare}` : `you@${bare}`;
       const cleanUser = sshUser ? sanitizeHostReason(sshUser).slice(0, 64) : "";
-      const userPrefix = cleanUser ? `SSH tried user ${cleanUser}; ` : "";
+      const userPrefix = cleanUser ? `SSH tried user ${cleanUser}. ` : "";
       return {
         kind: "auth-denied",
         retryable: true,
-        reason: detail,
+        reason: "SSH didn't accept your key",
+        rawReason: detail,
         hint: sanitizeHostHint(
-          `${userPrefix}pass --host ${userDest} if your username there differs; if \`ssh ${cleanHost}\` asks for a passphrase, load the key with ssh-add`,
+          `${userPrefix}Try ssh ${cleanHost} once. If it asks for a passphrase, run ssh-add first, or use npx wywa --host ${userDest}.`,
         ),
       };
     }
@@ -545,24 +561,26 @@ export function diagnoseHostFailure({ code, err, timedOut, parseError, timeoutMs
       return {
         kind: "unresolved",
         retryable: false,
-        reason: cleanSingleLine(`unreachable (${detail})`),
-        hint: "check the name; wywa --list-hosts shows your tailnet machines",
+        reason: "no machine answers to that name",
+        rawReason: detail,
+        hint: sanitizeHostHint(`Check it with ssh ${cleanHost}, or list your Tailscale machines: npx wywa --list-hosts`),
       };
     }
     const sshLine = lines.find((l) => /could not resolve|connection refused|timed out|permission denied|no route to host|host key verification|unreachable|operation timed out/i.test(l));
     if (sshLine) {
       const detail = cleanSingleLine(sshLine.replace(/^ssh:\s*/i, "").replace(/^connect to host [^:]+:\s*/i, ""));
-      return { kind: "unreachable", retryable: false, reason: cleanSingleLine(`unreachable (${detail})`), hint: null };
+      return { kind: "unreachable", retryable: false, reason: "could not reach this machine over SSH", rawReason: detail, hint: null };
     }
-    return { kind: "unreachable", retryable: false, reason: "unreachable over SSH", hint: null };
+    return { kind: "unreachable", retryable: false, reason: "could not reach this machine over SSH", rawReason: null, hint: null };
   }
   const tailLines = text.split("\n").map((l) => l.trim()).filter(Boolean);
-  const meaningful = tailLines.filter((l) => !/^Run npx wywa --help\b/i.test(l));
+  const meaningful = tailLines.filter((l) => !/^(?:Run )?npx wywa --help\b/i.test(l));
   const tail = (meaningful.length ? meaningful : tailLines).at(-1);
   return {
     kind: "remote",
     retryable: false,
     reason: tail ? cleanSingleLine(tail.replace(/^wywa:\s*/i, "")) : `export failed (exit ${code})`,
+    rawReason: null,
     hint: null,
   };
 }
@@ -949,6 +967,7 @@ export async function fetchHostExport({
     remoteCmd: env.WYWO_REMOTE_CMD,
     hostPackage: env.WYWO_HOST_PACKAGE,
   });
+  const startedAt = Date.now();
   const batch = !interactiveRetry;
   const args = buildSshExportArgs({ host, cmd, batch });
   const fd = openSync(outFile, "wx", 0o600);
@@ -1119,13 +1138,19 @@ export async function fetchHostExport({
       kind: diag.kind,
       retryable: diag.retryable,
       reason: sanitizeHostReason(diag.reason),
+      rawReason: diag.rawReason ? sanitizeHostReason(diag.rawReason) : null,
       hint: diag.hint ? sanitizeHostHint(diag.hint) : null,
+      elapsedMs: Date.now() - startedAt,
     };
   }
   const checked = validateExportFile(outFile, maxBytes);
   if (!checked.ok) {
     try { rmSync(outFile, { force: true }); } catch {}
-    return { host, ok: false, kind: "invalid-export", retryable: false, reason: sanitizeHostReason(checked.reason), hint: null };
+    const raw = sanitizeHostReason(checked.reason);
+    const reason = /export schema version \d+ is not supported/i.test(raw)
+      ? "it runs a different wywa version"
+      : raw;
+    return { host, ok: false, kind: "invalid-export", retryable: false, reason, rawReason: reason !== raw ? raw : null, hint: null, elapsedMs: Date.now() - startedAt };
   }
   if (engineBin) {
     const valArgs = ["validate-export", outFile];
@@ -1136,13 +1161,15 @@ export async function fetchHostExport({
       const rawLine = (vr.err || "").trim().split("\n").map((l) => l.trim()).filter(Boolean)[0] || `incompatible export (exit ${vr.code})`;
       const prefix = `${outFile}:`;
       const trimmed = rawLine.startsWith(prefix) ? rawLine.slice(prefix.length).trim() : rawLine;
-      return { host, ok: false, kind: "invalid-export", retryable: false, reason: sanitizeHostReason(trimmed), hint: null };
+      return { host, ok: false, kind: "invalid-export", retryable: false, reason: sanitizeHostReason(trimmed), rawReason: null, hint: null, elapsedMs: Date.now() - startedAt };
     }
   }
   return {
     host,
     ok: true,
     file: outFile,
+    elapsedMs: Date.now() - startedAt,
+    interactiveRetry,
   };
 }
 

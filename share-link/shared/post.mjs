@@ -1,4 +1,4 @@
-export const POST_UPLOAD_PROMISE = "Opening a post uploads only the wide card, the post numbers, the year and the constellation.";
+export const POST_UPLOAD_PROMISE = "Posting with a preview card asks first and uploads only the wide card, the 3 numbers in your post, the year and the constellation.";
 
 export function postHeadlineKeys([first, second]) {
   if (first === "aloneMinutes") return second === "peakParallel" ? [first, second] : [first];

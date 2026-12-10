@@ -227,7 +227,7 @@ const LINES = [
   [/^Corrections: an estimate from [\d,]+ of your messages to .+, each read by the agent that received it\.$/, {}],
   [/^Each message in that sample was read by the agent that received it: .+\.$/, {}],
   [/^Each red flicker is a time you stopped an agent mid-turn\.$/, { stepped: "some", interrupted: "some" }],
-  [/^Corrections need the smarter mode\.$/, {}],
+  [/^Corrections need agent notes\.$/, {}],
   [/^You let them fly, and stepped in the moment they drifted\.$/, { stepped: "some", interrupted: "some" }],
   [/^(Prompts stopped mid-turn|Interruptions): (.+?)\.?$/, (m) => (zero(m[2]) ? {} : { stepped: "some", interrupted: "some" })],
   [/^interruptions since /, {}],

@@ -26,7 +26,8 @@ async function call(fetchImpl, url, init, stage, timeoutMs) {
     res = await fetchImpl(url, { ...init, redirect: "error", signal: AbortSignal.timeout(timeoutMs) });
     text = await res.text();
   } catch (e) {
-    throw new LinkError(`could not reach ${target.host}: ${e.cause?.code ?? e.name}`, { stage });
+    const detail = e.cause?.code ? `: ${e.cause.code}` : " (no connection)";
+    throw new LinkError(`could not reach ${target.host}${detail}`, { stage });
   }
   let body = null;
   try {

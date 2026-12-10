@@ -10,8 +10,35 @@ const leadFile = new URL("../link/shared/lead.mjs", import.meta.url);
 const { headlineOf } = await import(existsSync(leadFile) ? leadFile : new URL("../../share-link/shared/lead.mjs", import.meta.url));
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const shortDate = (d) => (d && /^\d{4}-\d{2}-\d{2}/.test(d) ? `${Number(d.slice(8, 10))} ${MONTHS[Number(d.slice(5, 7)) - 1]}` : null);
+export const shortDate = (d) => (d && /^\d{4}-\d{2}-\d{2}/.test(d) ? `${Number(d.slice(8, 10))} ${MONTHS[Number(d.slice(5, 7)) - 1]}` : null);
+export const shortDateWithYear = (d) => (d && /^\d{4}-\d{2}-\d{2}/.test(d) ? `${Number(d.slice(8, 10))} ${MONTHS[Number(d.slice(5, 7)) - 1]} ${d.slice(0, 4)}` : null);
 const num = (x) => (Number.isFinite(Number(x)) ? Number(x) : 0);
+
+export const SOURCE_NAMES = {
+  "claude-code": "Claude Code",
+  codex: "Codex",
+  pi: "Pi",
+  "oh-my-pi": "Oh My Pi",
+  t3: "T3 Code",
+  cursor: "Cursor",
+  "gemini-cli": "Gemini CLI",
+  opencode: "OpenCode",
+  antigravity: "Antigravity",
+};
+
+/** Display names of coding agents present in a recap, in source order without duplicates. */
+export function sourceNamesOf(recap) {
+  const seen = new Set();
+  const names = [];
+  for (const s of recap?.sources ?? []) {
+    const label = SOURCE_NAMES[s?.id];
+    if (label && !seen.has(label)) {
+      seen.add(label);
+      names.push(label);
+    }
+  }
+  return names;
+}
 
 /** The few SAFE numbers the terminal and the post use. */
 export function facts(recap) {
@@ -45,7 +72,7 @@ export function facts(recap) {
 const postFile = new URL("../link/shared/post.mjs", import.meta.url);
 const { composeUrls, POST_UPLOAD_PROMISE, postHeadline } = await import(existsSync(postFile) ? postFile : new URL("../../share-link/shared/post.mjs", import.meta.url));
 
-export { composeUrls, POST_UPLOAD_PROMISE };
+export { composeUrls, POST_UPLOAD_PROMISE, postHeadline };
 
 export function postText(f) {
   return `${postHeadline(f, f.lead)}${f.archetype ? `\nMy constellation: ${f.archetype}.` : ""}\n\nWhat did yours run while you were away? npx wywa`;

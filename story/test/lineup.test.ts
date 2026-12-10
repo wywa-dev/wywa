@@ -131,7 +131,7 @@ test("the new lines are known to the contradiction check and agree with a recap 
     "hours ran overnight, without you.",
     "Each red flicker is one of them.",
     "Interruptions since 8 Oct, Claude Code's since 23 Oct.",
-    "Corrections need the smarter mode.",
+    "Corrections need agent notes.",
     "Warm is your prompts, cool is their time alone.",
     "Drawn from your sessions on 6 November, and which agent started which.",
     "Most at once: 3.",

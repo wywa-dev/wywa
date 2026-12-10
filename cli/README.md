@@ -2,13 +2,13 @@
 
 Your coding agents keep a history on your machine. `npx wywa` reads it and plays a short animated story in your browser: what your agents ran while you were away from the keyboard. While the story plays, it makes two 14-second clips and three cards for sharing, and stays in your terminal with keys to post them.
 
-By default, `wywa` keeps your history and recap on your machine. You can approve an upload to [make a full share link](#sharing-links) or turn on [the smarter mode](#the-smarter-mode). On Linux, `wywa` asks before downloading [Cisco's H.264 encoder](#the-clip-on-linux-ciscos-openh264) to make the clips.
+By default, `wywa` keeps your history and recap on your machine. You can approve an upload to [make a full share link](#sharing-links) or turn on [agent notes](#agent-notes). On Linux, `wywa` asks before downloading [Cisco's H.264 encoder](#the-clip-on-linux-ciscos-openh264) to make the clips.
 
 ```sh
 npx wywa
 ```
 
-It reads Claude Code, Codex, Pi and T3 Code. It needs Node 18 or later on macOS (Apple silicon or Intel), Linux (x64 or arm64) or Windows (x64). Anywhere else it says so in one line, such as `wywa: while you were away doesn't run on Windows arm64 yet.`, and exits 1.
+It reads Claude Code, Codex, Pi, Oh My Pi, T3 Code, Cursor, Gemini CLI, OpenCode and Antigravity. It needs Node 18 or later on macOS (Apple silicon or Intel), Linux (x64 or arm64) or Windows (x64). Anywhere else it says so in one line, such as `wywa: while you were away doesn't run on Windows arm64 yet.`, and exits 1.
 
 [Source on GitHub](https://github.com/wywa-dev/wywa)
 
@@ -24,12 +24,13 @@ It reads Claude Code, Codex, Pi and T3 Code. It needs Node 18 or later on macOS 
 | `o` | Open the story in your browser locally, or copy the served URL to your clipboard via OSC 52 over SSH |
 | `c` | Copy the wide card to the clipboard |
 | `f` | Show the default clip in Finder or your file manager, or the cards when there is no clip |
-| `x` | Open X with the post and a card preview link |
-| `b` | Open Bluesky with the post and a card preview link |
+| `x` | Open X with the post (asks once before uploading a preview card) |
+| `b` | Open Bluesky with the post (asks once before uploading a preview card) |
 | `l` | Make a link with the default clip and cards when links are enabled |
 | `t` | When serving locally with Tailscale running, switch to serving on your tailnet IP |
 | `p` | When serving over SSH in a terminal that can draw images, play the clip in this terminal instead |
-| `a` | Change the smarter mode |
+| `a` | Change agent notes |
+| `?` | Reprint the key menu |
 | `q` | Quit |
 
 The post it writes is the same one the story's last card offers:
@@ -49,7 +50,7 @@ The post it writes is the same one the story's last card offers:
 | `--session-dir DIR` | Use this folder for Pi sessions |
 | `--only-dirs` | Read only the specified agent homes and session directories |
 | `--host DEST` | Also read this remote machine over SSH (clears user port forwards; prompts interactively in a terminal if SSH needs a passphrase, password or new host key) and merge at session level. Repeatable |
-| `--list-hosts` | List Tailscale peers as `--host` suggestions using matching `~/.ssh/config` aliases (via local `ssh -G`) or `USER@host`, without connecting |
+| `--list-hosts` | List computers on your Tailscale network as `--host` suggestions using matching `~/.ssh/config` aliases (via local `ssh -G`) or `you@host`, without connecting |
 | `--export FILE\|-` | Write a private session export (schema 1, mode `0600`) for merging across your own machines |
 | `--export-salt HEX32` | Shared 32-hex salt when manually exporting and importing files across machines (`--host` coordinates this automatically) |
 | `--import FILE` | Merge a session export file into this scan. Repeatable; needs matching `--export-salt` when combining with a local scan or other exports |
@@ -59,16 +60,30 @@ The post it writes is the same one the story's last card offers:
 | `--link` | Make a link once the files are ready |
 | `--yes` | With `--link`, upload the exact same link payload without asking (works without a terminal too) |
 | `--delete <link> <code>` | Delete a link using the code printed when you made it. An ID also works in place of the link |
-| `--no-open` | Write the story without opening the browser |
+| `--no-open`, `--open` | Write the story without opening the browser, or open a browser even with `--json` |
+| `--json` | Emit one `wywa.result/2` JSON document on stdout; never asks and never opens a browser unless `--open` is passed |
+| `--no-color`, `NO_COLOR` | Plain text without ANSI colours |
 | `--out-dir DIR` | Where the files go |
 | `--recap FILE` | Play a recap file instead of reading your history |
-| `--numbers` | Also print the numbers when output is not a terminal |
-| `--agent claude\|codex\|off` | Use your signed-in agent for the smarter mode, or turn it off |
-| `--pi-route direct\|family\|off` | Where the smarter mode may send Pi sessions; `direct` (the default) sends none today |
+| `--numbers` | Also print the numbers in non-TTY / `--json` output |
+| `--agent claude\|codex\|off` | Use your signed-in agent for agent notes, or turn them off |
+| `--pi-route direct\|family\|off` | Where agent notes may send Pi sessions; `direct` (the default) sends none today |
 | `--no-download` | Linux: don't ask to download Cisco's OpenH264, so no clip unless a checked copy is already in the cache |
 | `--yes-download` | Linux: download Cisco's OpenH264 without asking (works without a terminal too) |
 | `--openh264 off`, `on`, `status`, `remove` | Linux: turn Cisco's OpenH264 off or back on, see which it is, or turn it off and delete the downloaded copy ([below](#turning-it-off-and-on)) |
-| `--verbose` | Also print the renderer's own reason when there is no clip |
+| `--verbose` | Also print raw SSH errors and the renderer's own reason when there is no clip |
+| `--help`, `--help all` | Short help, or every option and the exit codes |
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | Story made. Skipped machines and a missing clip are warnings |
+| `1` | Failed |
+| `2` | Bad flags or arguments |
+| `3` | No coding-agent history in the period |
+| `4` | Another `wywa` run holds the output folder |
+| `130` / `143` / `129` | Stopped by Ctrl-C / `SIGTERM` / `SIGHUP` |
 
 ## The files
 
@@ -89,23 +104,30 @@ Both clips run for 14 seconds with the same score. Each is at most 19 MB.
 
 ## What it reads
 
-Homes are found, not assumed: `CLAUDE_CONFIG_DIR`, `~/.claude` and every `~/.claude-*` that holds `projects/` or `history.jsonl`; `CODEX_HOME`, `~/.codex` and every `~/.codex-*` that holds `sessions/`; and T3 Code's own database, read-only, in `userdata/` under `T3CODE_HOME` when that holds one, as T3 Code keeps it, or else under `~/.t3`. On Windows `~` is your profile folder (`%USERPROFILE%`), where Claude Code, Codex and T3 Code keep them: `%USERPROFILE%\.claude`, `%USERPROFILE%\.codex` and `%USERPROFILE%\.t3\userdata\statev2.sqlite`. An agent you run inside WSL keeps its history in that Linux system's home; run `npx wywa` inside WSL to read it.
+Folders are found, not assumed: `CLAUDE_CONFIG_DIR`, `~/.claude` and every `~/.claude-*` that holds `projects/` or `history.jsonl`; `CODEX_HOME`, `~/.codex` and every `~/.codex-*` that holds `sessions/` (plus `archived_sessions/`); and T3 Code's own database, read-only, in `userdata/` under `T3CODE_HOME` when that holds one, as T3 Code keeps it, or else under `~/.t3`. On Windows `~` is your profile folder (`%USERPROFILE%`), where Claude Code, Codex and T3 Code keep them: `%USERPROFILE%\.claude`, `%USERPROFILE%\.codex` and `%USERPROFILE%\.t3\userdata\statev2.sqlite`. An agent you run inside WSL keeps its history in that Linux system's home; run `npx wywa` inside WSL to read it.
 
-Pi reads `~/.pi/agent/sessions` by default. `PI_CODING_AGENT_DIR` moves the agent home. The scan also reads the folder named by `--session-dir`, `PI_CODING_AGENT_SESSION_DIR` or `sessionDir` in the agent home's `settings.json`, in that order. Each `--pi-dir` adds the sessions in the home or folder you name. It also reads the headless subagent sessions in a Pi extension's subagent folders, `state/<extension>/subagents/` under the agent home.
+Pi reads `~/.pi/agent/sessions` by default. `PI_CODING_AGENT_DIR` moves the agent folder. The scan also reads the folder named by `--session-dir`, `PI_CODING_AGENT_SESSION_DIR` or `sessionDir` in the agent folder's `settings.json`, in that order, along with archive folders (`sessions-archive-*`) and extension subagent folders under `state/<extension>/subagents/`. Each `--pi-dir` adds the sessions in the folder you name. When `PI_CODING_AGENT_DIR` is not set, Oh My Pi is also read from `~/.omp/agent` (`sessions/`, archive folders and extension subagents).
+
+Cursor, Gemini CLI, OpenCode and Antigravity are also read automatically, read-only:
+
+- **Cursor:** `~/Library/Application Support/Cursor/User/globalStorage/state.vscdb` (macOS), `~/.config/Cursor/User/globalStorage/state.vscdb` (Linux), or `%APPDATA%\Cursor\User\globalStorage\state.vscdb` (Windows).
+- **Gemini CLI:** `~/.gemini/tmp/*/chats/session-*.json`.
+- **OpenCode:** `$XDG_DATA_HOME/opencode/opencode.db` or `~/.local/share/opencode/opencode.db`.
+- **Antigravity:** `~/.gemini/antigravity-acp`, `~/.gemini/antigravity-cli`, `~/.gemini/antigravity`, and `~/.t3/userdata/providers/antigravity` (or under `T3CODE_HOME`).
 
 For git checkouts referenced by those sessions, `wywa` also reads `.git/config` (and `commondir` or submodule config for worktrees and submodules) read-only so two clones or worktrees of one repository share one project and file identity. Remote URLs are read locally and never exported or uploaded (exports carry only salted hashes).
 
-## The smarter mode
+## Agent notes
 
-Fixed rules count your prompts and keep none of their text. The smarter mode is off until you say yes. On your first run in a terminal with `claude` or `codex` signed in, `wywa` asks while it scans. Press `v` to see what it would send. It remembers your answer and skips the question when an agent runs it.
+Fixed rules count your prompts and keep none of their text. Agent notes are off until you say yes. On your first run in a terminal with Claude Code or Codex signed in, `wywa` asks up front while it scans. Press `v` to see what it would send. It remembers your answer and skips the question when an agent runs it.
 
-> With the smarter mode on, your own claude or codex reads a summary of your numbers and a sample of your messages. Each message and session dossier goes only to the service your agent is set up to use now, and never to a proxy or a service you haven't set up. Where wywa can't verify that service, it sends your agent no messages and no dossier.
+> With agent notes on, your own Claude Code or Codex reads a summary of your numbers and a sample of your messages. Each message and session dossier goes only to the service your agent is set up to use now, and never to a proxy or a service you haven't set up. Where wywa can't verify that service, it sends your agent no messages and no dossier.
 
 Your agent writes notes for the story from the summary and from its own session dossier: the stretches it worked while you were away, its busiest moments, the times you stopped it with what you typed just before and after, your projects with it, and how your early and late prompts open. Each agent is sent only sessions recorded under the home its own call uses, never another home's, such as a proxy profile's. You can choose to include project names, stacks, tool use and shipping counts. Each name goes only to an agent that worked on that project. The agent reviews a sample of about 600 messages to check who wrote them and estimate how often you corrected an agent. It uses the preceding reply as context when judging corrections. The story starts while this work runs, and the clips, cards and link omit the agent's notes.
 
-The terminal's summary then gives the mode one line, such as `Smarter mode  on with claude: notes and ranges written`, once your agent is done, or `off`. A run that never offered the mode has no such line.
+The terminal's summary then gives agent notes one line, such as `Agent notes  on with Claude Code: notes and ranges written`, once your agent is done, or `off`. A run that never offered agent notes has no such line.
 
-Press `a` in the terminal to change the setting, use `--agent claude` or `--agent codex` to choose the agent, or run `npx wywa --agent off` to turn the mode off.
+Press `a` in the terminal to change the setting, use `--agent claude` or `--agent codex` to choose the agent, or run `npx wywa --agent off` to turn them off.
 
 ## A whole year next time
 
@@ -121,7 +143,7 @@ When no browser can open on this machine (over SSH, Linux without a display, a c
 
 When Tailscale is running, press `t` in the terminal (or pass `--serve=tailnet`) to bind only to your tailnet IP and print your MagicDNS or `100.x` URL. `wywa` reads `tailscale status --json` read-only and never runs `tailscale serve` or `tailscale funnel`.
 
-Pass `--host DEST` (repeatable; accepts `user@host`, an SSH config alias, IPv4, bare IPv6 such as `fe80::1` or `fd7a:...`, and `ssh://user@[v6]:port`) to merge work from other machines over SSH (`ssh -C`). Multi-machine summaries report the real wall time alongside each side's own duration (this machine and the other machines). On each named destination, `wywa` runs `wywa --export -` (wrapped in `sh -c` for csh/fish login shells) with `-o ClearAllForwardings=yes`, `-o RemoteCommand=none`, `-o RequestTTY=no` and `-o ForwardX11=no` so SSH config port forwards or remote commands are never inherited; before falling back to `npx -y wywa@<version>`, it reuses an exact-version `wywa` already installed on `$PATH` or in the remote user's own `$HOME` npx cache (verified inside `$HOME`, owned by that user, with matching `package.json` version and executable platform binary). Hosts are fetched in parallel in `BatchMode=yes` while your local scan runs concurrently (`wrapped scan --imports-stdin`); when stdin and stdout are a TTY, any host that fails with an authentication or unknown host-key error is retried once in the foreground without `BatchMode`, one host at a time, so SSH can prompt for a key passphrase, password or new host key (Ctrl-C exits 130, stops both SSH and background scan children, and restores the terminal). Without a TTY (agents, CI), `wywa` never prompts. Each skipped host prints a short fix hint (for example the SSH user tried from `ssh -G`, trusting an unknown host key, warning without bypassing when a host key changed, checking an unresolved name, or installing Node 18+). Each `--host` export runs with your exact local epoch window (`--from-ms`/`--to-ms` with `--exact-window`, computed via `wrapped bounds` from system zoneinfo in `--tz` when set, so the remote needs no timezone database and omits clipping-only fields such as `responseUpdates`, `fileEdits`, `stackTs`, `spawnTs`, `commitTs`, `prTs`, `testTs` and per-message `msgs[].first`, while manual `--export FILE` keeps the full clippable format) and a fresh per-run salt, streaming back a versioned JSON export (`schema/export.ts`) containing only keyed hashes, timestamps, project labels and counts—no message text, prompts, file paths or tool arguments. Each fetched host export is strictly validated once inside `wrapped scan --imports-stdin` as it arrives, so one incompatible or unreachable host is reported and skipped while the remaining hosts still merge (and if every host fails, the local scan finishes without re-scanning). Keep any export file written with `--export FILE` private like `recap.json`: it is written `0600` and still holds your project labels and activity records, so it is for merging across your own machines, not for sharing. For the manual `--export FILE` / `--import FILE` flow across machines, pass the same 32-hex `--export-salt` (e.g. `openssl rand -hex 16`) to each export and to the merging scan; mismatched salts exit with code 2 instead of double-counting. Only when exporting or importing does `wywa` create `$XDG_CONFIG_HOME/wywo/machine-id` (or `~/.config/wywo/machine-id`, mode `0600`) with a random hex ID (never a hostname) so same-machine imports don't inflate the machine count; plain scans never write it. Projects and edited files in git checkouts key by their git remote identity (read from session metadata or `.git/config` on disk), so clones of the same repository merge across machines (and two clones of one repository on one machine merge cleanly too); non-git folders key relative to `~` so the same path under `/Users/...` and `/home/...` merges while a non-git folder in a different location under home stays split. Plain Linux scans and pure-Linux merges preserve letter case and Unicode normalization so distinct files such as `Foo.ts` and `foo.ts` never collapse on Linux; when a merge includes any case-folding OS (macOS or Windows), file, `dir:`, and `runtime:` keys NFC-normalise and fold full Unicode case across the merged recap so mixed-case or composed/decomposed paths such as `README.md` or `Café.md` deduplicate cleanly across macOS/Windows and Linux (non-forge self-hosted git remotes still preserve their case). Recognised public model IDs export by name; unlisted or private models export as `{family, version?, salted id}` so counts and `timeline.generations` stay exact under generic labels (`Claude (unlisted)`, `GPT 5.6 (unlisted)`, `a local model`) while a plain local scan with no imports leaves model IDs untouched. A private alias that is one ordinary word in a vendor's codename slot (such as `gpt-4o-acme`) looks like a public codename and exports by name. Cases that still stay separate: checkouts with different `origin` remotes (such as a fork on one machine and upstream on another), remotes with non-default ports (`ssh://host:2222/...` vs `https://host/...`), relative local remotes across machines (`../origin.git`), git `url.<base>.insteadOf` rewrites or SSH config host alias remotes, a deleted checkout on one side with no recorded remote URL, and a deleted `~/.t3/worktrees/<repo>/<task>` worktree with no T3 database record. When a wider export is clipped to a narrower scan window on import, `coverage.truncatedRecords`, `coverage.partial` from oversized records, and `engine.homesFound` reflect the exported period. The engine merges sessions across machines so duplicated sessions count once, parallel agents across machines count as parallel, and prompts on any machine count as presence, while authorship sender and message-tool matching stays within each machine and each machine's T3 database counts as its own home. For tools with partial session history, merged per-tool coverage dates start where every machine with partial records has them ("on all machines since …"). `--list-hosts` matches Tailscale peers against non-wildcard `Host` aliases in `~/.ssh/config` (and `Include`d files) via local `ssh -G` within a short time budget, suggesting `--host <alias>` where a match exists and `--host USER@<name>` with a username note otherwise, without ever connecting to any host. Smarter mode reads only this machine's history, and multi-machine stories mark sampled corrections, sampled voices, and Detail View agent patterns as "on this machine".
+Pass `--host DEST` (repeatable; accepts `user@host`, an SSH config alias, IPv4, bare IPv6 such as `fe80::1` or `fd7a:...`, and `ssh://user@[v6]:port`) to merge work from other machines over SSH (`ssh -C`). Multi-machine summaries report the real wall time alongside each side's own duration (this machine and the other machines). On each named destination, `wywa` runs `wywa --export -` (wrapped in `sh -c` for csh/fish login shells) with `-o ClearAllForwardings=yes`, `-o RemoteCommand=none`, `-o RequestTTY=no` and `-o ForwardX11=no` so SSH config port forwards or remote commands are never inherited; before falling back to `npx -y wywa@<version>`, it reuses an exact-version `wywa` already installed on `$PATH` or in the remote user's own `$HOME` npx cache (verified inside `$HOME`, owned by that user, with matching `package.json` version and executable platform binary). Hosts are fetched in parallel in `BatchMode=yes` while your local scan runs concurrently (`wrapped scan --imports-stdin`); when stdin and stdout are a TTY, any host that fails with an authentication or unknown host-key error is retried once in the foreground without `BatchMode`, one host at a time, so SSH can prompt for a key passphrase, password or new host key (Ctrl-C exits 130, stops both SSH and background scan children, and restores the terminal). Without a TTY (agents, CI), `wywa` never prompts. Each skipped host prints a short fix hint (for example the SSH user tried from `ssh -G`, trusting an unknown host key, warning without bypassing when a host key changed, checking an unresolved name, or installing Node 18+). Each `--host` export runs with your exact local epoch window (`--from-ms`/`--to-ms` with `--exact-window`, computed via `wrapped bounds` from system zoneinfo in `--tz` when set, so the remote needs no timezone database and omits clipping-only fields such as `responseUpdates`, `fileEdits`, `stackTs`, `spawnTs`, `commitTs`, `prTs`, `testTs` and per-message `msgs[].first`, while manual `--export FILE` keeps the full clippable format) and a fresh per-run salt, streaming back a versioned JSON export (`schema/export.ts`) containing only keyed hashes, timestamps, project labels and counts—no message text, prompts, file paths or tool arguments. Each fetched host export is strictly validated once inside `wrapped scan --imports-stdin` as it arrives, so one incompatible or unreachable host is reported and skipped while the remaining hosts still merge (and if every host fails, the local scan finishes without re-scanning). Keep any export file written with `--export FILE` private like `recap.json`: it is written `0600` and still holds your project labels and activity records, so it is for merging across your own machines, not for sharing. For the manual `--export FILE` / `--import FILE` flow across machines, pass the same 32-hex `--export-salt` (e.g. `openssl rand -hex 16`) to each export and to the merging scan; mismatched salts exit with code 2 instead of double-counting. Only when exporting or importing does `wywa` create `$XDG_CONFIG_HOME/wywo/machine-id` (or `~/.config/wywo/machine-id`, mode `0600`) with a random hex ID (never a hostname) so same-machine imports don't inflate the machine count; plain scans never write it. Projects and edited files in git checkouts key by their git remote identity (read from session metadata or `.git/config` on disk), so clones of the same repository merge across machines (and two clones of one repository on one machine merge cleanly too); non-git folders key relative to `~` so the same path under `/Users/...` and `/home/...` merges while a non-git folder in a different location under home stays split. Plain Linux scans and pure-Linux merges preserve letter case and Unicode normalization so distinct files such as `Foo.ts` and `foo.ts` never collapse on Linux; when a merge includes any case-folding OS (macOS or Windows), file, `dir:`, and `runtime:` keys NFC-normalise and fold full Unicode case across the merged recap so mixed-case or composed/decomposed paths such as `README.md` or `Café.md` deduplicate cleanly across macOS/Windows and Linux (non-forge self-hosted git remotes still preserve their case). Recognised public model IDs export by name; unlisted or private models export as `{family, version?, salted id}` so counts and `timeline.generations` stay exact under generic labels (`Claude (unlisted)`, `GPT 5.6 (unlisted)`, `a local model`) while a plain local scan with no imports leaves model IDs untouched. A private alias that is one ordinary word in a vendor's codename slot (such as `gpt-4o-acme`) looks like a public codename and exports by name. Cases that still stay separate: checkouts with different `origin` remotes (such as a fork on one machine and upstream on another), remotes with non-default ports (`ssh://host:2222/...` vs `https://host/...`), relative local remotes across machines (`../origin.git`), git `url.<base>.insteadOf` rewrites or SSH config host alias remotes, a deleted checkout on one side with no recorded remote URL, and a deleted `~/.t3/worktrees/<repo>/<task>` worktree with no T3 database record. When a wider export is clipped to a narrower scan window on import, `coverage.truncatedRecords`, `coverage.partial` from oversized records, and `engine.homesFound` reflect the exported period. The engine merges sessions across machines so duplicated sessions count once, parallel agents across machines count as parallel, and prompts on any machine count as presence, while authorship sender and message-tool matching stays within each machine and each machine's T3 database counts as its own home. For tools with partial session history, merged per-tool coverage dates start where every machine with partial records has them ("on all machines since …"). `--list-hosts` matches Tailscale peers against non-wildcard `Host` aliases in `~/.ssh/config` (and `Include`d files) via local `ssh -G` within a short time budget, suggesting `--host <alias>` where a match exists and `--host USER@<name>` with a username note otherwise, without ever connecting to any host. Agent notes read only this machine's history, and multi-machine stories mark sampled corrections, sampled voices, and Detail View agent patterns as "on this machine".
 
 ## In the terminal
 
@@ -131,31 +153,36 @@ Press `q` during playback to go to the share menu while the command makes your f
 
 ## When an agent runs it
 
-When its output is not a terminal, as when you ask Claude Code or Codex to run `npx wywa`, it asks nothing. On a machine with a browser (or with `--no-open`), it prints only the paths of the files it wrote so your numbers stay out of the agent's context (`--numbers` prints them as well). In a headless environment (SSH, Linux without a display, container, Codespaces) or with `--serve`, it prints a single `wywa-output-v1` block naming the self-contained `story.html`, cards, clips, and (when `--serve` is passed) the live token URL, bind address, optional tunnel command, `serve_timeout_s`, `stops_at` (ISO-8601 stop time), `tailnet` (live URL when `--serve=tailnet`), and plain-English `how_to_view` steps (including `--serve=tailnet` guidance when Tailscale is up) until `serve_status: stopped` (or until an attached SSH session or pipe disconnects). On Linux it downloads nothing without `--yes-download`, so there is a clip only if you pass `--yes-download` (which prints Cisco's notice and verifies SHA-256 without a terminal, matching `--link --yes`) or already approved Cisco's OpenH264 before; otherwise one line on stderr names the exact command that fixes it (such as `npx wywa --yes-download --link --yes`).
+When stdout is not a terminal, as when you ask Claude Code or Codex to run `npx wywa`, it asks no questions, writes terse progress lines to stderr (suppressed by `WYWA_NO_PROGRESS=1`), and prints a plain-text relay summary on stdout with absolute file paths and a "For the person you are helping:" block. Your numbers stay out of stdout unless `--numbers` is passed. Pass `--json` for one `wywa.result/2` JSON document on stdout (covering main runs, `--list-hosts`, `--openh264`, `--export FILE`, `--delete`, failures and signals; `--help` and `--version` stay plain text); `--json` never opens a browser unless `--open` is also passed and skips terminal image probing. With `--serve`, it prints the live one-time link and stops when the timeout expires or when an attached SSH session or pipe disconnects. On Linux it downloads nothing without `--yes-download` (which prints Cisco's notice and verifies SHA-256 without prompting); otherwise a missing clip is reported as a warning with exit code `0`, and `--link --yes` names `npx wywa --yes-download --link --yes`.
 
 ## The clip on Linux: Cisco's OpenH264
 
 The clip is H.264, and H.264 is patented. `wywa` never ships an H.264 encoder it built itself. On macOS it uses Apple's encoder. Linux has none, so it uses Cisco's OpenH264, whose patent licence Cisco pays, but only for Cisco's own binary, downloaded straight from Cisco to your machine.
 
-The first time `wywa` makes a clip on Linux in a terminal, it asks:
+The first time `wywa` makes a clip on Linux in a terminal, it asks up front (one keypress; Enter means no; times out to no after 60 seconds):
 
 ```
-  The clip needs an H.264 encoder, and wywa can't ship one. H.264 is patented, and Cisco
-  pays the patent fees only for copies people download from Cisco themselves.
+  while you were away
 
-  So wywa can download Cisco's OpenH264 2.7.0 for Linux arm64 (about 0.6 MB) once, from
-  Cisco's own server, ciscobinary.openh264.org. It is checked against its SHA-256 and kept
-  in ~/.cache/wywo/openh264. It is the only thing wywa ever downloads. If you say no,
-  you still get the story and the cards, just no clip.
-  You can turn it off any time with npx wywa --openh264 off, and back on with --openh264 on.
+  One question before your story (Linux only, asked once):
+
+  Linux has no video encoder wywa is allowed to ship. Cisco gives one away:
+  OpenH264, 0.6 MB from ciscobinary.openh264.org, checked before use and kept
+  in ~/.cache/wywo/openh264. Without it you still get the story and the cards,
+  just no clip.
+
+    y  download it
+    n  not this time
+    o  never ask again (npx wywa --openh264 on brings it back)
 
   OpenH264 Video Codec provided by Cisco Systems, Inc.
 
-  Download it? [y/N]
+  Choose y, n or o. Enter means no.
 ```
 
-- **Yes:** it fetches `libopenh264-2.7.0-linux-arm64.8.so.bz2` (or `linux64` on x64) from `https://ciscobinary.openh264.org/`, decompresses it, and keeps it only if its SHA-256 is the one built into `wywo-render` (`wywo-render openh264` prints the file, hash, address and size). The connection is not trusted; the hash is. It goes to `$XDG_CACHE_HOME/wywo/openh264/`, or `~/.cache/wywo/openh264/`, with Cisco's licence beside it as `BINARY_LICENSE.txt`, and later runs use it without asking.
-- **No:** nothing is downloaded, and you get the story and the cards. It asks again next run; `npx wywa --openh264 off` stops the question.
+- **Yes (`y`):** it fetches `libopenh264-2.7.0-linux-arm64.8.so.bz2` (or `linux64` on x64) from `https://ciscobinary.openh264.org/`, decompresses it, and keeps it only if its SHA-256 is the one built into `wywo-render` (`wywo-render openh264` prints the file, hash, address and size). The connection is not trusted; the hash is. It goes to `$XDG_CACHE_HOME/wywo/openh264/`, or `~/.cache/wywo/openh264/`, with Cisco's licence beside it as `BINARY_LICENSE.txt`, and later runs use it without asking.
+- **No (`n` or Enter):** nothing is downloaded, and you get the story and the cards. It asks again next run.
+- **Never ask again (`o`):** saves `"openh264": "off"` to `~/.config/wywo/settings.json` (the same as `npx wywa --openh264 off`) so later runs do not ask; `npx wywa --openh264 on` brings it back.
 - **It downloads nothing** when output is not a terminal (unless `--yes-download` is passed, which prints Cisco's notice and verifies SHA-256 without prompting), when the machine has no network address beyond loopback, after a no, or with `--no-download`. **It keeps nothing** when the download fails or does not match the hash, and says so in one line. A file in the cache whose hash does not match is deleted, with one line saying so, and nothing is downloaded that run. In each case the story and the cards are made, and one line says why there is no clip and names the exact command to fix it (such as `npx wywa --yes-download --link --yes`).
 - **What Cisco sees:** the download request from your IP address. Nothing from your history is sent.
 
@@ -245,7 +272,7 @@ In addition, the Cisco-provided binary of this Software is licensed under Cisco'
 
 ## Sharing links
 
-Opening a post uploads only the wide card, the post numbers, the year and the constellation. The command prints a delete code. If you have a full share link, the post uses it. When uploading is unavailable, paste the card into the post.
+Posting with a preview card asks first and uploads only the wide card, the 3 numbers in your post, the year and the constellation. Saying no (or pressing Enter) opens the post with no upload and puts the card on your clipboard (or prints its `scp` command over SSH). When approved, the command prints a delete code. If you have a full share link, the post uses it. When uploading is unavailable, `wywa` says so and offers the card to attach yourself.
 
 A full share link is made only after a keypress in a terminal (`l` or `--link`) or an explicit `--link --yes`. It makes a page with your default clip and cards that you can post as a link. Before it uploads, it lists the default clip, the clip's first frame (a small JPEG the link page shows until the clip plays, made from the clip with your project names hidden and removed again once the link is made or refused), the three cards and the numbers printed on them. Without `--yes`, it uploads only after you type `y` in a terminal. With `--link --yes`, it prints the same list and uploads the exact same files and numbers without prompting, including when there is no terminal. Keep the `npx wywa --delete <link> <code>` command it prints. The code appears only once. Once a post shows the link's preview, X, Bluesky and LinkedIn keep their own copy of the wide card.
 
@@ -253,7 +280,7 @@ The command uses `https://whileyouwereaway.dev` to create links and to delete th
 
 ## Measured
 
-On an Apple M6 Mac (macOS 27), Node 26.13.1 and npm 11.19.1, 24 November 2026, on synthetic histories. The machine was shared with other work; load averages are given where they mattered.
+On an Apple M6 Mac (macOS 27), Node 26.13.1 and npm 11.19.1, 24 November 2026, on synthetic histories. The machine was shared with other work; load averages are given where they mattered. The tables below record the 0.1.x–0.2.x measurement baselines before the 0.3.0 relay and `--json` output format; the scripts under `scripts/measure/` have since been updated for 0.3.0.
 
 ### Enter to the first frame and to the story, cold through `npx`
 

@@ -266,10 +266,15 @@ pub fn probe(rx: &Receiver<u8>, want: Option<Proto>, want_medium: Option<Medium>
         p.probe_ms = ms(t);
         return p;
     }
+    if env("TERM") == "dumb" && want.is_none() {
+        p.why = "TERM is dumb".into();
+        p.probe_ms = ms(t);
+        return p;
+    }
     let mut out = std::io::stdout().lock();
     let _ = out.write_all(b"\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b[>0q\x1b[16t\x1b[14t\x1b[c");
     let _ = out.flush();
-    let reply = read_until_da(rx, Duration::from_millis(800));
+    let reply = read_until_da(rx, Duration::from_millis(500));
     if let Some((h, w)) = csi_t(&reply, "6") {
         p.cell_w = w as f64;
         p.cell_h = h as f64;
@@ -304,7 +309,7 @@ pub fn probe(rx: &Receiver<u8>, want: Option<Proto>, want_medium: Option<Medium>
                 let ok = std::fs::write(&f, [0u8, 0, 0]).is_ok() && {
                     let _ = write!(out, "\x1b_Gi=32,s=1,v=1,a=q,t=t,f=24;{}\x1b\\\x1b[c", B64.encode(f.to_string_lossy().as_bytes()));
                     let _ = out.flush();
-                    contains(&read_until_da(rx, Duration::from_millis(800)), b"_Gi=32;OK")
+                    contains(&read_until_da(rx, Duration::from_millis(500)), b"_Gi=32;OK")
                 };
                 let _ = std::fs::remove_file(&f);
                 if ok {

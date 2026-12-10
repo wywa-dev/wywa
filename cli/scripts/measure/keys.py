@@ -102,22 +102,20 @@ def check(ok, what):
 
 t0 = time.time()
 if test_agent:
-    check(wait_for(r"\[y/N/v\]", 20), "first-run consent offers view")
+    check(wait_for(r"Choose y, p, n or v\.", 20), "first-run consent offers view")
     os.write(fd, b"v")
-    check(wait_for(r"\[y/s/N\]", 60), "view shows both facts tiers and asks before enabling project details")
-    check("Message sample for claude" in text(), "view lists the message sample under its receiving CLI")
-    check("Facts for claude with project details (Tier 1)" in text(), "view names the exact tier")
-    check(wait_for(r"opened in your browser", 15), "the story opens before consent")
-    os.write(fd, b"y")
-    check(wait_for(r"a agent notes", 20), "the key bar offers changes to the saved choice")
+    check(wait_for(r"Message sample for claude", 60), "view lists the message sample under its receiving CLI")
+    check("Facts for claude with project names (p)" in text(), "view names the exact tier")
+    os.write(fd, b"p")
+    check(wait_for(r"a  agent notes", 20), "the menu offers changes to the saved choice")
     with open(os.path.join(home, ".config/wywo/settings.json")) as f:
-        check(json.load(f)["agent"] == {"agent": "claude", "agents": ["claude"], "tier": 1}, "yes at view saves Tier 1")
-check(wait_for(r"prompts · .* sessions · .* read in", 60), "the one-line count")
-check(wait_for(r"opened in your browser", 30), "the story opened in the browser")
+        check(json.load(f)["agent"] == {"agent": "claude", "agents": ["claude"], "tier": 1}, "p saves Tier 1")
+check(wait_for(r"prompts · .* sessions", 60), "the count line")
+check(wait_for(r"Your story is open in your browser\.", 30), "the story opened in the browser")
 check(any(l.startswith("open [") and l.endswith("story.html]") for l in call_lines()), "open was called with story.html")
 os.write(fd, b"c")
 check(wait_for(r"still being drawn|on your clipboard", 10), "c before or after the cards answers plainly")
-check(wait_for(r"What did yours run while you were away\? npx wywa", 120), f"share files and the post ({time.time() - t0:.1f} s after start)")
+check(wait_for(r"Press a key\.", 120), f"share files and the post ({time.time() - t0:.1f} s after start)")
 if test_agent:
     pages = glob.glob(os.path.join(home, "**", "while-you-were-away-*", "story.html"), recursive=True)
     end = time.time() + 10
@@ -130,11 +128,11 @@ if test_agent:
     check(ready, "grounded notes arrive in the local story page")
     os.write(fd, b"a")
     end = time.time() + 10
-    while text().count("[y/N/v]") < 2 and time.time() < end:
+    while text().count("Choose y, p, n or v.") < 2 and time.time() < end:
         read(0.2)
-    check(text().count("[y/N/v]") >= 2, "a reopens the choice")
+    check(text().count("Choose y, p, n or v.") >= 2, "a reopens the choice")
     os.write(fd, b"n")
-    check(wait_for(r"Smarter mode is off\.", 10), "the key bar can turn smarter mode off")
+    check(wait_for(r"Agent notes: off\.", 10), "the menu can turn agent notes off")
     with open(os.path.join(home, ".config/wywo/settings.json")) as f:
         check(json.load(f)["agent"]["agent"] == "off", "off is remembered")
     with open(pages[0]) as page:
@@ -143,12 +141,15 @@ no_clip = os.environ.get("WYWO_EXPECT_NO_CLIP") == "1"
 if no_clip:
     reason = os.environ.get("WYWO_NO_CLIP_REASON", "")
     check(bool(reason) and reason in text(), "the renderer's reason for no clip is printed")
-    keyline = text().rstrip().split("\n")[-1].split("\r")[-1]
-    check("show cards" in keyline and " link" not in keyline, f"the keys offer the cards and no link: {keyline.strip()}")
+    check("c  copy the card" in text() and "l  make a link" not in text(), "the menu offers the cards and no link")
 before = len(call_lines())
 os.write(fd, b"c"); read(1.5)
 os.write(fd, b"f"); read(1.5)
-os.write(fd, b"x"); read(2.0)
+os.write(fd, b"x")
+if endpoint != "off":
+    if wait_for(r"Post with a preview card\?", 5):
+        os.write(fd, b"n")
+read(2.0)
 os.write(fd, b"b"); read(2.0)
 new = call_lines()[before:]
 check(any(l.startswith("osascript [-e] [set the clipboard to (read (POSIX file") and "-wide.png" in l for l in new), "c copies the wide card through osascript")
@@ -167,10 +168,10 @@ elif no_clip:
     check(wait_for(r"A link needs the clip, and this machine made none", 5), "l says a link needs the clip")
 else:
     os.write(fd, b"l")
-    check(wait_for(r"A full share link uploads these files", 10), "l lists what would upload before asking")
-    check(wait_for(r"make a link\? \[y/N\]", 15), "l asks before uploading")
-    check(re.search(r"the clip's first frame +\d+ KB", text()) is not None, "the list names the clip's first frame, the link page's still, on its own line")
-    os.write(fd, b"n\r")
+    check(wait_for(r"Make a share link\?", 10), "l lists what would upload before asking")
+    check(wait_for(r"Press v to see the exact upload, y to upload, n to cancel\.", 15), "l asks before uploading")
+    check(re.search(r"poster\s+the clip's first frame", text()) is not None, "the list names the clip's first frame")
+    os.write(fd, b"n")
     check(wait_for(r"Nothing was uploaded", 5), "no at the question uploads nothing")
     out_dir = cmd[cmd.index("--out-dir") + 1] if "--out-dir" in cmd else None
     stills_left = lambda: [p for p, _, _ in os.walk(out_dir) if os.path.basename(p).startswith(".still-")] if out_dir else []
@@ -180,8 +181,8 @@ else:
     stills = stills_left()
     check(out_dir is not None and not stills, f"the still is removed once the person says no: {stills or 'none left'}")
     os.write(fd, b"l")
-    wait_for(r"(make a link\? \[y/N\].*){2}", 10)
-    os.write(fd, b"y\r")
+    wait_for(r"(?s)(Press v to see the exact upload, y to upload, n to cancel\..*){2}", 10)
+    os.write(fd, b"y")
     published = r"✦ (http://127\.0\.0\.1:\d+/[A-Za-z0-9_-]{16})"
     check(wait_for(published, 60), "yes makes a link on the stand-in")
     link = re.search(published, text())

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Runs wywa in a pseudo-terminal inside the Linux container and answers Cisco's question.
 
---answer y or n types that at "Download it? [y/N]"; --answer none fails if the question appears.
+--answer y, n or o types that at "Choose y, n or o."; --answer none fails if the question appears.
 Waits for the share files and the post, presses q, and writes what the terminal showed, without
 escape codes, to --log. Exits with wywa's exit code, or 90 when the question came unexpectedly
 or the share files never appeared.
-usage: openh264-pty.py --answer y|n|none --log FILE -- <command...>
+usage: openh264-pty.py --answer y|n|o|none --log FILE -- <command...>
 """
 import os, pty, re, select, sys, time
 
@@ -44,12 +44,12 @@ def wait_for(pattern, seconds):
 
 bad = None
 done = r"What did yours run while you were away\? npx wywa"
-asked = wait_for(r"Download it\? \[y/N\]|" + done, 240) and re.search(r"Download it\? \[y/N\]", text())
+asked = wait_for(r"Choose y, n or o\.|" + done, 240) and re.search(r"Choose y, n or o\.", text())
 if asked:
     if answer == "none":
         bad = "the question appeared"
     else:
-        os.write(fd, answer.encode() + b"\r")
+        os.write(fd, answer.encode())
 if not wait_for(done, 240):
     bad = bad or "the share files and the post never appeared"
 read(1.0)

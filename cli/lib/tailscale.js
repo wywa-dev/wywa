@@ -18,19 +18,24 @@ export function sanitizePeerField(raw) {
     .trim();
 }
 
+function normalizeIp(raw) {
+  if (typeof raw !== "string") return "";
+  let ip = raw.trim().replace(/^\[|\]$/g, "").split("%")[0].toLowerCase();
+  if (ip.startsWith("::ffff:")) ip = ip.slice(7);
+  return ip;
+}
+
 /** True for Tailscale's CGNAT IPv4 range or Tailscale ULA IPv6 (fd7a:115c:a1e0::/48). */
 export function isTailnetIp(raw) {
   if (typeof raw !== "string") return false;
-  let ip = raw.trim().replace(/^\[|\]$/g, "").split("%")[0];
-  if (ip.toLowerCase().startsWith("::ffff:")) ip = ip.slice(7);
+  const ip = normalizeIp(raw);
   const v4 = ip.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
   if (v4) {
     const octets = v4.slice(1).map(Number);
     if (octets.some((o) => o < 0 || o > 255)) return false;
     return octets[0] === 100 && octets[1] >= 64 && octets[1] <= 127;
   }
-  const low = ip.toLowerCase();
-  return low.startsWith("fd7a:115c:a1e0:") && /^[0-9a-f:]+$/.test(low);
+  return ip.startsWith("fd7a:115c:a1e0:") && /^[0-9a-f:]+$/.test(ip);
 }
 
 /** Parses `SSH_CONNECTION` ("clientIp clientPort serverIp serverPort") or `SSH_CLIENT`. */
@@ -65,6 +70,28 @@ export function sshFromTailnet(env = process.env) {
   return Boolean(conn?.clientIp && isTailnetIp(conn.clientIp));
 }
 
+/**
+ * Confirms that the SSH client IP belongs to a peer (or self) on this machine's Tailscale tailnet.
+ * Returns `{ selfName, peer }` when confirmed, or `null` when not provably on the same tailnet.
+ */
+export function confirmedTailnetPeer(ts, env = process.env) {
+  if (!ts) return null;
+  const conn = parseSshConnection(env);
+  if (!conn?.clientIp || !isTailnetIp(conn.clientIp)) return null;
+  const client = normalizeIp(conn.clientIp);
+  const selfName = ts.dnsName || ts.hostName || ts.ip;
+  for (const peer of ts.peers ?? []) {
+    if (Array.isArray(peer?.ips) && peer.ips.some((ip) => normalizeIp(ip) === client)) {
+      return { selfName, peer };
+    }
+  }
+  const selfIps = Array.isArray(ts.selfIps) ? ts.selfIps : (ts.ip ? [ts.ip] : []);
+  if (selfIps.some((ip) => normalizeIp(ip) === client)) {
+    return { selfName, peer: null };
+  }
+  return null;
+}
+
 export function isCodespacesOrRemote(env = process.env) {
   return (
     env.CODESPACES === "true" ||
@@ -76,20 +103,48 @@ export function hasAutoPortForward(env = process.env) {
   return isCodespacesOrRemote(env) || Boolean(env.VSCODE_IPC_HOOK_CLI);
 }
 
-/** Builds the exact `ssh -N -L ...` tunnel command from `SSH_CONNECTION` and host/user info. */
-export function sshTunnelCommand({ port, env = process.env, user, host } = {}) {
+export function resolveSshUser({ user, env = process.env } = {}) {
+  const raw = user || env.USER || env.LOGNAME;
+  if (raw) return sanitizePeerField(raw) || "user";
+  try {
+    return sanitizePeerField(userInfo().username) || "user";
+  } catch {
+    return "user";
+  }
+}
+
+export function resolveSshHost({ host, env = process.env } = {}) {
+  if (host) return host;
   const conn = parseSshConnection(env);
-  let u = user || env.USER || env.LOGNAME;
-  if (!u) {
-    try { u = userInfo().username; } catch { u = "user"; }
-  }
-  let h = host;
-  if (!h) {
-    const localHost = hostname();
-    h = (localHost && localHost !== "localhost" ? localHost : null) || conn?.serverIp || "host";
-  }
+  const localHost = sanitizePeerField(hostname());
+  return (localHost && localHost !== "localhost" ? localHost : null) || conn?.serverIp || "host";
+}
+
+/** Builds the exact `ssh -N [-p <port>] -L ...` tunnel command from `SSH_CONNECTION` and host/user info. */
+export function sshTunnelCommand({ port, env = process.env, user, host, includeUser = true, targetIp = "127.0.0.1" } = {}) {
+  const conn = parseSshConnection(env);
   const p = conn?.serverPort && conn.serverPort !== 22 ? ` -p ${conn.serverPort}` : "";
-  return `ssh -N${p} -L ${port}:127.0.0.1:${port} ${u}@${h}`;
+  const bindHost = targetIp.includes(":") && !targetIp.startsWith("[") ? `[${targetIp}]` : targetIp;
+  if (host === "<this-machine>" || !includeUser) {
+    const target = host || "<this-machine>";
+    return `ssh -N${p} -L ${port}:${bindHost}:${port} ${target}`;
+  }
+  const u = resolveSshUser({ user, env });
+  const h = resolveSshHost({ host, env });
+  return `ssh -N${p} -L ${port}:${bindHost}:${port} ${u}@${h}`;
+}
+
+/** Builds the exact `scp [-P <port>] <user>@<host>:<path> <dest>` copy command from `SSH_CONNECTION`. */
+export function sshScpCommand({ host, user, includeUser = true, path, dest = ".", env = process.env } = {}) {
+  const conn = parseSshConnection(env);
+  const p = conn?.serverPort && conn.serverPort !== 22 ? ` -P ${conn.serverPort}` : "";
+  if (host === "<this-machine>" || !includeUser) {
+    const target = host || "<this-machine>";
+    return `scp${p} ${target}:${path} ${dest}`;
+  }
+  const u = resolveSshUser({ user, env });
+  const h = resolveSshHost({ host, env });
+  return `scp${p} ${u}@${h}:${path} ${dest}`;
 }
 
 export function findTailscaleBin(env = process.env) {
@@ -120,6 +175,7 @@ export function detectTailscale({ env = process.env, exec = spawnSync } = {}) {
   if (!bin) return null;
 
   let ip = null;
+  let selfIps = [];
   let dnsName = null;
   let hostName = null;
   const peers = [];
@@ -131,6 +187,7 @@ export function detectTailscale({ env = process.env, exec = spawnSync } = {}) {
       if (data.BackendState && data.BackendState !== "Running") return null;
       const self = data.Self ?? {};
       const ips = Array.isArray(self.TailscaleIPs) ? self.TailscaleIPs.filter(isTailnetIp) : [];
+      selfIps = ips;
       ip = ips.find((x) => !x.includes(":")) ?? ips[0] ?? null;
       dnsName = cleanDnsName(self.DNSName);
       hostName = sanitizePeerField(self.HostName) || null;
@@ -163,5 +220,6 @@ export function detectTailscale({ env = process.env, exec = spawnSync } = {}) {
   }
 
   if (!ip) return null;
-  return { ip, dnsName, hostName, peers };
+  if (!selfIps.length) selfIps = [ip];
+  return { ip, selfIps, dnsName, hostName, peers };
 }

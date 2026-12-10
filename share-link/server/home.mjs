@@ -20,7 +20,7 @@ export const CARD_PATH = "/a/home-wide.png";
 const FONT_CACHE = "public, max-age=31536000, immutable";
 
 const K = LOOK.color;
-const SOURCES = "Claude Code, Codex, T3 Code and Pi";
+const SOURCES = "Claude Code, Codex, Pi, Oh My Pi, T3 Code, Cursor, Gemini CLI, OpenCode and Antigravity";
 
 /**
  * The words, as the owner chose them on 3 December. The headline's last line is the brand phrase,

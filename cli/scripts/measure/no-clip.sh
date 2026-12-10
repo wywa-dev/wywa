@@ -14,11 +14,11 @@ cli=$(cd "$here/../.." && pwd)
 home=$1
 shift
 case "$home" in /tmp/*) ;; *) echo "the home must be a synthetic one under /tmp" >&2; exit 2 ;; esac
-unset CLAUDE_CONFIG_DIR CODEX_HOME T3CODE_HOME PI_CODING_AGENT_DIR PI_CODING_AGENT_SESSION_DIR
+unset CLAUDE_CONFIG_DIR CODEX_HOME T3CODE_HOME PI_CODING_AGENT_DIR PI_CODING_AGENT_SESSION_DIR SSH_CONNECTION SSH_CLIENT SSH_TTY
 export WYWO_LINK_ENDPOINT=off WYWO_LINK_TEST=1
 reason="this machine has no H.264 encoder that may make the clip"
 platform=$(node -p 'process.platform + "-" + process.arch')
-work=$(mktemp -d "${TMPDIR:-/tmp}/wywo-noclip.XXXXXX")
+work=$(cd "$(mktemp -d "${TMPDIR:-/tmp}/wywo-noclip.XXXXXX")" && pwd)
 pkg=$work/pkg
 mkdir -p "$pkg"
 cp -R "$cli/bin" "$cli/lib" "$cli/page" "$cli/score" "$cli/link" "$cli/copy" "$cli/package.json" "$pkg/"
@@ -38,11 +38,10 @@ out=$work/out
 fails=0
 check() { if [ "$1" -eq 0 ]; then echo "PASS $2"; else echo "FAIL $2"; fails=1; fi; }
 
-HOME="$home" PATH="$shim:$PATH" timeout 120 node "$pkg/bin/wywo.js" "$@" --out-dir "$out" </dev/null >"$work/stdout" 2>"$work/stderr"
+HOME="$home" PATH="$shim:$PATH" WYWA_NO_PROGRESS=1 timeout 120 node "$pkg/bin/wywo.js" "$@" --out-dir "$out" </dev/null >"$work/stdout" 2>"$work/stderr"
 check $? "exit 0 without a terminal"
-bad=0
-while IFS= read -r line; do [ -e "$line" ] || bad=1; done < "$work/stdout"
-[ $bad -eq 0 ] && [ "$(grep -c '\.png$' "$work/stdout")" -eq 3 ] && grep -q 'story.html$' "$work/stdout" && ! ls "$out"/*.mp4 >/dev/null 2>&1
+cards=$(ls "$out"/*-*.png 2>/dev/null | wc -l | tr -d ' ')
+grep -q "^Story   $out/story\.html$" "$work/stdout" && grep -q "3 cards (PNG)" "$work/stdout" && [ "$cards" -eq 3 ] && [ -f "$out/story.html" ] && ! ls "$out"/*.mp4 >/dev/null 2>&1
 check $? "stdout names the story and three cards that exist, and no clip was written"
 [ "$(cat "$work/stderr")" = "wywa: no clip: $reason" ]
 check $? "stderr is one line, the renderer's reason"

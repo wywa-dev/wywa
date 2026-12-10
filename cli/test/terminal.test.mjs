@@ -48,7 +48,7 @@ function drive(home, cols, actions, options = [], terminalOptions = [], vars = {
   return { stats, transcript };
 }
 
-test("the share status stays on one row at 35, 80 and 160 columns", { skip: ptyUnavailable }, (t) => {
+test("the live line stays on one row and the Next menu keeps every key at 35, 80 and 160 columns", { skip: ptyUnavailable }, (t) => {
   const home = setup(t, `
     import { writeFileSync } from "node:fs";
     import { join } from "node:path";
@@ -63,20 +63,26 @@ test("the share status stays on one row at 35, 80 and 160 columns", { skip: ptyU
     if (command === "clip") writeFileSync(args[args.indexOf("--out") + 1], "");
   `);
   for (const cols of [35, 80, 160]) {
-    const finished = cols === 35 ? "q quit  c copy card  f show files" : "o open  c copy card  f show clip  x post on X  b Bluesky  l link  q quit";
-    const { stats, transcript } = drive(home, cols, [["What did yours run while you were away?", "q"]], [], [], {
+    const { stats, transcript } = drive(home, cols, [
+      ["Press a key.", "?"],
+      ["q  quit", "q"],
+    ], [], [], {
       WYWO_LINK_ENDPOINT: "http://127.0.0.1:1",
     });
     assert.equal(stats.exit, 0);
     const updates = transcript.split("\r\x1b[2K").map((line) => line.split(/[\r\n]/, 1)[0].replace(ansi, ""));
-    const status = updates.filter((line) => line.includes("q quit"));
-    assert.ok(status.some((line) => line.trim() === finished), `${cols}: ${status.at(-1)}`);
-    assert.ok(status.some((line) => line.includes(cols === 160 ? "drawing your cards" : "making share files")));
-    assert.deepEqual(status.filter((line) => line.length >= cols), [], `${cols}: rows that would wrap`);
+    const live = updates.filter((line) => line.includes("Making your clip"));
+    assert.ok(live.length > 0, `${cols}: expected live rendering line`);
+    assert.deepEqual(live.filter((line) => line.length >= cols), [], `${cols}: live rows that would wrap`);
+    const plain = transcript.replace(ansi, "");
+    for (const entry of ["x  post on X", "b  post on Bluesky", "l  make a link", "c  copy the card", "f  open the folder", "q  quit"]) {
+      assert.ok(plain.includes(entry), `${cols}: missing ${entry} in menu`);
+    }
+    assert.equal(plain.split("Next     ").length - 1, 2, `${cols}: Next menu printed once on finish and once on ?`);
   }
 });
 
-test("the terminal lists each clip and names the right file for X and Bluesky", { skip: ptyUnavailable }, (t) => {
+test("the terminal summarises clips and names the right file for X and Bluesky", { skip: ptyUnavailable }, (t) => {
   for (const cutFeed of [false, true]) {
     const home = setup(t, `
       import { writeFileSync } from "node:fs";
@@ -101,15 +107,14 @@ test("the terminal lists each clip and names the right file for X and Bluesky", 
     }
 
     const { transcript } = drive(home, 160, [
-      ["What did yours run while you were away?", "x"],
-      ["X is open with the post written.", "b"],
-      ["Bluesky is open with the post written.", "q"],
+      ["Press a key.", "x"],
+      ["X is open with your post written.", "b"],
+      ["Bluesky is open with your post written.", "q"],
     ], [], [], { PATH: shim + delimiter + process.env.PATH });
     const log = transcript.replace(ansi, "");
     const feed = "while-you-were-away-2026.mp4";
     const vertical = "while-you-were-away-2026-vertical.mp4";
-    const paths = log.split(/\r?\n/).filter((line) => line.trimStart().startsWith("Clip")).map((line) => line.trim().split("/").at(-1));
-    assert.deepEqual(paths, cutFeed ? [vertical] : [feed, vertical]);
+    assert.ok(log.includes(cutFeed ? "story.html, 3 cards, 1 clip" : "story.html, 3 cards, 2 clips"), log);
     assert.equal(readFileSync(join(home, "out", vertical), "utf8"), "vertical");
     if (!cutFeed) assert.equal(readFileSync(join(home, "out", feed), "utf8"), "feed");
     assert.ok(log.split(/\r?\n/).some((line) => line.includes("X is open") && line.includes(vertical)), log);
@@ -133,11 +138,11 @@ test("Ctrl-C stops an active share render and cleans up its work", { skip: ptyUn
     }
     if (command === "clip") writeFileSync(process.env.HOME + "/clip-started", "");
   `);
-  const { stats, transcript } = drive(home, 160, [["drawing your cards 0.5 s", "ctrl-c"]]);
+  const { stats, transcript } = drive(home, 160, [["Making your clip and cards", "ctrl-c@500"]]);
   assert.equal(stats.exit, 130);
-  const stopped = "Stopped. Run npx wywa again to make your share files.";
-  assert.equal(transcript.split("\r\x1b[2K").at(-1).replace(ansi, "").trim(), stopped);
-  assert.equal(transcript.split(stopped).length, 2);
+  const stopped = "  Stopped. Your story is saved in ~/out/\r\n  The clip wasn't finished; run npx wywa again to make it.";
+  assert.equal(transcript.split("\r\x1b[2K").at(-1).replace(ansi, "").trimEnd(), stopped);
+  assert.equal(transcript.split("Stopped. Your story is saved in ~/out/").length, 2);
   const pid = Number(readFileSync(join(home, "cards-pid"), "utf8"));
   assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
   assert.deepEqual(readdirSync(join(home, "out")), ["story.html"]);
@@ -167,7 +172,7 @@ test("quitting a rerun replaces the share files and keeps an unowned still", { s
     }
   `);
   const out = join(home, "out");
-  assert.equal(drive(home, 160, [["What did yours run while you were away?", "q"]]).stats.exit, 0);
+  assert.equal(drive(home, 160, [["Press a key.", "q"]]).stats.exit, 0);
   assert.equal(readdirSync(out).filter((file) => file.endsWith(".mp4")).length, 2);
   assert.equal(readdirSync(out).filter((file) => file.includes("then-and-now")).length, 3);
   mkdirSync(join(out, ".still-1234"));
@@ -179,7 +184,7 @@ test("quitting a rerun replaces the share files and keeps an unowned still", { s
   writeFileSync(shortFile, JSON.stringify(short));
   const { stats, transcript } = drive(home, 160, [
     ["new cards are ready", "q"],
-    ["Press q again to leave now", "q"],
+    ["Press q again to leave without it.", "q"],
   ], ["--recap", shortFile]);
   assert.equal(stats.exit, 0);
   assert.deepEqual(readdirSync(out).sort(), [
@@ -187,7 +192,7 @@ test("quitting a rerun replaces the share files and keeps an unowned still", { s
   ]);
   assert.equal(readFileSync(archivedStill, "utf8"), "archived still");
   assert.equal(readFileSync(join(out, "while-you-were-away-2026-wide.png"), "utf8"), "275");
-  assert.match(readFileSync(join(out, "story.html"), "utf8"), /"clip":"none"/);
+  assert.match(readFileSync(join(home, "out", "story.html"), "utf8"), /"clip":"none"/);
   assert.match(transcript.replace(ansi, ""), /Clip\s+not made/);
 });
 
@@ -220,7 +225,7 @@ test("Ctrl-C kills a clip encoder that ignores termination and removes its parti
     assert.equal(stats.exit, 130);
     assert.ok(stats.lastInputToExitMs < maxMs, `${key}: ${stats.lastInputToExitMs} ms`);
     assert.equal(stats.canonicalInput, true);
-    assert.equal(transcript.split("Stopped. Run npx wywa again to make your share files.").length, 2);
+    assert.equal(transcript.split("Stopped. Your story is saved in ~/out/").length, 2);
     const pid = Number(readFileSync(join(home, "clip-pid"), "utf8"));
     assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
     assert.deepEqual(readdirSync(join(home, "out")).map((file) => file.split(".").at(-1)).sort(), ["html", "png", "png", "png"]);
@@ -307,7 +312,7 @@ test("Ctrl-C queued during --here stops share work and a reply after player exit
   assert.equal(stats.exit, 130);
   assert.equal(stats.inputs, 1);
   assert.equal(stats.canonicalInput, true);
-  const stopped = "Stopped. Run npx wywa again to make your share files.";
+  const stopped = "Stopped. Your story is saved in ~/out/";
   const bytes = Buffer.from(transcript);
   const screenRestoredAt = bytes.indexOf("\x1b[?1049l");
   assert.ok(screenRestoredAt >= 0);
@@ -319,8 +324,8 @@ test("Ctrl-C queued during --here stops share work and a reply after player exit
   assert.deepEqual(readdirSync(join(home, "out")), ["story.html"]);
 });
 
-test("0.2.1 OpenH264 and smarter-mode prompts own the screen with no status redraws, phase timers or key menu until answered", { skip: ptyUnavailable }, (t) => {
-  // 1a. OpenH264 prompt on Linux owns the screen for 600 ms before answering
+test("0.3.0 OpenH264 and agent-notes prompts run up front with single-key answers, o saves off, timeout defaults to no, and no live line prints before/during prompts", { skip: ptyUnavailable }, (t) => {
+  // 1a. OpenH264 prompt on Linux runs up front, takes single key (no Enter), owns screen for 600 ms
   const home = setup(t, `
     import { writeFileSync } from "node:fs";
     import { join } from "node:path";
@@ -354,22 +359,39 @@ test("0.2.1 OpenH264 and smarter-mode prompts own the screen with no status redr
   const env1 = { ...process.env, WYWO_LINK_ENDPOINT: "off", HOME: home, TMPDIR: home, T3CODE_THREAD_ID: "synthetic-terminal-test", WYWO_LINK_TEST: "1", NO_COLOR: "1" };
   for (const name of ["CI", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "T3CODE_HOME", "PI_CODING_AGENT_DIR", "PI_CODING_AGENT_SESSION_DIR", "XDG_CACHE_HOME", "XDG_CONFIG_HOME"]) delete env1[name];
   const r1 = spawnSync("python3", [
-    join(cli, "scripts/measure/pty-term.py"), "--mode", "none", "--cols", "120",
+    join(cli, "scripts/measure/pty-term.py"), "--mode", "none", "--cols", "80",
     "--transcript", capture1, "--timeout", "12",
-    "--send-on", "Download it? [y/N]", "n\n@600",
-    "--send-on", "What did yours run while you were away?", "q",
+    "--send-on", "Choose y, n or o. Enter means no.", "n@600",
+    "--send-on", "Press a key.", "q",
     "--", process.execPath, "--import", linuxPreload, join(home, "bin/wywo.js"),
     "--recap", recap, "--out-dir", join(home, "out"), "--no-open",
   ], { encoding: "utf8", env: env1, timeout: 15_000 });
   assert.equal(r1.status, 0, readFileSync(capture1, "utf8") + r1.stderr + r1.stdout);
   const raw1 = readFileSync(capture1, "utf8");
-  const promptIdx = raw1.indexOf("Download it? [y/N]");
+  const promptIdx = raw1.indexOf("Choose y, n or o. Enter means no.");
   const afterPromptIdx = raw1.indexOf("Nothing downloaded.", promptIdx);
   assert.ok(promptIdx >= 0 && afterPromptIdx > promptIdx, raw1);
+  // Up front: nothing about Story or Files printed before the OpenH264 prompt
+  const beforePrompt1 = raw1.slice(0, promptIdx);
+  assert.doesNotMatch(beforePrompt1, /Story|Files|Making your clip|q  quit/, `output appeared before up-front OpenH264 prompt:\n${JSON.stringify(beforePrompt1)}`);
   const whileWaiting1 = raw1.slice(promptIdx, afterPromptIdx);
-  assert.doesNotMatch(whileWaiting1, /drawing your cards|making share files|q quit|\r\x1b\[2K/, `status/menu overwrote OpenH264 prompt:\n${JSON.stringify(whileWaiting1)}`);
+  assert.doesNotMatch(whileWaiting1, /Making your clip|q  quit|\r\x1b\[2K/, `status/menu overwrote OpenH264 prompt:\n${JSON.stringify(whileWaiting1)}`);
 
-  // 1b. First-run smarter-mode prompt owns the screen during a scan (no status redraws or menu before answer)
+  // 1a-o. Pressing 'o' on OpenH264 prompt saves openh264: "off"
+  const capture1o = join(home, "oh264-off.txt");
+  const r1o = spawnSync("python3", [
+    join(cli, "scripts/measure/pty-term.py"), "--mode", "none", "--cols", "80",
+    "--transcript", capture1o, "--timeout", "12",
+    "--send-on", "Choose y, n or o. Enter means no.", "o",
+    "--send-on", "Press a key.", "q",
+    "--", process.execPath, "--import", linuxPreload, join(home, "bin/wywo.js"),
+    "--recap", recap, "--out-dir", join(home, "out-o"), "--no-open",
+  ], { encoding: "utf8", env: env1, timeout: 15_000 });
+  assert.equal(r1o.status, 0, readFileSync(capture1o, "utf8") + r1o.stderr + r1o.stdout);
+  assert.match(readFileSync(capture1o, "utf8"), /OpenH264 turned off\./);
+  assert.equal(JSON.parse(readFileSync(join(home, ".config/wywo/settings.json"), "utf8")).openh264, "off");
+
+  // 1b. First-run agent-notes prompt owns the screen during a scan (no live line before or during answer)
   const home2 = setup(t, `
     import { writeFileSync } from "node:fs";
     import { join } from "node:path";
@@ -398,23 +420,39 @@ echo '{"loggedIn":true}'
   const env2 = { ...process.env, WYWO_LINK_ENDPOINT: "off", HOME: home2, TMPDIR: home2, PATH: fakeAgents + delimiter + process.env.PATH, NO_COLOR: "1", WYWO_LINK_TEST: "1" };
   for (const name of ["CI", "CLAUDECODE", "CODEX_THREAD_ID", "T3CODE_THREAD_ID", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "T3CODE_HOME", "PI_CODING_AGENT_DIR", "PI_CODING_AGENT_SESSION_DIR", "XDG_CACHE_HOME", "XDG_CONFIG_HOME"]) delete env2[name];
   const r2 = spawnSync("python3", [
-    join(cli, "scripts/measure/pty-term.py"), "--mode", "none", "--cols", "120",
+    join(cli, "scripts/measure/pty-term.py"), "--mode", "none", "--cols", "80",
     "--transcript", capture2, "--timeout", "12",
-    "--send-on", "[y/p/N/v]", "n@600",
-    "--send-on", "What did yours run while you were away?", "q",
+    "--send-on", "Choose y, p, n or v. Enter means no.", "n@600",
+    "--send-on", "Press a key.", "q",
     "--", process.execPath, join(home2, "bin/wywo.js"),
     "--out-dir", join(home2, "out"), "--no-open", "--no-download",
   ], { encoding: "utf8", env: env2, timeout: 15_000 });
   assert.equal(r2.status, 0, readFileSync(capture2, "utf8") + r2.stderr + r2.stdout);
   const raw2 = readFileSync(capture2, "utf8");
-  const smIdx = raw2.indexOf("[y/p/N/v]");
-  const summaryIdx = raw2.indexOf("Story", smIdx);
+  const smIdx = raw2.indexOf("Choose y, p, n or v. Enter means no.");
+  const summaryIdx = raw2.indexOf("Agent notes: off.", smIdx);
   assert.ok(smIdx >= 0 && summaryIdx > smIdx, raw2);
+  assert.doesNotMatch(raw2.slice(0, smIdx), /Reading your agents' history/, `scan live line appeared before prompt:\n${JSON.stringify(raw2.slice(0, smIdx))}`);
   const whileWaiting2 = raw2.slice(smIdx, summaryIdx);
-  assert.doesNotMatch(whileWaiting2, /Reading your agents' history|drawing your cards|making share files|q quit/, `status/menu overwrote smarter-mode prompt:\n${JSON.stringify(whileWaiting2)}`);
+  assert.doesNotMatch(whileWaiting2, /Reading your agents' history|Making your clip|q  quit/, `status/menu overwrote agent-notes prompt:\n${JSON.stringify(whileWaiting2)}`);
+  const firstBodyLine = raw2.split(/\r?\n/).find((l) => l.includes("is signed in here."));
+  assert.ok(firstBodyLine && firstBodyLine.trim().length >= 65 && firstBodyLine.length <= 80, `agent-notes paragraph should wrap evenly as one block: ${JSON.stringify(firstBodyLine)}`);
+
+  // 1c. No-answer timeout defaults to no and continues the run without saving off
+  const capture3 = join(home2, "timeout-prompt.txt");
+  const env3 = { ...env2, XDG_CONFIG_HOME: join(home2, "cfg-timeout"), WYWA_PROMPT_TIMEOUT_MS: "200" };
+  const r3 = spawnSync("python3", [
+    join(cli, "scripts/measure/pty-term.py"), "--mode", "none", "--cols", "80",
+    "--transcript", capture3, "--timeout", "12",
+    "--send-on", "Press a key.", "q",
+    "--", process.execPath, join(home2, "bin/wywo.js"),
+    "--out-dir", join(home2, "out-timeout"), "--no-open", "--no-download",
+  ], { encoding: "utf8", env: env3, timeout: 15_000 });
+  assert.equal(r3.status, 0, readFileSync(capture3, "utf8") + r3.stderr + r3.stdout);
+  assert.match(readFileSync(capture3, "utf8"), /No answer after 1 s; continuing with agent notes off\./);
 });
 
-test("0.2.1 status redraws are idempotent at any width and quitting never redraws a duplicate menu line", { skip: ptyUnavailable }, (t) => {
+test("0.3.0 Next menu prints once as static lines at any width with no redraws after finish and no duplicate after quit", { skip: ptyUnavailable }, (t) => {
   const home = setup(t, `
     import { writeFileSync } from "node:fs";
     import { join } from "node:path";
@@ -427,18 +465,17 @@ test("0.2.1 status redraws are idempotent at any width and quitting never redraw
     else if (command === "clip") writeFileSync(args[args.indexOf("--out") + 1], "");
   `);
   for (const cols of [25, 40, 80, 160]) {
-    const { stats, transcript } = drive(home, cols, [["What did yours run while you were away?", "q@400"]]);
+    const { stats, transcript } = drive(home, cols, [["Press a key.", "q@400"]]);
     assert.equal(stats.exit, 0);
     const updates = transcript.split("\r\x1b[2K").map((line) => line.split(/[\r\n]/, 1)[0].replace(ansi, ""));
-    const menuUpdates = updates.filter((line) => line.includes("q quit"));
-    assert.deepEqual(menuUpdates.filter((line) => line.length >= cols), [], `${cols}: wrapped status line`);
-    // After render completes, the static menu line should be drawn once (not spammed every 100ms over 400ms)
+    const liveUpdates = updates.filter((line) => line.includes("Making your clip"));
+    assert.deepEqual(liveUpdates.filter((line) => line.length >= cols), [], `${cols}: wrapped live line`);
     const afterPost = transcript.slice(transcript.indexOf("What did yours run while you were away?"));
-    const staticMenuDraws = afterPost.split("\r\x1b[2K").filter((line) => line.split(/[\r\n]/, 1)[0].replace(ansi, "").includes("q quit"));
-    assert.equal(staticMenuDraws.length, 1, `${cols}: expected 1 static menu draw after post, got ${staticMenuDraws.length}: ${JSON.stringify(staticMenuDraws)}`);
-    // No menu redrawn after the closing line
+    assert.equal(afterPost.replace(ansi, "").split("Next     ").length - 1, 1, `${cols}: Next menu should print once`);
+    const statusAfterPost = afterPost.split("\r\x1b[2K").slice(1);
+    assert.equal(statusAfterPost.length, 0, `${cols}: no status redraws after post/menu`);
     const afterClose = transcript.slice(transcript.lastIndexOf("while you were away"));
-    assert.doesNotMatch(afterClose, /q quit/, `${cols}: duplicate menu printed after closing line`);
+    assert.doesNotMatch(afterClose, /q\s+quit/, `${cols}: duplicate menu printed after closing line`);
   }
 });
 
@@ -464,13 +501,11 @@ test("0.2.1 OSC 8 hyperlinks appear only in rich TTYs and the o key opens locall
     writeFileSync(join(shim, tool), `#!/bin/sh\necho "$*" >> "${openLog}"\nexit 0\n`, { mode: 0o755 });
   }
   const localRun = drive(home, 160, [
-    ["What did yours run while you were away?", "o"],
+    ["Press a key.", "o"],
     ["Story opened in your browser.", "q"],
   ], [], [], { PATH: shim + delimiter + process.env.PATH, NO_COLOR: "" });
   assert.equal(localRun.stats.exit, 0);
-  assert.match(localRun.transcript, /\x1b\]8;;file:\/\/[^\x1b]+story\.html\x1b\\/, "local TTY must emit OSC 8 file:// hyperlink for story.html");
-  assert.match(localRun.transcript, /\x1b\]8;;file:\/\/[^\x1b]+\.mp4\x1b\\/, "local TTY must emit OSC 8 file:// hyperlink for clips");
-  assert.match(localRun.transcript, /\x1b\]8;;file:\/\/[^\x1b]+\.png\x1b\\/, "local TTY must emit OSC 8 file:// hyperlink for cards");
+  assert.match(localRun.transcript, /\x1b\]8;;file:\/\/[^\x1b]+\/out\x1b\\/, "local TTY must emit OSC 8 file:// hyperlink for the output folder");
   assert.match(readFileSync(openLog, "utf8"), /story\.html/, "pressing o locally must open story.html");
 
   // 2. Over SSH in rich TTY: OSC 8 on Open URL, tunnel hint present, `o copy url` emits OSC 52 with base64 URL
@@ -497,30 +532,33 @@ test("0.2.1 OSC 8 hyperlinks appear only in rich TTYs and the o key opens locall
   const expectedB64 = Buffer.from(urlMatch[1], "utf8").toString("base64");
   assert.ok(sshRaw.includes(`\x1b]52;c;${expectedB64}\x1b\\`), `pressing o over SSH must emit OSC 52 with base64 URL:\n${sshRaw}`);
   const sshPlain = sshRaw.replace(ansi, "");
-  assert.match(sshPlain, /o copy url/);
+  assert.match(sshPlain, /o  copy url/);
   assert.match(sshPlain, /Sent to your terminal's clipboard \(works if your terminal allows it\)\./);
   assert.doesNotMatch(sshPlain, /\bCopied http/);
-  assert.match(sshPlain, /or the name you SSH here with/);
-  assert.match(sshPlain, /Run the tunnel command above on your computer, then paste the URL into your browser\./);
+  assert.match(sshPlain, /or use the name you normally SSH here with/);
+  assert.match(sshPlain, /Run the SSH command above on your laptop, then paste the URL\./);
 
-  // 2b. Over SSH without serving (--no-open): key is labelled `o copy path` and OSC 52 sends the story path
+  // 2b. Over SSH without serving (--no-open): key is labelled `o  copy path` and OSC 52 sends the story path
   const sshNoServeCapture = join(home, "ssh-no-serve-o.txt");
   const sshNoServeRes = spawnSync("python3", [
     join(cli, "scripts/measure/pty-term.py"), "--mode", "none", "--cols", "160",
     "--transcript", sshNoServeCapture, "--timeout", "12",
-    "--send-on", "What did yours run while you were away?", "o",
+    "--send-on", "Press a key.", "o",
     "--send-on", "Sent to your terminal's clipboard", "q",
     "--", process.execPath, join(home, "bin/wywo.js"), "--recap", recap,
     "--out-dir", join(home, "out-ssh-noserve"), "--no-open", "--no-download",
   ], { encoding: "utf8", env: sshEnv, timeout: 15_000 });
   assert.equal(sshNoServeRes.status, 0, readFileSync(sshNoServeCapture, "utf8") + sshNoServeRes.stderr + sshNoServeRes.stdout);
   const sshNoServePlain = readFileSync(sshNoServeCapture, "utf8").replace(ansi, "");
-  assert.match(sshNoServePlain, /o copy path/);
+  assert.match(sshNoServePlain, /o  copy path/);
   assert.match(sshNoServePlain, /Sent to your terminal's clipboard \(works if your terminal allows it\)\./);
 
-  // 3. NO_COLOR=1, TERM=dumb, and piped stdout must emit zero OSC 8 sequences
-  const noColor = drive(home, 120, [["What did yours run while you were away?", "q"]], [], [], { NO_COLOR: "1" });
+  // 3. NO_COLOR=1, --no-color, TERM=dumb, and piped stdout must emit zero OSC 8 sequences
+  const noColor = drive(home, 120, [["Press a key.", "q"]], [], [], { NO_COLOR: "1" });
   assert.doesNotMatch(noColor.transcript, /\x1b\]8;;/, "NO_COLOR=1 must not emit OSC 8");
+  const noColorFlag = drive(home, 120, [["Press a key.", "q"]], ["--no-color"], [], { NO_COLOR: "" });
+  assert.doesNotMatch(noColorFlag.transcript, /\x1b\]8;;/, "--no-color must not emit OSC 8");
+  assert.doesNotMatch(noColorFlag.transcript, /\x1b\[38;/, "--no-color must not emit RGB SGR colors");
   const dumbTerm = spawnSync("python3", [
     "-c", `
 import os, pty, select, sys
@@ -558,4 +596,280 @@ sys.stdout.buffer.write(out)
   });
   assert.equal(piped.status, 0, piped.stderr);
   assert.doesNotMatch(piped.stdout, /\x1b\]8;;/, "piped stdout must not emit OSC 8");
+});
+
+test("0.3.0 hanging image probe over SSH times out promptly and TERM=dumb skips probing", { skip: ptyUnavailable }, (t) => {
+  const home = setup(t, `
+    import { writeFileSync } from "node:fs";
+    import { join } from "node:path";
+    const [command, ...args] = process.argv.slice(2);
+    if (command === "probe") {
+      writeFileSync(process.env.HOME + "/probe-called", "1");
+      setInterval(() => {}, 1000);
+    }
+    if (command === "cues") console.log("[]");
+    if (command === "cards") {
+      for (const size of ["1200x675", "1080x1920", "1080x1350"]) {
+        writeFileSync(join(args.at(-1), \`card-\${size}.png\`), "");
+      }
+    }
+    if (command === "clip") writeFileSync(args[args.indexOf("--out") + 1], "");
+  `);
+  const t0 = Date.now();
+  const { stats, transcript } = drive(home, 80, [["Press a key.", "q"]], ["--open"], [], {
+    SSH_CONNECTION: "192.0.2.1 50000 192.0.2.2 22",
+    TERM: "xterm-256color",
+  });
+  const elapsed = Date.now() - t0;
+  assert.equal(stats.exit, 0, transcript);
+  assert.ok(elapsed < 6000, `hanging probe took too long: ${elapsed} ms`);
+  assert.ok(readdirSync(home).includes("probe-called"), "probe ran under xterm-256color over SSH");
+  assert.doesNotMatch(transcript.replace(ansi, ""), /\bp\s+play here\b/, "timed-out probe must not offer p");
+
+  // TMUX and TERM=dumb must both skip probe entirely
+  for (const [label, extraEnv] of [
+    ["TMUX", { TMUX: "/tmp/tmux-1000/default,1,0", TERM: "xterm-256color" }],
+    ["TERM=dumb", { TERM: "dumb" }],
+  ]) {
+    const homeSkip = setup(t, `
+      import { writeFileSync } from "node:fs";
+      import { join } from "node:path";
+      const [command, ...args] = process.argv.slice(2);
+      if (command === "probe") writeFileSync(process.env.HOME + "/probe-called", "1");
+      if (command === "cues") console.log("[]");
+      if (command === "cards") {
+        for (const size of ["1200x675", "1080x1920", "1080x1350"]) {
+          writeFileSync(join(args.at(-1), \`card-\${size}.png\`), "");
+        }
+      }
+      if (command === "clip") writeFileSync(args[args.indexOf("--out") + 1], "");
+    `);
+    const skipRun = spawnSync("python3", [
+      "-c", `
+import json, os, pty, select, sys
+extra = json.loads(sys.argv[1])
+pid, fd = pty.fork()
+if pid == 0:
+    os.environ.update(extra)
+    os.execvpe(sys.argv[2], sys.argv[2:], os.environ)
+out = b""
+quit_sent = False
+while True:
+    r, _, _ = select.select([fd], [], [], 0.2)
+    if r:
+        try: chunk = os.read(fd, 65536)
+        except OSError: break
+        if not chunk: break
+        out += chunk
+        if not quit_sent and b"Press a key." in out:
+            os.write(fd, b"q")
+            quit_sent = True
+    else:
+        done, _ = os.waitpid(pid, os.WNOHANG)
+        if done: break
+_, st = os.waitpid(pid, 0)
+sys.exit(os.waitstatus_to_exitcode(st))
+`,
+      JSON.stringify(extraEnv),
+      process.execPath, join(homeSkip, "bin/wywo.js"), "--recap", recap,
+      "--out-dir", join(homeSkip, "out"), "--no-download", "--agent", "off",
+    ], {
+      env: { ...process.env, HOME: homeSkip, TMPDIR: homeSkip, WYWO_LINK_ENDPOINT: "off", WYWO_TAILSCALE_BIN: "off", SSH_CONNECTION: "192.0.2.1 50000 192.0.2.2 22" },
+      timeout: 10_000,
+    });
+    assert.equal(skipRun.status, 0);
+    assert.equal(readdirSync(homeSkip).includes("probe-called"), false, `${label} must skip probe`);
+  }
+
+  // Over SSH with an up-front OpenH264 prompt, probeImages must wait until the prompt is answered
+  const homePrompt = setup(t, `
+    import { writeFileSync } from "node:fs";
+    import { join } from "node:path";
+    const [command, ...args] = process.argv.slice(2);
+    if (command === "openh264") {
+      console.log(JSON.stringify({ file: "libopenh264-2.7.0-linux64.8.so", sha256: "0".repeat(64), url: "https://ciscobinary.openh264.org/lib.so.bz2", bytes: 628667 }));
+    }
+    if (command === "probe") {
+      writeFileSync(process.env.HOME + "/probe-order", String(Date.now()));
+      process.stdout.write("\\x1b_Gi=31;probe\\x1b\\\\");
+      process.exit(1);
+    }
+    if (command === "cues") console.log("[]");
+    if (command === "cards") {
+      for (const size of ["1200x675", "1080x1920", "1080x1350"]) {
+        writeFileSync(join(args.at(-1), \`card-\${size}.png\`), "");
+      }
+    }
+    if (command === "clip") process.exit(4);
+  `);
+  const linuxVendor = join(homePrompt, "vendor", `linux-${process.arch}`);
+  if (process.platform !== "linux") cpSync(join(homePrompt, "vendor", `${process.platform}-${process.arch}`), linuxVendor, { recursive: true });
+  const linuxPreload = join(homePrompt, "linux.mjs");
+  writeFileSync(linuxPreload, 'Object.defineProperty(process, "platform", { value: "linux" });\n');
+  const sshPrompt = spawnSync("python3", [
+    join(cli, "scripts/measure/pty-term.py"), "--mode", "none", "--cols", "80",
+    "--transcript", join(homePrompt, "pty.txt"), "--timeout", "10",
+    "--send-on", "Choose y, n or o.", "o@400",
+    "--send-on", "Press a key.", "q",
+    "--", process.execPath, "--import", linuxPreload, join(homePrompt, "bin/wywo.js"),
+    "--recap", recap, "--out-dir", join(homePrompt, "out"), "--agent", "off",
+  ], {
+    encoding: "utf8",
+    env: { ...process.env, HOME: homePrompt, TMPDIR: homePrompt, XDG_CONFIG_HOME: join(homePrompt, ".config"), XDG_CACHE_HOME: join(homePrompt, ".cache"), WYWO_LINK_ENDPOINT: "off", WYWO_TAILSCALE_BIN: "off", SSH_CONNECTION: "192.0.2.1 50000 192.0.2.2 22", TERM: "xterm-256color" },
+    timeout: 15_000,
+  });
+  assert.equal(sshPrompt.status, 0, sshPrompt.stderr + sshPrompt.stdout);
+  const sshPromptText = readFileSync(join(homePrompt, "pty.txt"), "utf8");
+  const idxPromptEnd = sshPromptText.indexOf("OpenH264 turned off.");
+  const idxProbe = sshPromptText.indexOf("_Gi=31;probe");
+  assert.ok(idxPromptEnd > 0, `expected o answer to succeed cleanly: ${sshPromptText}`);
+  assert.ok(idxProbe > idxPromptEnd, `probe must run AFTER up-front prompt is answered (promptEnd=${idxPromptEnd}, probe=${idxProbe})`);
+});
+
+test("0.3.0 count line with all agents and long --host hints wrap cleanly at 80 columns with hanging indents", { skip: ptyUnavailable }, (t) => {
+  const home = setup(t, `
+    import { writeFileSync } from "node:fs";
+    import { join } from "node:path";
+    const [command, ...args] = process.argv.slice(2);
+    if (command === "cards") {
+      for (const size of ["1200x675", "1080x1920", "1080x1350"]) {
+        writeFileSync(join(args.at(-1), \`card-\${size}.png\`), "");
+      }
+    }
+    if (command === "cues") console.log("[]");
+    if (command === "clip") writeFileSync(args[args.indexOf("--out") + 1], "");
+  `);
+  const allAgentsRecap = JSON.parse(readFileSync(recap, "utf8"));
+  allAgentsRecap.sources = [
+    { id: "claude-code", sessions: 10 },
+    { id: "codex", sessions: 10 },
+    { id: "pi", sessions: 10 },
+    { id: "oh-my-pi", sessions: 10 },
+    { id: "opencode", sessions: 10 },
+    { id: "antigravity", sessions: 10 },
+    { id: "cursor", sessions: 10 },
+    { id: "gemini-cli", sessions: 10 },
+    { id: "t3-code", sessions: 10 },
+  ];
+  const allRecapFile = join(home, "all-agents-recap.json");
+  writeFileSync(allRecapFile, JSON.stringify(allAgentsRecap));
+
+  const capture1 = join(home, "all-agents.txt");
+  const env1 = { ...process.env, HOME: home, TMPDIR: home, XDG_CONFIG_HOME: join(home, ".config"), XDG_CACHE_HOME: join(home, ".cache"), WYWO_LINK_ENDPOINT: "off", WYWO_LINK_TEST: "1", NO_COLOR: "1" };
+  for (const k of ["CI", "SSH_CONNECTION", "SSH_TTY", "SSH_CLIENT", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "T3CODE_HOME"]) delete env1[k];
+  const r1 = spawnSync("python3", [
+    join(cli, "scripts/measure/pty-term.py"), "--mode", "none", "--cols", "80",
+    "--transcript", capture1, "--timeout", "10",
+    "--send-on", "Press a key.", "q",
+    "--", process.execPath, join(home, "bin/wywo.js"),
+    "--recap", allRecapFile, "--out-dir", join(home, "out1"), "--no-open", "--no-download",
+  ], { encoding: "utf8", env: env1, timeout: 15_000 });
+  assert.equal(r1.status, 0, r1.stderr + r1.stdout);
+  const lines1 = readFileSync(capture1, "utf8").replace(ansi, "").split(/\r?\n/);
+  const countStart = lines1.findIndex((l) => l.includes("prompts") && l.includes("sessions"));
+  assert.ok(countStart >= 0, lines1.join("\n"));
+  const countBlock = [];
+  for (let i = countStart; i < lines1.length && lines1[i].trim() !== ""; i++) countBlock.push(lines1[i]);
+  assert.ok(countBlock.length >= 2, `expected wrapped count lines: ${countBlock.join("\n")}`);
+  for (const l of countBlock) assert.ok(l.length <= 80, `count line exceeds 80 cols (${l.length}): ${l}`);
+  for (const extra of countBlock.slice(1)) assert.match(extra, /^    \S/, `missing 4-space hanging indent: ${JSON.stringify(extra)}`);
+
+  // Long --host hostname + long SSH hint at 80 columns
+  const vendor = join(home, "vendor", `${process.platform}-${process.arch}`);
+  writeFileSync(
+    join(vendor, "wrapped"),
+    `#!/usr/bin/env node\nimport { readFileSync } from "node:fs";\nif (process.argv[2] === "scan") process.stdout.write(readFileSync(${JSON.stringify(allRecapFile)}, "utf8"));\n`,
+    { mode: 0o700 },
+  );
+  const fakeSsh = join(home, "fake-ssh");
+  writeFileSync(
+    fakeSsh,
+    `#!/bin/sh\necho "ssh: Could not resolve hostname oldbox.invalid: nodename nor servname provided" >&2\nexit 255\n`,
+    { mode: 0o755 },
+  );
+  const capture2 = join(home, "host-wrap.txt");
+  const r2 = spawnSync("python3", [
+    join(cli, "scripts/measure/pty-term.py"), "--mode", "none", "--cols", "80",
+    "--transcript", capture2, "--timeout", "10",
+    "--send-on", "Press a key.", "q",
+    "--", process.execPath, join(home, "bin/wywo.js"),
+    "--host", "oldbox.invalid", "--out-dir", join(home, "out2"), "--no-open", "--no-download", "--agent", "off",
+  ], { encoding: "utf8", env: { ...env1, WYWO_SSH_CMD: fakeSsh }, timeout: 15_000 });
+  assert.equal(r2.status, 0, r2.stderr + r2.stdout);
+  const lines2 = readFileSync(capture2, "utf8").replace(ansi, "").split(/\r?\n/);
+  const skipIdx = lines2.findIndex((l) => l.includes("oldbox.invalid") && l.includes("skipped:"));
+  assert.ok(skipIdx >= 0, lines2.join("\n"));
+  const hostBlock = [];
+  for (let i = skipIdx; i < lines2.length && lines2[i].trim() !== ""; i++) hostBlock.push(lines2[i]);
+  assert.ok(hostBlock.length >= 2, `expected wrapped host hint: ${hostBlock.join("\n")}`);
+  const expectedIndent = " ".repeat(2 + "oldbox.invalid ".length);
+  for (const l of hostBlock) assert.ok(l.length <= 80, `host line exceeds 80 cols (${l.length}): ${l}`);
+  for (const extra of hostBlock.slice(1)) {
+    assert.ok(extra.startsWith(expectedIndent), `hint lost hanging indent (${expectedIndent.length}): ${JSON.stringify(extra)}`);
+  }
+});
+
+test("0.3.0 over SSH, answering n at x/b prints the remote card path and scp command with port", { skip: ptyUnavailable }, (t) => {
+  const home = setup(t, `
+    import { writeFileSync } from "node:fs";
+    import { join } from "node:path";
+    const [command, ...args] = process.argv.slice(2);
+    if (command === "cards") {
+      for (const size of ["1200x675", "1080x1920", "1080x1350"]) {
+        writeFileSync(join(args.at(-1), \`card-\${size}.png\`), "");
+      }
+    }
+    if (command === "cues") console.log("[]");
+    if (command === "clip") writeFileSync(args[args.indexOf("--out") + 1], "");
+  `);
+  const { stats, transcript } = drive(home, 80, [
+    ["Press a key.", "x"],
+    ["Post with a preview card?", "n"],
+    ["Open X to post:", "q"],
+  ], [], [], {
+    SSH_CONNECTION: "192.0.2.1 54321 192.0.2.2 2222",
+    USER: "remoteacct",
+    WYWO_TAILSCALE_BIN: "off",
+    WYWO_LINK_ENDPOINT: "http://127.0.0.1:1",
+    NO_COLOR: "1",
+  });
+  assert.equal(stats.exit, 0);
+  const plainOut = transcript.replace(ansi, "");
+  assert.match(plainOut, /Open X to post:/, plainOut);
+  assert.match(plainOut, /The card is ~\/out\/while-you-were-away-2026-wide\.png on this machine:/, plainOut);
+  assert.match(plainOut, /scp -P 2222 remoteacct@[^\s:]+:out\/while-you-were-away-2026-wide\.png \./, plainOut);
+});
+
+test("0.3.0 failed preview card upload says so before opening the post", { skip: ptyUnavailable }, (t) => {
+  const home = setup(t, `
+    import { writeFileSync } from "node:fs";
+    import { join } from "node:path";
+    const [command, ...args] = process.argv.slice(2);
+    if (command === "cards") {
+      for (const size of ["1200x675", "1080x1920", "1080x1350"]) {
+        writeFileSync(join(args.at(-1), \`card-\${size}.png\`), "");
+      }
+    }
+    if (command === "cues") console.log("[]");
+    if (command === "clip") writeFileSync(args[args.indexOf("--out") + 1], "");
+  `);
+  const { stats, transcript } = drive(home, 80, [
+    ["Press a key.", "x"],
+    ["Post with a preview card?", "y"],
+    ["Open X to post:", "q"],
+  ], [], [], {
+    SSH_CONNECTION: "192.0.2.1 54321 192.0.2.2 22",
+    WYWO_TAILSCALE_BIN: "off",
+    WYWO_LINK_ENDPOINT: "http://127.0.0.1:1",
+    NO_COLOR: "1",
+  });
+  assert.equal(stats.exit, 0);
+  const plainOut = transcript.replace(ansi, "");
+  const flat = plainOut.replace(/\s+/g, " ");
+  const errIdx = flat.indexOf("Couldn't upload the preview card; the post opens without it. Attach ~/out/while-you-were-away-2026-wide.png yourself.");
+  const openIdx = flat.indexOf("Open X to post:");
+  assert.ok(errIdx > 0, plainOut);
+  assert.ok(openIdx > errIdx, `error must print before opening the post:\n${plainOut}`);
+  const errLines = plainOut.split(/\r?\n/).filter((l) => l.includes("Couldn't upload the preview card") || l.includes("while-you-were-away-2026-wide.png yourself."));
+  for (const l of errLines) assert.ok(l.length <= 80, `wrapped preview error exceeds 80 cols (${l.length}): ${l}`);
 });

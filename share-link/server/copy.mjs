@@ -9,9 +9,9 @@ export const GITHUB_URL = "https://github.com/wywa-dev/wywa";
  * Its accessible name adds the brand (page.mjs), so the link still says where it goes when read out of context. */
 export const HOME_LINK = "What is this?";
 
-/** The SPEC's smarter-mode promise, quoted word for word by README.md and the terminal. */
+/** The SPEC's agent-notes promise, quoted word for word by README.md and the terminal. */
 export const SMARTER_MODE_PROMISE =
-  "With the smarter mode on, your own claude or codex reads a summary of your numbers and a sample of your messages. Each message and session dossier goes only to the service your agent is set up to use now, and never to a proxy or a service you haven't set up. Where wywa can't verify that service, it sends your agent no messages and no dossier.";
+  "With agent notes on, your own Claude Code or Codex reads a summary of your numbers and a sample of your messages. Each message and session dossier goes only to the service your agent is set up to use now, and never to a proxy or a service you haven't set up. Where wywa can't verify that service, it sends your agent no messages and no dossier.";
 
 export const ARCHETYPE_NAMES = Object.fromEntries(Object.entries(ARCHETYPES).map(([id, a]) => [id, a.name]));
 
